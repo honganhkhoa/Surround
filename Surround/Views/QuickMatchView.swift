@@ -56,6 +56,7 @@ private struct QuickMatchActionArea: View {
     let isCancelling: Bool
     let canFind: Bool
     let canCancel: Bool
+    let inline: Bool
     let disabledReason: String?
     let onFind: () -> Void
     let onCancel: () -> Void
@@ -67,96 +68,81 @@ private struct QuickMatchActionArea: View {
     @AccessibilityFocusState private var statusIsFocused: Bool
     @FocusState private var keyboardFocus: KeyboardFocus?
 
+    #if targetEnvironment(macCatalyst)
+    @EnvironmentObject private var navigation: NavigationService
+
     var body: some View {
+        MacSheetFooter {
+            VStack(alignment: .leading, spacing: 3) {
+                if isSearching {
+                    HStack(spacing: 6) {
+                        if !reduceMotion { ProgressView().controlSize(.small) }
+                        Text(isCancelling ? "Cancelling…" : "Searching for a game…")
+                            .fontWeight(.medium)
+                            .accessibilityFocused($statusIsFocused)
+                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSearching)
+                    }
+                }
+                Text(verbatim: recap.firstLine)
+                    .lineLimit(2)
+                    .systemSecondaryText()
+                    .accessibilityLabel(Text(verbatim: accessibleRecap))
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchRecap)
+                    .help(accessibleRecap)
+                if let disabledReason {
+                    Text(disabledReason)
+                        .font(.caption)
+                        .systemSecondaryText()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchConnectionReason)
+                }
+            }
+        } actions: {
+            if isSearching && !isCancelling {
+                Button("Withdraw", role: .destructive, action: onCancel)
+                    .disabled(!canCancel)
+                    .accessibilityLabel("Withdraw live game search")
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchCancel)
+            }
+            // Closing the sheet leaves an existing search running. Never
+            // make Withdraw the default when the server starts a search.
+            Button(isSearching || isSubmitting ? "Done" : "Cancel") {
+                navigation.home.showingNewGameView = false
+            }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)
+            if !isSearching {
+                Button(isSubmitting ? String(localized: "Starting searches…") : findTitle, action: onFind)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canFind)
+                    .accessibilityHint(Text(verbatim: accessibleRecap))
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchFind)
+            }
+        }
+        .onChange(of: isSearching) { _, searching in
+            if searching { statusIsFocused = true }
+        }
+    }
+    #else
+    var body: some View {
+        let layout = inline
+            ? AnyLayout(HStackLayout(spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
         VStack(alignment: .leading, spacing: 9) {
-            recapText
-                .font(.subheadline.weight(.semibold))
-                .monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.quickMatchRecap
-                )
-                .accessibilityLabel(Text(verbatim: accessibleRecap))
-                .accessibilityAddTraits(.updatesFrequently)
-
-            if isSearching {
-                HStack(spacing: 10) {
-                    if reduceMotion {
-                        Image(systemName: "hourglass")
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                    } else {
-                        SearchSpinner(tint: .accentColor)
-                            .accessibilityHidden(true)
-                    }
-
-                    Text(isCancelling ? "Cancelling…" : "Searching for a game…")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityFocused($statusIsFocused)
-                        .accessibilityIdentifier(
-                            SurroundUITestContract.AccessibilityID
-                                .quickMatchSearching
-                        )
-
-                    if !isCancelling {
-                        Button("Withdraw", role: .destructive, action: onCancel)
-                            .fontWeight(.bold)
-                            .disabled(!canCancel)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityLabel("Withdraw live game search")
-                            .accessibilityFocused($cancelIsFocused)
-                            .focused($keyboardFocus, equals: .cancel)
-                            .accessibilityIdentifier(
-                                SurroundUITestContract.AccessibilityID.quickMatchCancel
-                            )
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 50)
-                .background(Color.accentColor.opacity(0.12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .focusable(isCancelling)
-                .focused($keyboardFocus, equals: .status)
-            } else {
-                Button(action: onFind) {
-                    HStack(spacing: 8) {
-                        if isSubmitting {
-                            if reduceMotion {
-                                Image(systemName: "hourglass")
-                                    .accessibilityHidden(true)
-                            } else {
-                                SearchSpinner(tint: .primary)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        Text(isSubmitting ? String(localized: "Starting searches…") : findTitle)
-                    }
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(isSubmitting ? Color.primary : (canFind ? Color.white : Color.secondary))
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .background(
-                    canFind
-                        ? Color.accentColor
-                        : Color(uiColor: .secondarySystemFill)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .disabled(!canFind)
-                .accessibilityHint(Text(verbatim: isSubmitting ? "" : accessibleRecap))
-                .accessibilityFocused($findIsFocused)
-                .focused($keyboardFocus, equals: .find)
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.quickMatchFind
-                )
+            layout {
+                recapText
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier(
+                        SurroundUITestContract.AccessibilityID.quickMatchRecap
+                    )
+                    .accessibilityLabel(Text(verbatim: accessibleRecap))
+                    .accessibilityAddTraits(.updatesFrequently)
+                searchControl
+                    .frame(maxWidth: inline ? (isSearching ? 330 : 220) : .infinity)
             }
 
             if let disabledReason {
@@ -182,6 +168,88 @@ private struct QuickMatchActionArea: View {
         }
         .onChange(of: isCancelling) { _, _ in
             moveFocusToCurrentAction()
+        }
+    }
+
+    @ViewBuilder
+    private var searchControl: some View {
+        if isSearching {
+            HStack(spacing: 10) {
+                if reduceMotion {
+                    Image(systemName: "hourglass")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                } else {
+                    SearchSpinner(tint: .accentColor)
+                        .accessibilityHidden(true)
+                }
+
+                Text(isCancelling ? "Cancelling…" : "Searching for a game…")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityFocused($statusIsFocused)
+                    .accessibilityIdentifier(
+                        SurroundUITestContract.AccessibilityID
+                            .quickMatchSearching
+                    )
+
+                if !isCancelling {
+                    Button("Withdraw", role: .destructive, action: onCancel)
+                        .fontWeight(.bold)
+                        .disabled(!canCancel)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Withdraw live game search")
+                        .accessibilityFocused($cancelIsFocused)
+                        .focused($keyboardFocus, equals: .cancel)
+                        .accessibilityIdentifier(
+                            SurroundUITestContract.AccessibilityID.quickMatchCancel
+                        )
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .background(Color.accentColor.opacity(0.12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 1)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .focusable(isCancelling)
+            .focused($keyboardFocus, equals: .status)
+        } else {
+            Button(action: onFind) {
+                HStack(spacing: 8) {
+                    if isSubmitting {
+                        if reduceMotion {
+                            Image(systemName: "hourglass")
+                                .accessibilityHidden(true)
+                        } else {
+                            SearchSpinner(tint: .primary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    Text(isSubmitting ? String(localized: "Starting searches…") : findTitle)
+                }
+                .font(.body.weight(.bold))
+                .foregroundStyle(isSubmitting ? Color.primary : (canFind ? Color.white : Color.secondary))
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(
+                canFind
+                    ? Color.accentColor
+                    : Color(uiColor: .secondarySystemFill)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .disabled(!canFind)
+            .accessibilityHint(Text(verbatim: isSubmitting ? "" : accessibleRecap))
+            .accessibilityFocused($findIsFocused)
+            .focused($keyboardFocus, equals: .find)
+            .accessibilityIdentifier(
+                SurroundUITestContract.AccessibilityID.quickMatchFind
+            )
         }
     }
 
@@ -213,6 +281,7 @@ private struct QuickMatchActionArea: View {
             }
         }
     }
+    #endif
 }
 
 private extension OGSQuickMatchActivityStatus {
@@ -280,7 +349,7 @@ private struct QuickMatchActivityLegend: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .systemSecondaryText()
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -300,6 +369,9 @@ private struct QuickMatchActivityLegend: View {
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(status == .playersWaiting
+            ? SurroundUITestContract.AccessibilityID.quickMatchWaitingLegend
+            : SurroundUITestContract.AccessibilityID.quickMatchPopularLegend)
     }
 }
 
@@ -384,6 +456,8 @@ struct QuickMatchForm<Header: View>: View {
     let activeCorrespondenceSearchCount: Int
     let isSubmitting: Bool
     @State private var advancedIsExpanded = false
+    @EnvironmentObject private var stackRouter: StackRouter
+    @State private var availability = ChallengeScreenSubscription(.availability)
     let eligibleOpenChallenges: [OGSSeekgraphChallenge]
     let allowsRemoteActivity: Bool
     let activeLiveEntry: OGSAutomatchEntry?
@@ -420,20 +494,33 @@ struct QuickMatchForm<Header: View>: View {
                 secondLine: ""
             )
         }
+        #if targetEnvironment(macCatalyst)
+        let summary = displayedDraft.quickMatchRecap(userRank: nil)
+        if displayedDraft.quickMatchIsValid {
+            return OGSQuickMatchRecap(firstLine: [summary.firstLine, displayedDraft.quickMatchHandicapSummary]
+                .joined(separator: " · "), secondLine: summary.secondLine)
+        }
+        return summary
+        #else
         return displayedDraft.quickMatchRecap(userRank: ogs.user?.ranking)
+        #endif
     }
 
     private var accessibleRecap: String {
         guard activeSettingsAreDisplayable else {
             return String(localized: "Unable to display match settings")
         }
+        #if targetEnvironment(macCatalyst)
+        return displayedDraft.quickMatchAccessibleRecap(userRank: nil)
+        #else
         return displayedDraft.quickMatchAccessibleRecap(userRank: ogs.user?.ranking)
+        #endif
     }
 
     private var activitySnapshot: OGSQuickMatchActivitySnapshot {
         OGSQuickMatchActivitySnapshot(
             availableEntries: ogs.automatchAvailableEntryByID.values,
-            popularity: ogs.quickMatchPopularityStats,
+            popularity: ogs.quickMatchPopularityStats(for: availability.owner),
             currentUserID: ogs.user?.id,
             currentRank: ogs.user?.ranking,
             lowerRankDifference: displayedDraft.lowerRankDifference,
@@ -492,54 +579,70 @@ struct QuickMatchForm<Header: View>: View {
     private var matchingOpenChallenges: [OGSSeekgraphChallenge] {
         let sizes = Set(displayedDraft.quickMatchSelectedBoardSizes)
         let speeds = Set(displayedDraft.quickMatchSelectedClocks.map(\.speed))
-        return eligibleOpenChallenges.filter { challenge in
-            guard !challenge.rengo else { return false }
-            let game = challenge.game
-            guard game.width == game.height,
-                  sizes.contains(game.width) else {
-                return false
+        return eligibleOpenChallenges.filter { $0.game.matchesQuickMatch(sizes: sizes, speeds: speeds) }
+    }
+
+    private func actionArea(inline: Bool = false) -> some View {
+        QuickMatchActionArea(
+            recap: recap,
+            accessibleRecap: accessibleRecap,
+            findTitle: findTitle,
+            isSearching: activeLiveEntry != nil,
+            isSubmitting: isSubmitting,
+            isCancelling: activeLiveEntry.map { cancellingEntryID == $0.uuid } ?? false,
+            canFind: draft.quickMatchIsValid
+                && activeLiveEntry == nil
+                && isConnected
+                && !restorationBlocksFind
+                && !isSubmitting,
+            canCancel: isConnected && cancellingEntryID == nil,
+            inline: inline,
+            disabledReason: activeLiveEntry != nil
+                ? (!isConnected
+                    ? String(localized: "Reconnect to OGS to cancel this search.")
+                    : nil)
+                : findDisabledReason,
+            onFind: onFind,
+            onCancel: {
+                if let activeLiveEntry {
+                    onCancel(activeLiveEntry)
+                }
             }
-            guard let speed = game.timeControl.speed else { return false }
-            return speeds.contains(speed)
-                || (speed == .live && speeds.contains(.rapid))
-                || (speed == .rapid && speeds.contains(.live))
-        }
+        )
     }
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        form()
+        #else
+        GeometryReader { geometry in
+            // A landscape phone can fit both cards across, but not a
+            // full-width row of boards below the pinned search controls.
+            let short = geometry.size.height < 420
+            let wide = geometry.size.width >= 630
+            let inline = short && wide && dynamicTypeSize <= .xxLarge
+            form(inline: inline, scrollsAction: short && !inline)
+        }
+        #endif
+    }
+
+    private func form(inline: Bool = false, scrollsAction: Bool = false) -> some View {
         VStack(spacing: 0) {
+            #if targetEnvironment(macCatalyst)
+            header
+            #else
             VStack(spacing: 0) {
                 header
-                QuickMatchActionArea(
-                    recap: recap,
-                    accessibleRecap: accessibleRecap,
-                    findTitle: findTitle,
-                    isSearching: activeLiveEntry != nil,
-                    isSubmitting: isSubmitting,
-                    isCancelling: activeLiveEntry.map { cancellingEntryID == $0.uuid } ?? false,
-                    canFind: draft.quickMatchIsValid
-                        && activeLiveEntry == nil
-                        && isConnected
-                        && !restorationBlocksFind
-                        && !isSubmitting,
-                    canCancel: isConnected && cancellingEntryID == nil,
-                    disabledReason: activeLiveEntry != nil
-                        ? (!isConnected
-                            ? String(localized: "Reconnect to OGS to cancel this search.")
-                            : nil)
-                        : findDisabledReason,
-                    onFind: onFind,
-                    onCancel: {
-                        if let activeLiveEntry {
-                            onCancel(activeLiveEntry)
-                        }
-                    }
-                )
+                if !scrollsAction { actionArea(inline: inline) }
             }
             .background(Color(.systemGray6).shadow(radius: 2))
             .zIndex(1)
+            #endif
 
             ScrollView {
+                #if !targetEnvironment(macCatalyst)
+                if scrollsAction { actionArea() }
+                #endif
                 VStack(alignment: .leading, spacing: 14) {
                     if let serverNotice {
                         Label {
@@ -557,7 +660,10 @@ struct QuickMatchForm<Header: View>: View {
 
                     if activeSettingsAreDisplayable {
                         VStack(alignment: .leading, spacing: 14) {
-                            if horizontalSizeClass == .compact {
+                            #if targetEnvironment(macCatalyst)
+                            macOptions
+                            #else
+                            if horizontalSizeClass == .compact && !inline {
                                 VStack(spacing: 14) {
                                     boardSizeSection
                                     gameSpeedSection
@@ -581,6 +687,7 @@ struct QuickMatchForm<Header: View>: View {
                             }
 
                             advancedSection
+                            #endif
 
                             if !matchingOpenChallenges.isEmpty {
                                 VStack(alignment: .leading, spacing: 14) {
@@ -651,10 +758,18 @@ struct QuickMatchForm<Header: View>: View {
                         )
                     }
                 }
+                #if targetEnvironment(macCatalyst)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                #else
                 .padding()
+                #endif
             }
             .background(Color(uiColor: .systemBackground))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchScroll)
+            #if targetEnvironment(macCatalyst)
+            actionArea()
+            #endif
         }
         .tint(.accentColor)
         .onAppear {
@@ -674,30 +789,33 @@ struct QuickMatchForm<Header: View>: View {
             }
         }
         .task(id: popularityRequestKey) {
-            guard allowsRemoteActivity else { return }
-            ogs.subscribeToAutomatchAvailability()
+            guard allowsRemoteActivity, !Task.isCancelled else { return }
+            availability.appear(using: ogs, in: stackRouter)
             guard let userRank = popularityRequestKey.userRank else { return }
             ogs.refreshQuickMatchPopularityStats(
+                for: availability.owner,
                 userRank: userRank,
                 lowerRankDifference: popularityRequestKey.lowerRankDifference,
                 upperRankDifference: popularityRequestKey.upperRankDifference
             )
         }
-        .onDisappear {
-            guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromAutomatchAvailability()
-        }
+        .onDisappear { availability.disappear() }
     }
 
     private var findTitle: String {
-        guard draft.quickMatchIsCorrespondenceOnly else { return String(localized: "Find a game") }
+        #if targetEnvironment(macCatalyst)
+        let single = String(localized: "Find Game")
+        #else
+        let single = String(localized: "Find a game")
+        #endif
+        guard draft.quickMatchIsCorrespondenceOnly else { return single }
         if activeCorrespondenceSearchCount > 0 {
             return correspondenceGameCount == 1
                 ? String(localized: "Find 1 more game")
                 : String(localized: "Find \(correspondenceGameCount) more games")
         }
         return correspondenceGameCount == 1
-            ? String(localized: "Find a game")
+            ? single
             : String(localized: "Find \(correspondenceGameCount) games")
     }
 
@@ -733,28 +851,32 @@ struct QuickMatchForm<Header: View>: View {
         }
     }
 
+    private var speedPicker: some View {
+        Picker("Game speed", selection: Binding(
+            get: { displayedDraft.quickMatchIsCorrespondenceOnly },
+            set: { correspondence in
+                guard correspondence != draft.quickMatchIsCorrespondenceOnly else { return }
+                if correspondence {
+                    realtimeClocks = Set(draft.quickMatchSelectedClocks)
+                    draft.toggleQuickMatchSpeed(.correspondence)
+                } else {
+                    draft.setQuickMatchClocks(realtimeClocks)
+                }
+            }
+        )) {
+            Text("Real-time", comment: "Quick Match speed category containing Blitz, Rapid, and Live games, contrasted with Correspondence.").tag(false)
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTab("live"))
+            Text("Correspondence").tag(true)
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTab("correspondence"))
+        }
+        .pickerStyle(.segmented)
+        .disabled(formIsDisabled)
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTabs)
+    }
+
     private var gameSpeedSection: some View {
         QuickMatchCard(String(localized: "Game speed")) {
-            Picker("Game speed", selection: Binding(
-                get: { displayedDraft.quickMatchIsCorrespondenceOnly },
-                set: { correspondence in
-                    guard correspondence != draft.quickMatchIsCorrespondenceOnly else { return }
-                    if correspondence {
-                        realtimeClocks = Set(draft.quickMatchSelectedClocks)
-                        draft.toggleQuickMatchSpeed(.correspondence)
-                    } else {
-                        draft.setQuickMatchClocks(realtimeClocks)
-                    }
-                }
-            )) {
-                Text("Real-time", comment: "Quick Match speed category containing Blitz, Rapid, and Live games, contrasted with Correspondence.").tag(false)
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTab("live"))
-                Text("Correspondence").tag(true)
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTab("correspondence"))
-            }
-            .pickerStyle(.segmented)
-            .disabled(formIsDisabled)
-            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchSpeedTabs)
+            speedPicker
 
             if displayedDraft.quickMatchIsCorrespondenceOnly {
                 VStack(alignment: .leading, spacing: 2) {
@@ -979,6 +1101,25 @@ struct QuickMatchForm<Header: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    private var clockPicker: some View {
+        Picker("Clock system", selection: Binding(
+            get: { displayedClockPreference },
+            set: { preference in
+                realtimeClockPreference = preference
+                draft.setQuickMatchClockPreference(preference)
+            }
+        )) {
+            ForEach([OGSQuickMatchClockPreference.flexible, .fischer, .byoyomi], id: \.self) { preference in
+                Text(preference.quickMatchTitle)
+                    .tag(preference)
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchClockPreference(preference.rawValue))
+            }
+            if displayedClockPreference == .mixed {
+                Text("Mixed clocks").tag(OGSQuickMatchClockPreference.mixed)
+            }
+        }
+    }
+
     private var clockSystemSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             if displayedDraft.quickMatchIsCorrespondenceOnly {
@@ -1000,22 +1141,7 @@ struct QuickMatchForm<Header: View>: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Picker("Clock system", selection: Binding(
-                    get: { displayedClockPreference },
-                    set: { preference in
-                        realtimeClockPreference = preference
-                        draft.setQuickMatchClockPreference(preference)
-                    }
-                )) {
-                    ForEach([OGSQuickMatchClockPreference.flexible, .fischer, .byoyomi], id: \.self) { preference in
-                        Text(preference.quickMatchTitle)
-                            .tag(preference)
-                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchClockPreference(preference.rawValue))
-                    }
-                    if displayedClockPreference == .mixed {
-                        Text("Mixed clocks").tag(OGSQuickMatchClockPreference.mixed)
-                    }
-                }
+                clockPicker
                 .pickerStyle(.segmented)
                 .disabled(formIsDisabled)
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchClockSystem)
@@ -1087,6 +1213,17 @@ struct QuickMatchForm<Header: View>: View {
     ) -> some View {
         Picker(title, selection: difference) {
             ForEach(0...9, id: \.self) { value in
+                #if targetEnvironment(macCatalyst)
+                if value == 0 {
+                    Text("Your rank").tag(value)
+                } else if value == 1 {
+                    Text(subtracts ? "1 rank below" : "1 rank above").tag(value)
+                } else if subtracts {
+                    Text("\(value) ranks below").tag(value)
+                } else {
+                    Text("\(value) ranks above").tag(value)
+                }
+                #else
                 if let rank = ogs.user?.ranking {
                     let computedRank = subtracts
                         ? rank - Double(value)
@@ -1097,11 +1234,237 @@ struct QuickMatchForm<Header: View>: View {
                     Text(value == 0 ? String(localized: "Your rank") : "±\(value)")
                         .tag(value)
                 }
+                #endif
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .labelsHidden()
+        #endif
         .pickerStyle(.menu)
         .buttonStyle(.bordered)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel(title)
     }
 }
+
+#if targetEnvironment(macCatalyst)
+// Every speed and header shares a column for each board. Measure once
+// across the presets so switching speeds cannot move the columns.
+@MainActor private let macClockWidth: CGFloat = {
+    let font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    let widest = OGSQuickMatchClockPreset.supportedBoardSizes
+        .flatMap { OGSQuickMatchClockPreset.presets(for: $0) }
+        .filter { $0.speed.isRealtime }
+        .map { ($0.quickMatchShortDescription as NSString).size(withAttributes: [.font: font]).width }
+        .max() ?? 0
+    return max(104, ceil(widest) + 2)
+}()
+
+private extension QuickMatchForm {
+    typealias ID = SurroundUITestContract.AccessibilityID
+
+    var macOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MacFormGroup {
+                HStack {
+                    Text("Board size")
+                    Spacer(minLength: 8)
+                    ForEach(OGSQuickMatchClockPreset.supportedBoardSizes, id: \.self) { size in
+                        let selected = displayedDraft.quickMatchSelectedBoardSizes.contains(size)
+                        let status = activitySnapshot.status(forBoardSize: size)
+                        HStack(spacing: 4) {
+                            MacCheckbox(title: "\(size)×\(size)", isOn: Binding(
+                                get: { selected },
+                                set: { if $0 != selected { draft.toggleQuickMatchBoardSize(size) } }
+                            ))
+                            .accessibilityLabel(status.quickMatchDescription.map {
+                                String(localized: "\(size) by \(size), \($0)")
+                            } ?? String(localized: "\(size) by \(size)"))
+                            .accessibilityIdentifier(ID.quickMatchBoardSize(size))
+                            QuickMatchActivityBadge(status: status, size: 10)
+                        }
+                    }
+                }
+                .macFormRow()
+                Divider()
+                HStack {
+                    Text("Game speed")
+                    Spacer(minLength: 8)
+                    speedPicker.labelsHidden().frame(maxWidth: MacSegmentedWidths.speed)
+                }
+                .macFormRow()
+            }
+            macSpeeds
+            MacFormGroup {
+                HStack {
+                    Text("Clock system")
+                    Spacer(minLength: 8)
+                    if displayedDraft.quickMatchIsCorrespondenceOnly {
+                        Text("Fischer")
+                            .systemSecondaryText()
+                            .accessibilityIdentifier(ID.quickMatchClockSystem)
+                    } else {
+                        clockPicker.labelsHidden().pickerStyle(.menu)
+                            .fixedSize()
+                            .help(displayedClockPreference == .flexible
+                                  ? String(localized: "Accepts either Fischer or Byo-Yomi clocks.")
+                                  : displayedClockPreference.quickMatchTitle)
+                            .accessibilityIdentifier(ID.quickMatchClockSystem)
+                    }
+                }
+                .macFormRow()
+                Divider()
+                macHandicap
+                Divider()
+                HStack {
+                    Text("Opponent rank")
+                    Spacer(minLength: 8)
+                    rankPickers
+                }
+                .macFormRow()
+            }
+            activityLegend
+        }
+        .disabled(formIsDisabled || isSubmitting)
+    }
+
+    @ViewBuilder
+    var macSpeeds: some View {
+        if displayedDraft.quickMatchIsCorrespondenceOnly {
+            MacFormGroup {
+                HStack {
+                    Text("Correspondence")
+                    QuickMatchActivityBadge(status: speedActivity(.correspondence), size: 10)
+                    Spacer(minLength: 4)
+                    macClockValues(.correspondence)
+                }
+                .macFormRow()
+                Divider()
+                GameSettingStepper(
+                    Text("Games to find"), value: $correspondenceGameCount, in: 1...10,
+                    reading: Text(verbatim: String(correspondenceGameCount))
+                ) {
+                    Text("Games to find: \(correspondenceGameCount)")
+                }
+                .accessibilityIdentifier(ID.quickMatchGameCount)
+                .macFormRow()
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Text("Speeds you would play")
+                    Spacer(minLength: 4)
+                    if activityBoardSizes.count > 1 {
+                        ForEach(activityBoardSizes, id: \.self) { size in
+                            Text(verbatim: "\(size)×\(size)")
+                                .frame(width: macClockWidth, alignment: .trailing)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .systemSecondaryText()
+                .padding(.horizontal, 12)
+                MacFormGroup {
+                    ForEach(OGSQuickMatchDraft.quickMatchSpeeds.filter(\.isRealtime), id: \.self) { speed in
+                        if speed != .blitz { Divider() }
+                        let selected = displayedDraft.quickMatchSelectedSpeeds.contains(speed)
+                        let status = speedActivity(speed)
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    MacCheckbox(title: speed.quickMatchTitle, isOn: Binding(
+                                        get: { selected },
+                                        set: { value in
+                                            guard value != selected else { return }
+                                            draft.toggleQuickMatchSpeed(speed, clockPreference: realtimeClockPreference)
+                                        }
+                                    ))
+                                    .accessibilityHint([speedEstimate(speed), status.quickMatchDescription]
+                                        .compactMap { $0 }.joined(separator: ", "))
+                                    .accessibilityIdentifier(ID.quickMatchSpeed(speed.rawValue))
+                                    QuickMatchActivityBadge(status: status, size: 10)
+                                }
+                                Text(speedEstimate(speed))
+                                    .font(.callout)
+                                    .systemSecondaryText()
+                                    .padding(.leading, 20)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityHidden(true)
+                            }
+                            Spacer(minLength: 0)
+                            macRealtimeClocks(speed)
+                        }
+                        .padding(.vertical, 7)
+                        .macFormRow()
+                    }
+                }
+            }
+        }
+    }
+
+    // Repeat equal times under each heading. Let the speed estimate
+    // wrap before the clock name, which needs to stay with its times.
+    func macRealtimeClocks(_ speed: TimeControlSpeed) -> some View {
+        let rows = displayedDraft.quickMatchClockRows(for: speed, fallbackPreference: displayedClockPreference)
+        let spoken = displayedDraft.quickMatchClockDetailLines(for: speed, fallbackPreference: displayedClockPreference)
+        return VStack(alignment: .trailing, spacing: 3) {
+            ForEach(rows, id: \.system) { row in
+                HStack(spacing: 10) {
+                    Text(row.system.quickMatchTitle)
+                        .systemSecondaryText()
+                        .fixedSize()
+                    ForEach(row.presets, id: \.boardSize) { preset in
+                        Text(preset.quickMatchShortDescription)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: macClockWidth, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: spoken.joined(separator: ", ")))
+        .accessibilityIdentifier(ID.quickMatchClockValues(speed.rawValue))
+    }
+
+    func macClockValues(_ speed: TimeControlSpeed) -> some View {
+        let clocks = displayedDraft.quickMatchClockDetailLines(
+            for: speed, fallbackPreference: displayedClockPreference
+        )
+        return Text(verbatim: ([speedEstimate(speed)] + clocks).joined(separator: " · "))
+            .systemSecondaryText()
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 6)
+            .accessibilityIdentifier(ID.quickMatchClockValues(speed.rawValue))
+    }
+
+    var macHandicap: some View {
+        HStack(spacing: 14) {
+            Text("Allow handicap games")
+            Spacer(minLength: 8)
+            if displayedDraft.handicap != .disabled {
+                MacCheckbox(title: String(localized: "Require handicap"), isOn: Binding(
+                    get: { displayedDraft.handicap == .required },
+                    set: { draft.handicap = $0 ? .required : .standard }
+                ))
+                .help("Require handicaps between players of different ranks.")
+                .accessibilityIdentifier(ID.quickMatchStrictHandicap)
+            }
+            Toggle("Allow handicap games", isOn: Binding(
+                get: { displayedDraft.handicap != .disabled },
+                set: { draft.handicap = $0 ? .standard : .disabled }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .help(handicapExplanation)
+            .accessibilityIdentifier(ID.quickMatchAllowHandicap)
+        }
+        .macFormRow()
+    }
+}
+#endif

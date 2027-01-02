@@ -23,13 +23,18 @@ struct HistoryGameCell: View {
     /// Home's cards inset the row; a grouped panel separates its rows.
     var inCard = false
     var showsSeparator = false
+    #if targetEnvironment(macCatalyst)
+    /// Home lists recent results from the history response without loading replays.
+    var macHome = false
+    var tableWidth: MacHistoryWidth?
+    #endif
     var retryPreview: (() -> Void)? = nil
     var action: () -> Void
     @EnvironmentObject var ogs: OGSService
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundTheme) private var theme
-    @ObservedObject var settings = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     /// The board stays 120 pt; the text beside it grows with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 140
 
@@ -261,13 +266,15 @@ struct HistoryGameCell: View {
 
     @ViewBuilder
     private var historyMenu: some View {
+        GameRowOpenActions(game: game, open: action)
         if let openPlayerProfile, let gameID = game.ogsID, gameID > 0 {
+            if WindowCommandHost.isSupported && !profilePlayers.isEmpty { Divider() }
             ForEach(profilePlayers, id: \.id) { player in
                 Button {
                     openPlayerProfile(player)
                 } label: {
                     Label("View Profile", systemImage: "person.crop.circle")
-                    Text(verbatim: player.usernameAndRank)
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                 }
                 .accessibilityIdentifier(
                     SurroundUITestContract.AccessibilityID.profileGameMenuEntry(gameID, player.id)
@@ -293,7 +300,6 @@ struct HistoryGameCell: View {
             ?? (userStoneColor == .black ? game.blackPlayer : game.whitePlayer)?.username
     }
 
-    private var hidesRank: Bool { settings[.hidesRank] ?? false }
 
     @ViewBuilder
     private var opponentLine: some View {
@@ -409,7 +415,137 @@ struct HistoryGameCell: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var resultColor: Color {
+        switch userResult {
+        case .win: theme.clockAgreementAccent(panelSurface, scheme: colorScheme)
+        case .loss: theme.clockSuddenDeathAccent(panelSurface, scheme: colorScheme)
+        default: theme.detailSecondaryForeground
+        }
+    }
+
+    /// The sign in Go notation belongs to the winning color. A loss by
+    /// 5.5 points still reads W+5.5 if White won.
+    private var resultNotation: String? {
+        guard userResult == .win || userResult == .loss,
+              let userStoneColor, let gameOutcome else {
+            return resultTitle == nil ? outcomeText : nil
+        }
+        let winner = userResult == .win ? userStoneColor : userStoneColor.opponentColor()
+        let side = winner == .black ? String(localized: "B+") : String(localized: "W+")
+        if let pointDifference {
+            return side + gameDetailPoints(pointDifference)
+        }
+        switch gameOutcome.lowercased() {
+        case "resignation", "resign", "r": return side + String(localized: "Resign")
+        default: return outcomeText.map { side + $0 }
+        }
+    }
+
+    private func dateLabel(_ date: Date) -> Text {
+        if Calendar.current.isDateInToday(date) { return Text("Today") }
+        if Calendar.current.isDateInYesterday(date) { return Text("Yesterday") }
+        if Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return Text(date, format: .dateTime.month(.abbreviated).day())
+        }
+        return Text(date, format: .dateTime.year().month(.abbreviated).day())
+    }
+
+    private var macHomeRow: some View {
+        let board = ActivityRowContents.board(width: game.width, height: game.height)
+        let summary = [board, resultNotation].compactMap { $0 }.joined(separator: " · ")
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: resultTitle ?? "—")
+                .fontWeight(.semibold)
+                .foregroundStyle(resultColor)
+                .frame(minWidth: 44, alignment: .leading)
+            if let opponent {
+                let extra = opponentRengoTeamSize.flatMap { $0 > 1 ? $0 - 1 : nil }
+                HomePlayerName(player: opponent, surface: nil, extra: extra,
+                               nameFont: .system(size: 13, weight: .medium), rankFont: .system(size: 13))
+            } else {
+                let players = [game.blackPlayer, game.whitePlayer].compactMap { $0?.usernameAndRank(hidesRank: hidesRank) }
+                Text(verbatim: displayGameName ?? players.joined(separator: " · "))
+            }
+            Spacer(minLength: 0)
+            Text(verbatim: summary)
+                .modifier(HomeSecondaryText())
+            if let ended = game.historySummary?.ended {
+                dateLabel(ended)
+                    .modifier(HomeSecondaryText())
+                    .frame(minWidth: 100, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .padding(8)
+        .modifier(MacHomeCellSurface(showsSeparator: showsSeparator))
+    }
+
+    @ViewBuilder
+    private func macTableRow(_ width: MacHistoryWidth) -> some View {
+        let board = ActivityRowContents.board(width: game.width, height: game.height)
+        let speed = game.historySummary?.speed ?? game.resolvedSpeed
+        let stone = userStoneColor.map { $0 == .black ? String(localized: "Black") : String(localized: "White") }
+        let ended = game.historySummary?.ended
+        MacHistoryLine(width: width, board: Text(verbatim: board),
+                       speed: Text(verbatim: speed?.quickMatchTitle ?? "—"),
+                       stone: Text(verbatim: stone ?? "—"),
+                       ended: ended.map(dateLabel) ?? Text(verbatim: "—")) {
+            let title = Text(verbatim: resultTitle ?? outcomeText ?? "—")
+                .fontWeight(.semibold).foregroundColor(resultColor)
+            if let detail = resultDetail {
+                Text("\(title) \(Text(verbatim: detail).foregroundColor(.secondary))",
+                     comment: "Game history result and how the game ended")
+            } else {
+                title
+            }
+        } opponent: {
+            if let opponent {
+                let extra = opponentRengoTeamSize.flatMap { $0 > 1 ? $0 - 1 : nil }
+                if opponent.id == ogs.user?.id {
+                    HStack(spacing: 4) {
+                        Text("You")
+                        if let extra { Text(verbatim: "+\(extra)").foregroundStyle(.secondary) }
+                    }
+                } else {
+                    HomePlayerName(player: opponent, surface: nil, extra: extra,
+                                   nameFont: .system(size: 13, weight: .medium), rankFont: .system(size: 13))
+                }
+            } else {
+                Text(verbatim: displayGameName ?? "—")
+            }
+        }
+        .font(.system(size: 13))
+        .frame(minHeight: 32)
+        .modifier(MacHomeCellSurface(showsSeparator: false))
+        .accessibilityElement(children: .combine)
+        .help([displayGameName, opponent?.usernameAndRank(hidesRank: hidesRank), resultTitle, resultDetail,
+               ended?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+    }
+    #endif
+
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        if let tableWidth {
+            Button(action: action) { macTableRow(tableWidth) }
+                .buttonStyle(.plain)
+                .contextMenu { historyMenu }
+                .modifier(GameLinkDrag(url: game.ogsURL))
+        } else if macHome {
+            Button(action: action) { macHomeRow }
+                .buttonStyle(.plain)
+                .contextMenu { historyMenu }
+                .modifier(GameLinkDrag(url: game.ogsURL))
+        } else {
+            boardRow
+        }
+        #else
+        boardRow
+        #endif
+    }
+
+    private var boardRow: some View {
         Button(action: action) {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
@@ -449,8 +585,98 @@ struct HistoryGameCell: View {
         }
         .buttonStyle(.plain)
         .contextMenu { historyMenu }
+        .modifier(GameLinkDrag(url: game.ogsURL))
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// All rows share the same column widths. Keep every field available when a
+/// sidebar or sheet leaves too little room for six single-line columns.
+enum MacHistoryWidth {
+    case narrow, medium, wide
+
+    init(points: CGFloat) {
+        self = points >= 740 ? .wide : points >= 590 ? .medium : .narrow
+    }
+}
+
+private struct MacHistoryLine<Result: View, Opponent: View>: View {
+    let width: MacHistoryWidth
+    let board: Text
+    let speed: Text
+    let stone: Text
+    let ended: Text
+    @ViewBuilder let result: () -> Result
+    @ViewBuilder let opponent: () -> Opponent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                result()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(2)
+                opponent().frame(maxWidth: .infinity, alignment: .leading)
+                if width != .narrow {
+                    board.frame(width: width == .wide ? 72 : 54, alignment: .leading)
+                    speed.frame(width: 115, alignment: .leading).lineLimit(2)
+                    stone.frame(width: width == .wide ? 80 : 55, alignment: .leading).lineLimit(2)
+                }
+                ended.foregroundStyle(.secondary).frame(width: 100, alignment: .trailing)
+            }
+            if width == .narrow {
+                HStack(spacing: 12) { board; speed; stone }
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, width == .wide ? 4 : 6)
+    }
+}
+
+/// A listing row only needs the metadata returned by game_history. Keep
+/// replay demand out of both the profile preview and the paginated table.
+struct MacHistoryTable: View {
+    let games: [Game]
+    let perspectivePlayerID: Int?
+    let identifier: (Game) -> String
+    var lastRowAppeared: (() -> Void)?
+    let open: (Game) -> Void
+    @State private var width = MacHistoryWidth.wide
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        LazyVStack(spacing: 0) {
+            MacHistoryLine(width: width, board: Text("Board"), speed: Text("Speed"),
+                           stone: Text("Played as"), ended: Text("Finished")) {
+                Text("Result")
+            } opponent: {
+                Text("Opponent")
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 26)
+            .accessibilityAddTraits(.isHeader)
+            Divider()
+            ForEach(games.enumerated(), id: \.element.id) { index, game in
+                HistoryGameCell(game: game, perspectivePlayerID: perspectivePlayerID,
+                                tableWidth: width) { open(game) }
+                    .background(Color.primary.opacity(index.isMultiple(of: 2) ? 0 : 0.035))
+                    .accessibilityIdentifier(identifier(game))
+                    .onAppear {
+                        if game.ogsID == games.last?.ogsID { lastRowAppeared?() }
+                    }
+            }
+        }
+        .background(Color(.systemBackground))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color(.separator), lineWidth: 0.5).allowsHitTesting(false) }
+        .onGeometryChange(for: MacHistoryWidth.self) { MacHistoryWidth(points: $0.size.width) } action: {
+            width = $0
+        }
+    }
+}
+#endif
 
 extension View {
     /// Lazy grids may create offscreen rows. Replay demand follows the scroll

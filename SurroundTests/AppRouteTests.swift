@@ -8,6 +8,93 @@ import SwiftUI
 import XCTest
 
 final class AppRouteTests: XCTestCase {
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacPresentationCommandsCheckTheReceivingWindowAgain() throws {
+        let main = NavigationService()
+        let detached = NavigationService(gameWindow: .game(42))
+        let route = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 43))
+        for nav in [main, detached] {
+            let window = Covering()
+            nav.windowPresentations = window
+            XCTAssertFalse(nav.canPresentMacSheet)
+            XCTAssertFalse(nav.canToggleMacActivity)
+            XCTAssertFalse(nav.canShowDemoFromSettings)
+            XCTAssertEqual(nav.placement(forGameLink: route), .separate)
+            XCTAssertFalse(nav.showMacStore(.support), "Leave the lapse notice available.")
+            XCTAssertNil(nav.macStore)
+            XCTAssertTrue(window.dismissals.isEmpty)
+
+            window.goes()
+            window.isMoving = true
+            XCTAssertEqual(nav.placement(forGameLink: route), .separate)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            window.goes()
+            nav.hasLocalMacPresentation = true
+            XCTAssertFalse(nav.canOfferMacPresentation)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            nav.hasLocalMacPresentation = false
+
+            XCTAssertTrue(nav.showMacStore(.support))
+            XCTAssertFalse(nav.canUseWindowCommands)
+            XCTAssertFalse(nav.canToggleMacActivity)
+            XCTAssertFalse(nav.showMacStore(.themes))
+            XCTAssertEqual(nav.macStore, .support)
+            nav.macStore = nil
+        }
+        XCTAssertEqual(main.placement(forGameLink: route), .inTab)
+        XCTAssertTrue(main.canShowDemoFromSettings)
+        XCTAssertFalse(detached.canShowDemoFromSettings)
+        main.home.showingNewGameView = true
+        XCTAssertFalse(main.canShowDemoFromSettings)
+        XCTAssertFalse(main.canToggleMacActivity)
+        main.home.showingNewGameView = false
+        main.openActivityFromMenuCommand(allActivity: nil, top: .zero)
+        XCTAssertTrue(main.canToggleMacActivity)
+        XCTAssertFalse(main.canPresentMacSheet)
+        XCTAssertTrue(detached.canPresentMacSheet)
+    }
+
+    @MainActor
+    func testMacThemeTrialLeavesAParkedDemoAlone() {
+        let nav = NavigationService()
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: true), .currentTab)
+        let existing = NSObject()
+        nav.demoGames.open(existing)
+        nav.updateMacDemoRoute()
+        XCTAssertTrue(nav.storeIsInMacDemo)
+        nav.select(.publicGames)
+        XCTAssertFalse(nav.storeIsInMacDemo)
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: false), .existingDemo)
+        XCTAssertEqual(nav.placementForSettingsDemo(themeTrial: true), .separateWindow)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertTrue(nav.demoGames.presentation === existing)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertTrue(nav.storeIsInMacDemo)
+        XCTAssertTrue(NavigationService(gameWindow: .demo(UUID())).storeIsInMacDemo)
+    }
+
+    @MainActor
+    func testMacSettingsAndAboutLinksPreserveTheCurrentGame() throws {
+        let nav = NavigationService()
+        nav.select(.publicGames)
+        let game = makeGame(42)
+        nav.showPublicGame(game)
+        let changes = countStackChanges(of: nav)
+
+        XCTAssertTrue(nav.handle(appURL: try link(.about)))
+        XCTAssertFalse(nav.requestsMacSettings)
+        XCTAssertTrue(nav.handle(appURL: try link(.settings)))
+        XCTAssertTrue(nav.requestsMacSettings)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertTrue(nav.publicGamesGame === game)
+        XCTAssertEqual(nav.stack(for: .publicGames).path, [.publicGame])
+        XCTAssertEqual(changes.value, 0)
+    }
+    #endif
+
+
     func testProductionAndBetaRoundTrips() throws {
         for scheme in AppURLScheme.allCases {
             let home = try XCTUnwrap(
@@ -774,6 +861,210 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(navigation.gameLoading(in: .home), 42)
     }
 
+    @MainActor
+    func testChallengeReplyOpensFromItsOwnOrDismissedSheet() {
+        for dismissed in [false, true] {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            navigation.home.showingNewGameView = true
+            let open = navigation.openerForChallenge()
+            if dismissed { navigation.home.showingNewGameView = false }
+            open(42)
+            XCTAssertFalse(navigation.home.showingNewGameView)
+            XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+            loads.answer(42, with: makeGame(42))
+            XCTAssertEqual(navigation.homesGame?.ogsID, 42)
+        }
+    }
+
+    @MainActor
+    func testLiveMatchFollowsTheSearchThroughNewGameAndActivity() {
+        for showActivity in [false, true] {
+            let navigation = NavigationService()
+            navigation.home.showingNewGameView = true
+            let open = navigation.openerForLiveMatch { _ in
+                XCTFail("The search is still visible")
+                return false
+            }
+            navigation.home.showingNewGameView = false
+            if showActivity {
+                navigation.openActivity(source: .homeSearching, horizontalSizeClass: .regular)
+            } else {
+                navigation.home.showingNewGameView = true
+            }
+            XCTAssertTrue(open(42))
+            XCTAssertFalse(navigation.home.showingNewGameView)
+            XCTAssertNil(navigation.main.activity)
+            XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+        }
+    }
+
+    @MainActor
+    func testLiveMatchProtectsANewDraftAndLaterGamePicks() {
+        for canOpenWindow in [false, true] {
+            let navigation = NavigationService()
+            var requests: [GameWindowID] = []
+            let open = navigation.openerForLiveMatch { requests.append($0); return canOpenWindow }
+            let sheet = StackRouter(), draft = ChallengeDraft()
+            navigation.home.showingNewGameView = true
+            navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+            sheet.formDraft = draft
+            XCTAssertEqual(open(42), canOpenWindow)
+            XCTAssertEqual(requests, [.game(42)])
+            XCTAssertTrue(navigation.home.showingNewGameView)
+            XCTAssertTrue(sheet.formDraft === draft)
+            XCTAssertNil(navigation.gameLoading(in: .home))
+
+            sheet.formDraft = nil
+            navigation.home.showingNewGameView = false
+            let later = navigation.openerForLiveMatch { requests.append($0); return canOpenWindow }
+            navigation.showHomeGame(makeGame(41))
+            XCTAssertEqual(later(43), canOpenWindow)
+            XCTAssertEqual(requests, [.game(42), .game(43)])
+            XCTAssertEqual(navigation.homesGame?.ogsID, 41)
+            let stale = navigation.openerForLiveMatch { _ in
+                XCTFail("The searching window closed")
+                return true
+            }
+            navigation.windowClosed()
+            XCTAssertFalse(stale(44))
+            XCTAssertNil(navigation.gameLoading(in: .home))
+        }
+    }
+
+    @MainActor
+    func testChallengeReplyCannotClearANewerSheetOrAReusedWindow() {
+        let (navigation, window) = coveredWindow()
+        navigation.home.showingNewGameView = true
+        let open = navigation.openerForChallenge()
+        navigation.home.showingNewGameView = false
+        navigation.home.showingNewGameView = true
+        let replacement = navigation.home.newGamePresentation
+        open(42)
+        XCTAssertEqual(navigation.home.newGamePresentation, replacement)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+        XCTAssertTrue(window.dismissals.isEmpty, "Check the origin before asking UIKit to close anything.")
+
+        navigation.home.showingNewGameView = false
+        navigation.home.showingPreferredSettings = true
+        open(42)
+        XCTAssertTrue(navigation.home.showingPreferredSettings)
+        XCTAssertTrue(window.dismissals.isEmpty)
+        navigation.home.showingPreferredSettings = false
+        window.goes()
+        navigation.windowClosed()
+        open(42)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+        navigation.openerForChallenge()(43)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 43)
+    }
+
+    @MainActor
+    func testChallengeReplyRechecksTheActivityListWhenTheCoverLowers() {
+        let cover = Cover()
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        func activity() -> ActivityRequest {
+            ActivityRequest(source: .nowSection, style: .popover,
+                            anchor: CGRect(x: 8, y: 8, width: 44, height: 44))
+        }
+        navigation.main.activity = activity()
+        navigation.openerForChallenge()(42)
+        XCTAssertNotNil(navigation.heldInternalNavigation)
+        let replacement = activity()
+        navigation.main.activity = replacement
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.main.activity, replacement)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+        navigation.openerForChallenge()(43)
+        XCTAssertEqual(navigation.gameLoading(in: .home), 43)
+        XCTAssertNil(navigation.main.activity)
+    }
+
+    @MainActor
+    func testAnEarlierInvitationCannotReplaceANewerAcceptedGame() throws {
+        for loading in [false, true] {
+            let navigation = NavigationService(), loads = ControlledGameLoads()
+            navigation.gameLoader = loads.loader
+            let first = navigation.openerForChallenge()
+            let second = navigation.openerForChallenge()
+            if loading { first(41) }
+            second(42)
+            XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+            if loading {
+                XCTAssertEqual(loads.cancelled, [41])
+                loads.answer(41, with: makeGame(41))
+                XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+            }
+            loads.answer(42, with: makeGame(42))
+            if !loading { first(41) }
+            XCTAssertNil(navigation.gameLoading(in: .home))
+            XCTAssertEqual(navigation.homesGame?.ogsID, 42)
+        }
+    }
+
+    @MainActor
+    func testChallengeRepliesKeepTheMostRecentSuccessfulChoiceUnderACover() {
+        let cover = Cover()
+        let navigation = window(store: SuperchatStore(preferences: nil), cover: cover)
+        let first = navigation.openerForChallenge()
+        let second = navigation.openerForChallenge()
+        _ = navigation.openerForChallenge() // No game came back.
+        second(42)
+        first(41)
+        cover.isRaised = false
+        navigation.replayHeldNavigation()
+        XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+    }
+
+    @MainActor
+    func testPickingAPublicGamePreventsALateInvitationFromTakingFocus() {
+        let navigation = NavigationService()
+        let open = navigation.openerForChallenge()
+        navigation.select(.publicGames)
+        navigation.showPublicGame(makeGame(41))
+        open(42)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+        XCTAssertEqual(navigation.rootView, .publicGames)
+        XCTAssertEqual(navigation.publicGamesGame?.ogsID, 41)
+    }
+
+    @MainActor
+    func testChallengeReplyProtectsLaterGameChoicesAndEditsWhileClearing() throws {
+        let navigation = NavigationService()
+        let stale = navigation.openerForChallenge()
+        navigation.showHomeGame(makeGame(41))
+        stale(42)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+        let stack = navigation.stack(for: .home)
+        let page = try XCTUnwrap(stack.pages[.homeGame])
+        for kind in [StackRouter.GameEdit.Kind.stone, .study] {
+            for whileClearing in [false, true] {
+                let window = Covering()
+                navigation.windowPresentations = window
+                navigation.looksAgain = window.looksAgain
+                let open = navigation.openerForChallenge()
+                if whileClearing {
+                    open(42)
+                    XCTAssertTrue(navigation.isClearingTheWindow)
+                }
+                let owner = UUID()
+                stack.reportGameEdit(.init(ticket: page.ticket, kind: kind), owner: owner)
+                if !whileClearing { open(42) }
+                window.goes()
+                XCTAssertFalse(navigation.isClearingTheWindow)
+                XCTAssertNil(navigation.gameLoading(in: .home))
+                XCTAssertEqual(navigation.homesGame?.ogsID, 41)
+                stack.reportGameEdit(nil, owner: owner)
+            }
+        }
+        let open = navigation.openerForChallenge()
+        navigation.demoGames.open(NSObject())
+        open(42)
+        XCTAssertNotNil(navigation.demoGames.presentation)
+        XCTAssertNil(navigation.gameLoading(in: .home))
+    }
+
     /// A link followed again while its game loads, or after it could not be
     /// loaded, loads it anew on a page of its own.
     @MainActor
@@ -949,12 +1240,15 @@ final class AppRouteTests: XCTestCase {
             XCTAssertTrue(navigation.stack(for: tab).pages.isEmpty, "\(tab)")
 
             navigation.handle(route: try route(tab, game: 43))
-            navigation.handle(route: try route(.settings))
+            // Use a second tab on every platform. Settings has its own window on Mac.
+            let elsewhere: RootView = tab == .home ? .publicGames : .home
+            navigation.handle(route: try route(elsewhere))
+            XCTAssertEqual(navigation.rootView, elsewhere)
             XCTAssertEqual(loads.cancelled, [42], "\(tab): a link elsewhere")
             XCTAssertEqual(navigation.gameLoading(in: tab), 43, "\(tab)")
             loads.answer(43, with: makeGame(43))
             XCTAssertEqual(navigation.stack(for: tab).pages[gameRoute]?.game?.ogsID, 43, "\(tab)")
-            XCTAssertEqual(navigation.rootView, .settings, "\(tab): the game that comes moves nothing")
+            XCTAssertEqual(navigation.rootView, elsewhere, "\(tab): the game that comes moves nothing")
         }
     }
 
@@ -2115,7 +2409,12 @@ final class AppRouteTests: XCTestCase {
             navigation.home.showingPreferredSettings = true
             ogs.user = OGSUser(username: "First", id: 101)
             XCTAssertTrue(navigation.home.showingNewGameView && navigation.home.showingPreferredSettings)
+            let lateMatch = navigation.openerForLiveMatch { _ in
+                XCTFail("A search belongs to the previous account")
+                return true
+            }
             ogs.user = accountID.map { OGSUser(username: "Second", id: $0) }
+            XCTAssertFalse(lateMatch(42))
             XCTAssertFalse(navigation.home.showingNewGameView)
             XCTAssertFalse(navigation.home.showingPreferredSettings)
         }
@@ -2431,9 +2730,10 @@ final class AppRouteTests: XCTestCase {
             throw XCTSkip("The source tree is not readable from this test run.")
         }
         let window = try String(contentsOf: app.appendingPathComponent("Views/MainView.swift"), encoding: .utf8)
-        XCTAssertNotNil(window.range(of: #"return WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#,
-                                     options: .regularExpression),
-                        "The window shows Home's sheets, inside Activity's.")
+        let host = #"WindowEnvironmentHost \{ tabNavigation\(in: \$0\) \}\s*\.modifier\(nav\.windowCommandHost\)"#
+        let sheets = #"\s*\.modifier\(HomeSheets\(\)\)\s*\.modifier\(ActivitySheetPresenter\(\)\)"#
+        XCTAssertNotNil(window.range(of: host + sheets, options: .regularExpression),
+                        "The window shows Home's sheets outside the tab commands and inside Activity's.")
         for name in Set(RootView.allCases.flatMap(files)).sorted() {
             var text = try String(contentsOf: app.appendingPathComponent("Views/\(name).swift"), encoding: .utf8)
             if name == "HomeView",

@@ -20,9 +20,8 @@ import Foundation
 
 /// What the results store asks of its window.
 protocol ActivityNavigating: AnyObject {
-    /// Opens a game, which closes the window's sheets, the Activity list
-    /// among them.
-    func openGame(_ gameID: Int)
+    /// Captures this window's destination at the start of the request.
+    func openerForChallenge() -> (Int) -> Void
     /// Speaks once per app, on behalf of this window.
     func announce(_ announcement: AppAnnouncement)
 }
@@ -39,6 +38,7 @@ final class ActivityResults: ObservableObject {
         /// Whether the game with this id is among the user's games.
         var hasActiveGame: (Int) -> Bool
         var automatchLifecycleEvents: AnyPublisher<OGSAutomatchLifecycleEvent, Never>
+        var hostedRengo: AnyPublisher<[Int: OGSSeekgraphChallenge], Never>?
 
         static func live(_ ogs: OGSService) -> Client {
             Client(
@@ -48,7 +48,8 @@ final class ActivityResults: ObservableObject {
                 leaveRengo: { ogs.leaveRengoChallenge(challenge: $0) },
                 startRengo: { ogs.startRengoGame(challenge: $0) },
                 hasActiveGame: { ogs.activeGames[$0] != nil },
-                automatchLifecycleEvents: ogs.automatchLifecycleEvents.eraseToAnyPublisher()
+                automatchLifecycleEvents: ogs.automatchLifecycleEvents.eraseToAnyPublisher(),
+                hostedRengo: ogs.$hostingRengoChallengeById.eraseToAnyPublisher()
             )
         }
     }
@@ -154,6 +155,7 @@ final class ActivityResults: ObservableObject {
         let request: Request
         /// The row's tries before this one: none, unless it is a Retry.
         let earlier: Tries
+        let openGame: ((Int) -> Void)?
     }
 
     /// A row's latest attempt in one session.
@@ -189,6 +191,8 @@ final class ActivityResults: ObservableObject {
     private weak var navigator: ActivityNavigating?
     private var scheduler: OGSWebsocketScheduling = OGSMainQueueWebsocketScheduler.shared
     private var lifecycleSubscription: AnyCancellable?
+    private var rengoSubscription: AnyCancellable?
+    private var hostedRengo: [Int: OGSSeekgraphChallenge]?
 
     /// The begun sessions, oldest first. The last is live.
     private var sessionOrder: [UUID] = []
@@ -239,6 +243,31 @@ final class ActivityResults: ObservableObject {
         }
         lifecycleSubscription = client.automatchLifecycleEvents
             .sink { [weak self] event in self?.receive(event.kind) }
+        hostedRengo = nil
+        rengoSubscription = client.hostedRengo?.sink { [weak self] challenges in
+            self?.hostedRengo = challenges
+            self?.dropObsoleteStarts()
+        }
+    }
+
+    /// A retry cannot start a different lineup. Show the current card again
+    /// so the host can review the new teams before choosing Start.
+    private func isObsoleteStart(_ request: Request) -> Bool {
+        guard case .start(let original, _) = request, let hostedRengo else { return false }
+        return hostedRengo[original.id]?.game != original.game
+    }
+
+    private func dropObsoleteStarts() {
+        for (session, rows) in records {
+            let outdated = rows.filter { $0.value.entry.state == .failed && isObsoleteStart($0.value.request) }
+            guard !outdated.isEmpty else { continue }
+            for item in outdated.keys {
+                records[session]?[item] = nil
+                if session == chromeSession { chromeSettledAt[item] = nil }
+            }
+            if session == chromeSession { scheduleChromeDeadline() }
+            publish(session)
+        }
     }
 
     // MARK: Sessions
@@ -381,7 +410,7 @@ final class ActivityResults: ObservableObject {
         lastAttemptID += 1
         let earlier = isRetry ? records[session]?[itemID]?.tries ?? Tries() : Tries()
         let attempt = Attempt(id: lastAttemptID, session: session, itemID: itemID, request: request,
-                              earlier: earlier)
+                              earlier: earlier, openGame: navigator?.openerForChallenge())
         let time = now()
         if records[session] != nil {
             records[session]?[itemID] = Record(
@@ -580,10 +609,8 @@ final class ActivityResults: ObservableObject {
             if attempt.request.hidesOnSuccess, !hiddenIDs.contains(itemID) {
                 hiddenIDs.insert(itemID)
             }
-            // The user's own action, so the game opens even after the list
-            // closed; the open itself says what happened. The list closes
-            // with the open, so while the window is covered both wait.
-            navigator?.openGame(gameID)
+            // A closed list is fine. Its replacement belongs to another action.
+            attempt.openGame?(gameID)
         case .succeeded(let outcome):
             // The announcement waits before the result publishes, so a row
             // that takes VoiceOver focus as it publishes can claim it.
@@ -602,7 +629,11 @@ final class ActivityResults: ObservableObject {
                                 speech: action.failureText),
                 about: itemID
             )
-            record(.failed, for: attempt)
+            if isObsoleteStart(attempt.request) {
+                resolve(attempt, .removed)
+            } else {
+                record(.failed, for: attempt)
+            }
         case .removed:
             guard records[attempt.session]?[itemID]?.attemptID == attempt.id else { return }
             records[attempt.session]?[itemID] = nil

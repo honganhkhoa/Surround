@@ -1,5 +1,4 @@
-/// Every layout presents the same single panel. Switching tasks changes only
-/// presentation; their retained analysis work and chat draft belong to the game.
+/// The primary task on the board. Mac can keep the conversation next to it.
 enum GameDetailPanel: Hashable {
     case playerInfo
     case chat
@@ -26,40 +25,52 @@ struct GameDetailChatRestore: Equatable {
 }
 
 struct GameDetailInteraction: Equatable {
-    private(set) var panel: GameDetailPanel
-    var isAnalyzing: Bool { panel == .analyze }
-    var isChatVisible: Bool { panel == .chat }
+    let allowsConcurrentPanels: Bool
+    private(set) var isAnalyzing = false
+    private(set) var isChatVisible = false
+    var panel: GameDetailPanel {
+        isAnalyzing ? .analyze : (isChatVisible ? .chat : .playerInfo)
+    }
     // Context changes reset retained work even when Analyze is not visible.
     private(set) var analysisResetRevision = 0
 
-    init(panel: GameDetailPanel = .playerInfo) {
-        self.panel = panel
+    init(panel: GameDetailPanel = .playerInfo, allowsConcurrentPanels: Bool = false) {
+        self.allowsConcurrentPanels = allowsConcurrentPanels
+        selectPanel(panel)
+    }
+
+    static func forGame(panel: GameDetailPanel = .playerInfo) -> Self {
+        #if targetEnvironment(macCatalyst)
+        Self(panel: panel, allowsConcurrentPanels: true)
+        #else
+        Self(panel: panel)
+        #endif
     }
 
     mutating func selectPanel(_ panel: GameDetailPanel) {
-        self.panel = panel
+        switch panel {
+        case .analyze: setAnalyzing(true)
+        case .chat: setChatVisible(true)
+        case .playerInfo:
+            isAnalyzing = false
+            isChatVisible = false
+        }
     }
 
     mutating func setAnalyzing(_ analyzing: Bool) {
-        if analyzing {
-            panel = .analyze
-        } else if isAnalyzing {
-            panel = .playerInfo
-        }
+        isAnalyzing = analyzing
+        if analyzing && !allowsConcurrentPanels { isChatVisible = false }
     }
 
     mutating func setChatVisible(_ visible: Bool) {
-        if visible {
-            panel = .chat
-        } else if panel == .chat {
-            panel = .playerInfo
-        }
+        isChatVisible = visible
+        if visible && !allowsConcurrentPanels { isAnalyzing = false }
     }
 
     /// Reset presentation intent on account or game-speed transitions. Preserve
     /// a monotonic revision so the retained game owner observes the reset.
     mutating func resetPanels() {
-        panel = .playerInfo
+        selectPanel(.playerInfo)
         analysisResetRevision += 1
     }
 

@@ -1,4 +1,5 @@
 import AVFAudio
+import Combine
 import UIKit
 import XCTest
 
@@ -286,6 +287,75 @@ final class StonePlacementSoundTests: XCTestCase {
         player.reset()
         XCTAssertTrue(started.allSatisfy { $0.stops == 1 }, "\(audio.actions)")
         XCTAssertEqual(player.liveVoiceCount, 0)
+    }
+
+    func testALateListenerCannotReplayAnAlreadySoundedCapture() throws {
+        for lateFirst in [false, true] {
+            let game = Game(width: 9, height: 9, blackName: "B", whiteName: "W", gameId: .OGS(901))
+            try game.makeMove(move: .placeStone(0, 1))
+            try game.makeMove(move: .placeStone(0, 0))
+            let audio = AudioRecorder(), first = soundPlayer(audio)
+            let commits = game.moveCommits.sink { first.play(commit: $0, theme: .standard, enabled: true) }
+            defer { commits.cancel() }
+            let capture = Move.placeStone(1, 0)
+            XCTAssertNotNil(game.commitMove(capture, from: game.currentPosition, id: UUID()))
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+            let late = soundPlayer(audio)
+            let echo = game.moveApplied.sink { event in
+                for player in lateFirst ? [late, first] : [first, late] {
+                    player.play(move: event, theme: .standard, enabled: true)
+                }
+            }
+            defer { echo.cancel() }
+            try game.makeMove(move: capture)
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 1)
+            game.undoLastMoves(count: 1)
+            try game.makeMove(move: capture)
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 2)
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 2)
+        }
+    }
+
+    func testOnlyAPlayedAndUnrefusedCommitClaimsTheEcho() throws {
+        for played in [false, true] {
+            let game = Game(width: 9, height: 9, blackName: "B", whiteName: "W", gameId: .OGS(902))
+            let audio = AudioRecorder(), first = soundPlayer(audio)
+            let id = UUID(), move = Move.placeStone(2, 2)
+            let commits = game.moveCommits.sink { first.play(commit: $0, theme: .standard, enabled: played) }
+            XCTAssertNotNil(game.commitMove(move, from: game.currentPosition, id: id))
+            if played { game.withdrawMoveCommit(id: id) }
+            commits.cancel()
+            let late = soundPlayer(audio)
+            let applied = game.moveApplied.sink { late.play(move: $0, theme: .standard, enabled: true) }
+            defer { applied.cancel() }
+            try game.makeMove(move: move)
+            XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, played ? 2 : 1)
+        }
+    }
+
+    func testTwoBoardsPlayASharedPlacementAndItsCaptureOnlyOnce() throws {
+        let audio = AudioRecorder()
+        let front = soundPlayer(audio)
+        let other = soundPlayer(audio)
+        let move = try captureMove(count: 2)
+        let id = UUID()
+        let commit = Game.MoveCommit.committed(move, id: id)
+        front.play(commit: commit, theme: .standard, enabled: true)
+        other.play(commit: commit, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 1)
+        let echo = try captureMove(count: 2)
+        other.play(move: echo, theme: .standard, enabled: true)
+        front.play(move: echo, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 1)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 1)
+
+        let next = try captureMove(count: 1)
+        front.play(move: next, theme: .standard, enabled: false)
+        other.play(move: next, theme: .standard, enabled: true)
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("play:") }.count, 2, "A hidden board can't claim the sound")
+        XCTAssertEqual(audio.actions.filter { $0.hasPrefix("schedule:") }.count, 2)
     }
 
     func testCommittedStonePlaysAtOnceAndItsEchoPlaysNothing() throws {

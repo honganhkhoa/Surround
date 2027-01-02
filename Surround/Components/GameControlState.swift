@@ -6,12 +6,237 @@
 import Foundation
 import Combine
 
+/// Only a pending stone is a keyboard submission. A pass and the two
+/// ways of ending a game always open a confirmation. Keep local actions
+/// available during a disconnect, including removing a pending stone.
+enum GamePlayAction: Hashable {
+    case enterCoordinate, submit, clear, pass, undo, cancel, resign, estimate, acceptScore
+}
+
+struct GamePlayAvailability: Equatable {
+    private(set) var actions: Set<GamePlayAction> = []
+
+    init(isPlaying: Bool, turn: Bool, inPlay: Bool, handicapPlacement: Bool,
+         canCancel: Bool, canUndo: Bool, hasUndoRequest: Bool, needsScoreAcceptance: Bool,
+         allowsEstimate: Bool, connected: Bool, blocked: Bool, preview: Bool, pending: Move?) {
+        guard !blocked, !preview else { return }
+        if case .placeStone = pending { actions.insert(.clear) }
+        if inPlay, allowsEstimate { actions.insert(.estimate) }
+        guard isPlaying, connected else { return }
+        actions.insert(canCancel ? .cancel : .resign)
+        if needsScoreAcceptance { actions.insert(.acceptScore) }
+        guard inPlay else {
+            if pending == nil { actions.insert(.enterCoordinate) }
+            return
+        }
+        if canUndo, !hasUndoRequest, pending == nil { actions.insert(.undo) }
+        guard turn else { return }
+        if pending == nil, !hasUndoRequest { actions.insert(.enterCoordinate) }
+        if case .placeStone = pending, !hasUndoRequest {
+            actions.insert(.submit)
+        } else if pending == nil, !handicapPlacement {
+            actions.insert(.pass)
+        }
+    }
+}
+
+/// Snapshot for both the sheet’s diagram and edits to the selected position.
+/// Once the tool or a label changes, the displayed proposal is out of date.
+struct AnalysisBoardTools: Equatable {
+    var tool: AnalyzeBoardTool = .moves
+    var markups: BoardMarkups = [:]
+
+    func editing(_ point: BoardPoint) -> BoardMarkups? {
+        guard tool != .moves else { return nil }
+        var result = markups
+        if tool.clears(markups[point]) {
+            guard markups[point]?.isVisible == true else { return nil }
+            result[point] = nil
+        } else {
+            result.paint(tool, at: point)
+        }
+        return result
+    }
+}
+
+/// A coordinate previews a legal move on the original board. The local
+/// demo uses the same rules without needing an OGS account or connection.
+struct BoardCoordinateRequest: Identifiable {
+    let id = UUID()
+    let position: BoardPosition
+    let placementRule: BoardPosition.PlacementRule
+    let analysis: AnalysisBoardTools?
+    var isAnalysis: Bool { analysis != nil }
+    var editsMarks: Bool { analysis.map { $0.tool != .moves } ?? false }
+    private let allowsPlacement: Bool
+
+    init(game: Game) {
+        position = game.currentPosition
+        analysis = nil
+        allowsPlacement = game.gamePhase != .stoneRemoval
+        placementRule = game.placementRule(from: position)
+    }
+
+    init(game: Game, analyzing selected: BoardPosition, tools: AnalysisBoardTools) {
+        position = selected
+        analysis = tools
+        allowsPlacement = tools.tool == .moves
+        placementRule = game.placementRule(from: selected)
+    }
+
+    func updatedMarks(_ coordinate: String) -> BoardMarkups? {
+        guard editsMarks, let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height)
+        else { return nil }
+        return analysis?.editing(point)
+    }
+
+    func matches(_ game: Game) -> Bool {
+        !isAnalysis && position === game.currentPosition
+            && placementRule == game.placementRule(from: position)
+    }
+
+    func candidate(_ coordinate: String) -> (move: Move, position: BoardPosition)? {
+        guard allowsPlacement,
+              let point = BoardPoint(coordinate: coordinate, width: position.width, height: position.height),
+              let next = point.placement(on: position, rule: placementRule) else { return nil }
+        return (point.move, next)
+    }
+}
+
+/// A local move or annotation belongs to a particular window's tree and
+/// selection. It takes the analysis path even at the live position.
+struct AnalysisCoordinateRequest: Identifiable {
+    let board: BoardCoordinateRequest
+    private let owner: ObjectIdentifier
+    private let tree: ObjectIdentifier
+    private let accountID: Int?
+    private let revision: UInt64
+    var id: UUID { board.id }
+
+    init?(game: Game, account: Int?, selected: BoardPosition, tools: AnalysisBoardTools = .init()) {
+        guard game.analysisAvailable, game.moveTree.contains(selected) else { return nil }
+        board = BoardCoordinateRequest(game: game, analyzing: selected, tools: tools)
+        owner = ObjectIdentifier(game)
+        tree = ObjectIdentifier(game.moveTree)
+        accountID = account
+        revision = selected.scoringRevision
+    }
+
+    func matches(_ game: Game, account: Int?, selected: BoardPosition?, tools: AnalysisBoardTools = .init()) -> Bool {
+        guard board.analysis == tools, let selected, selected === board.position, selected.scoringRevision == revision,
+              accountID == account, owner == ObjectIdentifier(game),
+              tree == ObjectIdentifier(game.moveTree), game.moveTree.contains(selected) else { return false }
+        return game.analysisAvailable && board.placementRule == game.placementRule(from: selected)
+    }
+
+    func add(_ coordinate: String, in game: Game, account: Int?, selected: BoardPosition?,
+             tools: AnalysisBoardTools = .init()) -> BoardPosition? {
+        guard matches(game, account: account, selected: selected, tools: tools),
+              let move = board.candidate(coordinate)?.move else { return nil }
+        return try? game.makeMove(move: move, fromAnalyticsPosition: board.position)
+    }
+}
+
+/// A read-only proposal. A group can span empty points or cover many
+/// intersections. Keep the exact selection until the player sends it.
+struct ScoringSelection: Equatable {
+    let point: BoardPoint
+    let option: StoneRemovalOption
+    let state: PointState
+    let restoring: Bool
+    let points: Set<[Int]>
+
+    init?(coordinate: String, option: StoneRemovalOption, on board: BoardPosition) {
+        guard let point = BoardPoint(coordinate: coordinate, width: board.width, height: board.height) else { return nil }
+        self.init(point: point, option: option, on: board)
+    }
+
+    init?(point: BoardPoint, option: StoneRemovalOption, on board: BoardPosition) {
+        guard let points = option.points(at: point, on: board), !points.isEmpty else { return nil }
+        self.point = point
+        self.option = option
+        self.state = board[point.row, point.column]
+        self.restoring = board.removedStones?.contains([point.row, point.column]) == true
+        self.points = points
+    }
+
+    func coordinates(on board: BoardPosition) -> String {
+        points.map { BoardPoint(row: $0[0], column: $0[1]) }.sorted().compactMap {
+            $0.coordinate(width: board.width, height: board.height)
+        }.joined(separator: ", ")
+    }
+}
+
+/// A move belongs to the player whose turn opened the sheet. Both
+/// players can edit a score, but only while its proposal is current.
+struct GameCoordinateRequest: Identifiable {
+    private struct Proposal: Equatable {
+        let gameRevision: UInt64
+        let positionRevision: UInt64
+        let player: StoneColor?
+
+        init(_ game: Game) {
+            gameRevision = game.scoringRevision
+            positionRevision = game.currentPosition.scoringRevision
+            player = game.userStoneColor
+        }
+    }
+
+    let gameID: GameID
+    let accountID: Int
+    let board: BoardCoordinateRequest
+    private let proposal: Proposal?
+    var isScoring: Bool { proposal != nil }
+    var id: UUID { board.id }
+
+    init(game: Game, accountID: Int) {
+        self.gameID = game.ID
+        self.accountID = accountID
+        self.board = BoardCoordinateRequest(game: game)
+        self.proposal = game.gamePhase == .stoneRemoval ? Proposal(game) : nil
+    }
+
+    func matches(_ game: Game, account: Int?) -> Bool {
+        guard gameID == game.ID, accountID == account, board.matches(game),
+              board.position.estimatedScores == nil, let player = game.userStoneColor else { return false }
+        if let proposal {
+            return game.gamePhase == .stoneRemoval && proposal == Proposal(game)
+        }
+        return game.gamePhase == .play && game.isUserTurn && player == board.position.nextToMove
+            && !game.hasCurrentUndoRequest
+    }
+
+    func reviewedPoints(_ selection: ScoringSelection, in game: Game, account: Int?) -> Set<[Int]>? {
+        guard isScoring, matches(game, account: account),
+              selection == ScoringSelection(point: selection.point, option: selection.option, on: game.currentPosition)
+        else { return nil }
+        return selection.points
+    }
+}
+
 struct GameControlConfirmation: Identifiable {
     enum Kind {
         case pass
         case resume
         case resign
         case cancel
+        /// Score proposals can change under a visible confirmation.
+        case acceptScore(position: ObjectIdentifier, stones: Set<[Int]>)
+
+        func applies(to game: Game) -> Bool {
+            switch self {
+            case .pass: return game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
+            case .resume: return game.isUserPlaying && game.gamePhase == .stoneRemoval
+            case .resign: return game.isUserPlaying && game.gamePhase != .finished && !game.canBeCancelled
+            case .cancel: return game.isUserPlaying && game.canBeCancelled
+            case let .acceptScore(position, stones):
+                guard game.isUserPlaying, game.gamePhase == .stoneRemoval,
+                      let color = game.userStoneColor else { return false }
+                return position == ObjectIdentifier(game.currentPosition)
+                    && stones == (game.currentPosition.removedStones ?? [])
+                    && game.removedStonesAccepted[color] != game.currentPosition.removedStones
+            }
+        }
     }
 
     let id = UUID()
@@ -36,25 +261,6 @@ final class GameControlState: ObservableObject {
         case unconfirmed
         case refreshing
         case refreshed
-    }
-
-    private enum ScoringWaitResult {
-        case confirmed
-        case unconfirmed
-    }
-
-    private struct ScoringRecovery {
-        let id = UUID()
-        let context: Context
-        let snapshot: () -> AnyPublisher<Void, Error>
-        let phaseExit: AnyPublisher<Void, Never>
-        let connection: AnyPublisher<OGSWebsocketStatus, Never>
-        let refresh: () -> Void
-    }
-
-    private enum ScoringRecoverySignal: Equatable {
-        case snapshot
-        case phaseExit
     }
 
     private struct Context: Equatable {
@@ -83,10 +289,19 @@ final class GameControlState: ObservableObject {
     }
 
     @Published private(set) var isBusy = false
+    @Published var coordinateRequest: GameCoordinateRequest?
+    // Return in the coordinate field only selects a point. Even with
+    // one-click play enabled, that particular stone needs Submit.
+    weak var typedStone: BoardPosition?
+
+    func canAutoSubmit(_ position: BoardPosition?) -> Bool {
+        guard let position else { return false }
+        return position !== typedStone
+    }
     @Published var confirmation: GameControlConfirmation?
     @Published var rematchPresentation: GameRematchPresentation?
-    @Published private(set) var requiresScoringRefresh = false
     @Published private(set) var scoringNotice: ScoringNotice?
+    var requiresScoringRefresh: Bool { scoringNotice == .unconfirmed || scoringNotice == .refreshing }
 
     var blocksGameActions: Bool { isBusy || requiresScoringRefresh }
 
@@ -100,8 +315,9 @@ final class GameControlState: ObservableObject {
     /// are the ones this screen may take away without being asked, while the
     /// position still carries them.
     private let ownEstimates = NSMapTable<BoardPosition, OwnEstimate>.weakToStrongObjects()
-    private var scoringRecovery: ScoringRecovery?
-    private var scoringRecoveryObservation: AnyCancellable?
+    private var scoring: GameScoringSession?
+    private var scoringObservation: AnyCancellable?
+    private var scoringOwner = UUID()
     private let scoringDeadline: () -> AnyPublisher<Void, Never>
     private let haptics: MoveCommitHaptics
 
@@ -125,9 +341,11 @@ final class GameControlState: ObservableObject {
         guard context != newContext else { return }
         context = newContext
         confirmation = nil
+        coordinateRequest = nil
+        typedStone = nil
         rematchPresentation = nil
-        clearScoringRecovery()
-        requiresScoringRefresh = false
+        scoringObservation = nil
+        scoring = nil
         scoringNotice = nil
         let previousRequest = request
         request = nil
@@ -174,12 +392,10 @@ final class GameControlState: ObservableObject {
         publisher: () -> P,
         receiveValue: @escaping (P.Output) -> Void,
         receiveFailure: @escaping (P.Failure) -> Void = { _ in },
-        onCancel: @escaping () -> Void = {},
-        allowsScoringRecovery: Bool = false
+        onCancel: @escaping () -> Void = {}
     ) -> Bool {
         updateContext(gameID: gameID, accountID: accountID)
-        guard !isBusy,
-              !requiresScoringRefresh || allowsScoringRecovery else { return false }
+        guard !blocksGameActions else { return false }
         let requestID = UUID()
         request = Request(id: requestID, onCancel: onCancel)
         isBusy = true
@@ -211,7 +427,7 @@ final class GameControlState: ObservableObject {
         let completedRequest = request
         request = nil
         if estimateRequestID == requestID { estimateRequestID = nil }
-        isBusy = false
+        isBusy = scoring?.phase.busy == true
         completedRequest?.cancellable?.cancel()
     }
 
@@ -234,6 +450,10 @@ final class GameControlState: ObservableObject {
         reviewCoordinator: AppReviewCoordinator?,
         onConfirmed: @escaping () -> Void
     ) -> Bool {
+        guard !ogs.hasPendingMove(in: game) else { return false }
+        if game.gameData != nil, ogs.socketStatus == .connected {
+            guard game.isUserTurn, game.userStoneColor == game.currentPosition.nextToMove else { return false }
+        }
         let userID = ogs.user?.id
         let submittedPosition = game.currentPosition
         let expectedMoveNumber = submittedPosition.lastMoveNumber + 1
@@ -259,10 +479,9 @@ final class GameControlState: ObservableObject {
                 }
                 let submission = ogs.submitMove(move: move, forGame: game)
                 answer = submission
-                return submission
-                    .zip(game.$currentPosition.filter {
-                        $0.lastMoveNumber != submittedPosition.lastMoveNumber
-                    }.setFailureType(to: Error.self))
+                return submission.zip(ogs.positionAfterSubmission(
+                    in: game, from: submittedPosition.lastMoveNumber
+                ))
             },
             receiveValue: { _, confirmedPosition in
                 if let reviewSubmission {
@@ -365,6 +584,7 @@ final class GameControlState: ObservableObject {
         guard !stones.isEmpty, game.gamePhase == .stoneRemoval else { return }
         let position = game.currentPosition
         let expected = stones.subtracting(position.removedStones ?? [])
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         let confirmation = position.$removedStones
             // Other players may change different groups in the same update.
@@ -399,6 +619,7 @@ final class GameControlState: ObservableObject {
         let acceptance = game.$removedStonesAccepted
             .filter { $0[color] == stones }
             .map { _ in () }
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         performScoringRequest(
             gameID: game.ID,
@@ -415,6 +636,7 @@ final class GameControlState: ObservableObject {
 
     func resumeGameFromStoneRemoval(game: Game, using ogs: OGSService) {
         guard game.gamePhase == .stoneRemoval else { return }
+        observeScoring(for: game, using: ogs)
         let phaseExit = ogs.scoringPhaseExits(game: game)
         performScoringRequest(
             gameID: game.ID,
@@ -446,116 +668,52 @@ final class GameControlState: ObservableObject {
     ) -> Bool {
         updateContext(gameID: gameID, accountID: accountID)
         guard !blocksGameActions else { return false }
-        let recovery = ScoringRecovery(
-            context: Context(gameID: gameID, accountID: accountID),
-            snapshot: snapshot, phaseExit: phaseExit,
-            connection: connection, refresh: refresh
-        )
-        scoringRecovery = recovery
-        scoringNotice = nil
-        // Observe before sending and keep observing after the bounded wait.
-        // Reconnects can supply gamedata without a manual Refresh action.
-        observeScoringRecovery(recovery)
-        let started = performRequest(
-            gameID: gameID, accountID: accountID,
-            publisher: { scoringWait(confirmation, connection: connection) },
-            receiveValue: { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .confirmed:
-                    self.clearScoringRecovery()
-                    onConfirmed()
-                case .unconfirmed:
-                    self.requiresScoringRefresh = true
-                    self.scoringNotice = .unconfirmed
-                }
+        if scoring == nil { bindScoring(GameScoringSession(accountID: accountID)) }
+        guard let scoring else { return false }
+        return scoring.perform(confirmation: confirmation, connection: connection, snapshot: snapshot,
+                               phaseExit: phaseExit, deadline: scoringDeadline, send: send,
+                               refresh: refresh) { [weak self, owner = scoringOwner] in
+            // A response belongs only to the page that sent this action.
+            guard let self, self.scoring != nil, self.scoringOwner == owner else { return }
+            onConfirmed()
+        }
+    }
+
+    /// A second board starts watching when it appears, before the user
+    /// can submit a competing toggle, acceptance or request to resume.
+    func observeScoring(for game: Game, using ogs: OGSService) {
+        updateContext(gameID: game.ID, accountID: ogs.user?.id)
+        bindScoring(ogs.scoringSession(for: game.ID))
+    }
+
+    private func bindScoring(_ session: GameScoringSession) {
+        guard scoring !== session else { return }
+        scoringOwner = UUID()
+        scoring = session
+        scoringObservation = session.$phase.sink { [weak self] phase in
+            guard let self else { return }
+            let notice: ScoringNotice?
+            switch phase {
+            case .ready, .waiting: notice = nil
+            case .unconfirmed: notice = .unconfirmed
+            case .refreshing: notice = .refreshing
+            case .refreshed: notice = .refreshed
             }
-        )
-        if started { send() }
-        return started
-    }
-
-    private func observeScoringRecovery(_ recovery: ScoringRecovery) {
-        scoringRecoveryObservation?.cancel()
-        let recoveryID = recovery.id
-        let recoveryContext = recovery.context
-        let snapshots = recovery.snapshot()
-            .map { ScoringRecoverySignal.snapshot }
-            .catch { _ in Empty<ScoringRecoverySignal, Never>() }
-        scoringRecoveryObservation = snapshots
-            .merge(with: recovery.phaseExit.map { ScoringRecoverySignal.phaseExit })
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] signal in
-                guard let self,
-                      self.scoringRecovery?.id == recoveryID,
-                      self.context == recoveryContext else { return }
-                // During the original wait a phase exit is already a normal
-                // confirmation. After uncertainty it instead ends recovery.
-                if case .phaseExit = signal, !self.requiresScoringRefresh { return }
-
-                // A fresh snapshot settles the current state, not whether the
-                // old command succeeded. Never replay it or call onConfirmed.
-                // Cancelling also invalidates any queued timeout/refresh result.
-                if let requestID = self.request?.id {
-                    self.finishRequest(requestID)
-                }
-                self.requiresScoringRefresh = false
-                self.scoringNotice = signal == .snapshot ? .refreshed : nil
-                self.clearScoringRecovery()
-            }
-    }
-
-    private func clearScoringRecovery() {
-        scoringRecovery = nil
-        scoringRecoveryObservation?.cancel()
-        scoringRecoveryObservation = nil
-    }
-
-    private func scoringWait(
-        _ confirmation: AnyPublisher<Void, Error>,
-        connection: AnyPublisher<OGSWebsocketStatus, Never>
-    ) -> AnyPublisher<ScoringWaitResult, Never> {
-        let confirmed = confirmation
-            .map { ScoringWaitResult.confirmed }
-            .catch { _ in Just(ScoringWaitResult.unconfirmed) }
-        let disconnected = connection.filter { $0 != .connected }
-            .map { _ in ScoringWaitResult.unconfirmed }
-        let expired = scoringDeadline().map { ScoringWaitResult.unconfirmed }
-        return confirmed.merge(with: disconnected, expired)
-            .prefix(1).eraseToAnyPublisher()
+            if self.scoringNotice != notice { self.scoringNotice = notice }
+            let busy = self.request != nil || phase.busy
+            if self.isBusy != busy { self.isBusy = busy }
+            if busy, self.confirmation != nil { self.confirmation = nil }
+            if busy, self.coordinateRequest != nil { self.coordinateRequest = nil }
+        }
     }
 
     func refreshScoringState() {
-        guard requiresScoringRefresh, !isBusy,
-              let recovery = scoringRecovery,
-              recovery.context == context else { return }
-        scoringNotice = .refreshing
-        observeScoringRecovery(recovery)
-        let started = performRequest(
-            gameID: recovery.context.gameID,
-            accountID: recovery.context.accountID,
-            publisher: {
-                scoringWait(recovery.snapshot(), connection: recovery.connection)
-            },
-            receiveValue: { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .confirmed:
-                    self.requiresScoringRefresh = false
-                    self.scoringNotice = .refreshed
-                    self.clearScoringRecovery()
-                case .unconfirmed:
-                    self.scoringNotice = .unconfirmed
-                }
-            },
-            allowsScoringRecovery: true
-        )
-        if started { recovery.refresh() }
+        guard !isBusy else { return }
+        scoring?.refresh()
     }
 
     func dismissScoringNotice() {
-        guard !requiresScoringRefresh else { return }
-        scoringNotice = nil
+        scoring?.dismissNotice()
     }
 
     func estimateTerritory(game: Game, using ogs: OGSService) {

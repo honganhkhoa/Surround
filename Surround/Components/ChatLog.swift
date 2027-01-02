@@ -113,13 +113,16 @@ private struct ChatLogRowView: View, Equatable {
     let row: ChatLogRow
     let game: Game
     let isOwnMessage: Bool
-    /// The sender's name reads this setting itself. It is here to draw the
-    /// name again when the setting changes.
     let hidesRank: Bool
+    /// The pointer callback captures the scene phase from its environment.
+    /// Refresh it on reactivation even if the line itself has not changed.
+    let isSceneActive: Bool
     let isMoveSelected: Bool
     let isLineSelected: Bool
     let selectMove: (Int) -> Void
     let selectLine: (OGSChatLine) -> Void
+    let pointerChanged: (ChatLogSelection.Target, Bool) -> Void
+    let openInAnalysis: ((OGSChatLine) -> Void)?
     /// From the transcript's environment: each pass of the game screen sets a
     /// new closure there, which would build every row that reads it again.
     let openProfile: ((OGSUser) -> Void)?
@@ -128,8 +131,10 @@ private struct ChatLogRowView: View, Equatable {
         lhs.game === rhs.game
             && lhs.isOwnMessage == rhs.isOwnMessage
             && lhs.hidesRank == rhs.hidesRank
+            && lhs.isSceneActive == rhs.isSceneActive
             && lhs.isMoveSelected == rhs.isMoveSelected
             && lhs.isLineSelected == rhs.isLineSelected
+            && (lhs.openInAnalysis == nil) == (rhs.openInAnalysis == nil)
             && (lhs.openProfile == nil) == (rhs.openProfile == nil)
             && lhs.row.looksLike(rhs.row)
     }
@@ -146,7 +151,7 @@ private struct ChatLogRowView: View, Equatable {
                         HStack {
                             Spacer()
                             Text("Move \(moveNumber)")
-                                .font(.caption2)
+                                .font(GameChatMetrics.captionFont)
                                 .padding(.leading, 5)
                                 .background {
                                     RoundedRectangle(cornerRadius: 4)
@@ -167,10 +172,11 @@ private struct ChatLogRowView: View, Equatable {
                                 }
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: GameChatMetrics.moveDividerHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .chatPointerPreview { pointerChanged(.move(moveNumber), $0) }
                 .accessibilityAddTraits(isMoveSelected ? .isSelected : [])
                 .accessibilityIdentifier(
                     SurroundUITestContract.AccessibilityID.gameChatMove(moveNumber)
@@ -179,6 +185,7 @@ private struct ChatLogRowView: View, Equatable {
             }
             ChatLine(
                 chatLine: row.chatLine,
+                hidesRank: hidesRank,
                 showUsername: !row.shouldMerge,
                 horizontalAlignment: isOwnMessage ? .trailing : .leading,
                 isSelected: isLineSelected,
@@ -187,8 +194,14 @@ private struct ChatLogRowView: View, Equatable {
                 select: {
                     selectLine(row.chatLine)
                 },
+                previewVariation: row.chatLine.variation == nil ? nil : { over in
+                    pointerChanged(.chatLine(row.chatLine.id), over)
+                },
                 openProfile: openProfile.map { action in
                     { action(row.chatLine.user) }
+                },
+                openInAnalysis: openInAnalysis.map { action in
+                    { action(row.chatLine) }
                 }
             )
             Spacer().frame(height: 2)
@@ -198,7 +211,7 @@ private struct ChatLogRowView: View, Equatable {
 
 struct ChatLog: View {
     @Environment(\.openPlayerProfile) private var openPlayerProfile
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     @ObservedObject var session: ChatSessionState
     /// The page the list is on, to a chat that another page of its game can
@@ -206,14 +219,18 @@ struct ChatLog: View {
     var page: UUID? = nil
     @EnvironmentObject var ogs: OGSService
     var selection: Binding<ChatLogSelection?> = .constant(nil)
+    var pointerPreview: Binding<ChatLogSelection?> = .constant(nil)
     var selectedChannel: Binding<OGSChatSendChannel> = .constant(.main)
     var variationShareDraft: Binding<VariationShareDraft?> = .constant(nil)
     var showsComposer = true
     var onInteraction: () -> Void = {}
     var onVariationShared: () -> Void = {}
     var onCancelVariationSharing: () -> Void = {}
+    var openInAnalysis: ((OGSChatLine) -> Void)?
     
     @State private var isVisible = false
+    @State private var pointerTarget: ChatLogSelection.Target?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var visibleLineIDs: Set<OGSChatLine.ID> = []
     @State private var followsLatestMessages = true
     @State private var scrollPosition = ScrollPosition(idType: String.self, edge: .bottom)
@@ -477,31 +494,28 @@ struct ChatLog: View {
         session.dismissInput()
     }
 
-    private func toggleMoveSelection(_ moveNumber: Int) {
-        let target = ChatLogSelection.Target.move(moveNumber)
-        guard selection.wrappedValue?.target != target else {
-            clearSelection()
-            return
-        }
-
-        selection.wrappedValue = ChatLogSelection(
-            target: target,
+    private func moveSelection(_ moveNumber: Int) -> ChatLogSelection {
+        ChatLogSelection(
+            target: .move(moveNumber),
             preview: ChatLogSelectionPreview(
                 position: game.positionByLastMoveNumber[moveNumber]
             )
         )
     }
 
-    private func toggleChatLineSelection(_ line: OGSChatLine) {
-        let target = ChatLogSelection.Target.chatLine(line.id)
-        guard selection.wrappedValue?.target != target else {
+    private func toggleSelection(_ item: ChatLogSelection) {
+        clearPointerPreview()
+        guard selection.wrappedValue?.target != item.target else {
             clearSelection()
             return
         }
+        selection.wrappedValue = item
+    }
 
+    private func lineSelection(_ line: OGSChatLine) -> ChatLogSelection {
         var line = line
-        selection.wrappedValue = ChatLogSelection(
-            target: target,
+        return ChatLogSelection(
+            target: .chatLine(line.id),
             preview: ChatLogSelectionPreview(
                 position: line.variation?.position,
                 variation: line.variation,
@@ -510,25 +524,67 @@ struct ChatLog: View {
         )
     }
 
+    private func clearPointerPreview() {
+        if pointerTarget != nil { pointerTarget = nil }
+        if pointerPreview.wrappedValue != nil { pointerPreview.wrappedValue = nil }
+    }
+
+    private func pointerChanged(_ target: ChatLogSelection.Target, over: Bool) {
+        if over {
+            guard isVisible, scrollPhase == .idle, scenePhase == .active else { return }
+            if pointerPreview.wrappedValue != nil { pointerPreview.wrappedValue = nil }
+            pointerTarget = target
+        } else if pointerTarget == target {
+            clearPointerPreview()
+        }
+    }
+
+    /// Wait for a pause before replacing the board. The task follows the
+    /// target so a click, a scroll or moving to another row cancels it.
+    private func previewAtPointer() async {
+        guard let target = pointerTarget else { return }
+        do { try await Task.sleep(for: .milliseconds(130)) } catch { return }
+        guard isVisible, scenePhase == .active, scrollPhase == .idle,
+              pointerTarget == target, !Task.isCancelled else { return }
+        let item: ChatLogSelection
+        switch target {
+        case .move(let number):
+            item = moveSelection(number)
+        case .chatLine(let id):
+            guard let line = game.visibleChatLog.first(where: { $0.id == id }) else { return }
+            item = lineSelection(line)
+        }
+        if item.preview.position != nil { pointerPreview.wrappedValue = item }
+    }
+
     private var chatLines: some View {
         // A blocked player's lines are not among the visible ones, so they
         // take no row, no move divider and no part in merging their neighbors.
         let lines = game.visibleChatLog
         let start = window.start(in: lines, readingAnchor: readingAnchor)
         let target = selection.wrappedValue?.target
+        #if targetEnvironment(macCatalyst)
+        let firstID = lines.first?.id
+        #endif
         return ForEach(ChatLogRow.snapshot(of: lines, from: start), id: \.chatLine.id) { row in
             ChatLogRowView(
                 row: row,
                 game: game,
                 isOwnMessage: ogs.user?.id == row.chatLine.user.id,
                 hidesRank: hidesRank,
+                isSceneActive: scenePhase == .active,
                 isMoveSelected: target != nil && target == row.moveDividerNumber.map(ChatLogSelection.Target.move),
                 isLineSelected: target == .chatLine(row.chatLine.id),
-                selectMove: toggleMoveSelection,
-                selectLine: toggleChatLineSelection,
+                selectMove: { toggleSelection(moveSelection($0)) },
+                selectLine: { toggleSelection(lineSelection($0)) },
+                pointerChanged: pointerChanged,
+                openInAnalysis: row.chatLine.variation == nil ? nil : openInAnalysis,
                 openProfile: openPlayerProfile
             )
             .equatable()
+            #if targetEnvironment(macCatalyst)
+            .padding(.top, GameChatMetrics.spaceBeforeMessage(row, firstID: firstID))
+            #endif
         }
     }
 
@@ -559,7 +615,7 @@ struct ChatLog: View {
                         Color.clear.frame(height: 8)
                     }
                     .scrollTargetLayout()
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, GameChatMetrics.horizontalInset)
                     .padding(.top, 10)
                     // Fill the viewport so blank chat space keeps the same tap
                     // behavior as row gutters, while short transcripts stay at the bottom.
@@ -629,8 +685,13 @@ struct ChatLog: View {
                     let wasSettling = placeKeeper.isSettling
                     DispatchQueue.main.async { firstVisibleLineChanged(whileSettling: wasSettling) }
                 }
+                .task(id: pointerTarget) { await previewAtPointer() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { clearPointerPreview() }
+                }
                 .onScrollPhaseChange { _, newPhase in
                     guard isVisible else { return }
+                    if newPhase != .idle { clearPointerPreview() }
                     let oldPhase = scrollPhase
                     scrollPhase = newPhase
                     if Self.isUserScrolling(newPhase)
@@ -656,10 +717,12 @@ struct ChatLog: View {
                 }
                 .onDisappear {
                     isVisible = false
+                    clearPointerPreview()
                     scrollPhase = .idle
                     placeKeeper.listHasSettled()
                 }
                 .onChange(of: game.ID) { _, _ in
+                    clearPointerPreview()
                     // The active-game picker retains this transcript view. Its
                     // local reading intent must reset with the owning session.
                     session.resetReadingPosition()
@@ -799,7 +862,7 @@ struct NewChatInput: View {
     var onVariationShared: () -> Void = {}
     var onCancelVariationSharing: () -> Void = {}
     @ScaledMetric(relativeTo: .body) private var channelDividerHeight: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var sendIconSize: CGFloat = 30
+    @ScaledMetric(relativeTo: .body) private var sendIconSize = GameChatMetrics.sendIconSize
     
     @FocusState private var isInputFocused: Bool
     @State private var composerID = UUID()
@@ -891,22 +954,35 @@ struct NewChatInput: View {
         )
     }
 
-    private func channelMenuButton(
-        _ channel: OGSChatSendChannel,
-        title: LocalizedStringResource,
-        subtitle: LocalizedStringResource
-    ) -> some View {
+    private func channelVisibility(_ channel: OGSChatSendChannel) -> LocalizedStringResource {
+        switch channel {
+        case .main:
+            return LocalizedStringResource(
+                "Visible to everyone",
+                comment: "Subtitle for the public game-chat channel"
+            )
+        case .malkovich:
+            return LocalizedStringResource(
+                "Hidden from opponent, visible to spectators",
+                comment: "Malkovich game-chat visibility; used as the channel subtitle and accessibility value"
+            )
+        case .personal:
+            return personalVisibilityDescription
+        }
+    }
+
+    private func channelMenuButton(_ channel: OGSChatSendChannel) -> some View {
         Button {
             guard session.isActiveComposer(composerID) else { return }
             onInteraction()
             selectedChannel.wrappedValue = channel
         } label: {
             Label {
-                Text(title)
+                Text(channelTitle(channel))
             } icon: {
                 Image(systemName: selectedChannel.wrappedValue == channel ? "checkmark.circle.fill" : "circle")
             }
-            Text(subtitle)
+            Text(channelVisibility(channel))
         }
         .accessibilityAddTraits(
             selectedChannel.wrappedValue == channel ? .isSelected : []
@@ -934,9 +1010,9 @@ struct NewChatInput: View {
         case .main:
             return AnyShapeStyle(GameDetailAppearance.panel)
         case .malkovich:
-            return AnyShapeStyle(Color(.systemGreen).opacity(0.2))
+            return AnyShapeStyle(theme.chatBubble(for: .malkovich))
         case .personal:
-            return AnyShapeStyle(Color(.systemBlue).opacity(0.2))
+            return AnyShapeStyle(theme.chatBubble(for: .personal))
         }
     }
 
@@ -968,6 +1044,10 @@ struct NewChatInput: View {
                 onInteraction()
             }
         )
+    }
+
+    private var sendLabel: Text {
+        variationShareDraft.wrappedValue == nil ? Text("Send message") : Text("Share variation in chat")
     }
 
     private var canSend: Bool {
@@ -1022,42 +1102,26 @@ struct NewChatInput: View {
                     channel: effectiveChannel,
                     onCancel: onCancelVariationSharing
                 )
-                .padding(.horizontal, 10)
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
                 .padding(.top, 10)
             }
 
-            HStack {
+            HStack(spacing: GameChatMetrics.composerSpacing) {
                 if game.isUserPlaying {
                     Menu {
-                        channelMenuButton(
-                            .main,
-                            title: channelTitle(.main),
-                            subtitle: LocalizedStringResource(
-                                "Visible to everyone",
-                                comment: "Subtitle for the public game-chat channel"
-                            )
-                        )
-                        channelMenuButton(
-                            .malkovich,
-                            title: channelTitle(.malkovich),
-                            subtitle: LocalizedStringResource(
-                                "Hidden from opponent, visible to spectators",
-                                comment: "Malkovich game-chat visibility; used as the channel subtitle and accessibility value"
-                            )
-                        )
-                        channelMenuButton(
-                            .personal,
-                            title: channelTitle(.personal),
-                            subtitle: personalVisibilityDescription
-                        )
+                        channelMenuButton(.main)
+                        channelMenuButton(.malkovich)
+                        channelMenuButton(.personal)
                     } label: {
                         HStack(spacing: 4) {
                             Text(selectedChannelTitle)
                                 .lineLimit(1)
                                 .allowsTightening(true)
                                 .minimumScaleFactor(0.8)
+                            #if !targetEnvironment(macCatalyst)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption2.bold())
+                            #endif
                         }
                     }
                     .layoutPriority(1)
@@ -1072,6 +1136,9 @@ struct NewChatInput: View {
                         )
                     )
                     .accessibilityValue(Text(selectedChannelTitle))
+                    // Keep the audience available after typing hides the placeholder.
+                    .help(Text(channelVisibility(effectiveChannel)))
+                    .accessibilityHint(Text(channelVisibility(effectiveChannel)))
                     Divider()
                         .frame(height: channelDividerHeight)
                 }
@@ -1079,13 +1146,16 @@ struct NewChatInput: View {
                     EmptyView()
                 }
                 .focused($isInputFocused)
+                .accessibilityLabel(
+                    Text(channelPlaceholder)
+                )
+                .accessibilityIdentifier(
+                    SurroundUITestContract.AccessibilityID.gameChatInput
+                )
                 .background(alignment: .leading) {
                     if inputText.wrappedValue.isEmpty {
                         Text(channelPlaceholder)
-                            // System placeholder ink is too translucent on
-                            // Paper Blossoms' cream and oxblood panels.
-                            .foregroundStyle(theme == .paperBlossoms
-                                ? theme.detailSecondaryForeground : Color(.placeholderText))
+                            .foregroundStyle(theme.chatPlaceholder)
                             .lineLimit(1)
                             .allowsTightening(true)
                             .minimumScaleFactor(0.7)
@@ -1093,12 +1163,6 @@ struct NewChatInput: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .accessibilityLabel(
-                    Text(channelPlaceholder)
-                )
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.gameChatInput
-                )
                 .layoutPriority(1)
                 .submitLabel(.send)
                 .onSubmit {
@@ -1109,19 +1173,30 @@ struct NewChatInput: View {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: min(sendIconSize, 40)))
-                            .frame(width: 44, height: 44)
+                            .frame(width: GameChatMetrics.sendTarget, height: GameChatMetrics.sendTarget)
+                            #if targetEnvironment(macCatalyst)
+                            .contentShape(Rectangle())
+                            #endif
                     }
+                    #if targetEnvironment(macCatalyst)
+                    .buttonStyle(.borderless)
+                    .help(sendLabel)
+                    #endif
                     .disabled(!canSend)
+                    .accessibilityLabel(sendLabel)
                     .accessibilityIdentifier(
                         SurroundUITestContract.AccessibilityID.gameChatSend
                     )
                 } else {
                     ProgressView()
-                        .frame(width: 44, height: 44)
+                        .frame(width: GameChatMetrics.sendTarget, height: GameChatMetrics.sendTarget)
                 }
             }
             .padding(.vertical, 4)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, GameChatMetrics.horizontalInset)
+            #if targetEnvironment(macCatalyst)
+            .frame(minHeight: GameChatMetrics.minimumComposerHeight)
+            #endif
         }
         .background {
             ChristmasKeepsakesSurfaceLighting()

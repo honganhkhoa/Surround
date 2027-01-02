@@ -36,7 +36,8 @@ struct GameDetailView: View {
     /// How the game's content draws its board, for the same Zen layout.
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
-    @Setting(.showsBoardCoordinates) private var showsBoardCoordinates: Bool
+    @AppStorage(SettingKey<Bool>.showsBoardCoordinates.name, store: userDefaults)
+    private var showsBoardCoordinates = SettingKey<Bool>.showsBoardCoordinates.defaultValue
     /// The window's width class and shape, measured at its root long before
     /// a game opens.
     @Environment(\.gameControlWindowClass) private var gameControlWindowClass
@@ -65,6 +66,19 @@ struct GameDetailView: View {
     var allowsActiveGamesCarousel = true
     
     @State var showSettings = false
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.openWindow) private var openWindow
+    @State private var trialAfterOptions: DemoGamePresentation?
+    #endif
+
+    private func optionsDismissed() {
+        #if targetEnvironment(macCatalyst)
+        guard let demo = trialAfterOptions else { return }
+        trialAfterOptions = nil
+        guard ogs.superchatCover == nil, currentGame != nil else { return }
+        nav.openThemeTrial(demo, using: openWindow)
+        #endif
+    }
     /// The in-game control's popover: where it is open, and the window's
     /// Activity request it made.
     @State private var gameControlPopover = GameControlPopover()
@@ -84,10 +98,29 @@ struct GameDetailView: View {
     @State private var festivalPlayViewport: FestivalDeckViewport?
     @State private var hasActiveVerticalDisplayDivision = false
     @State var zenMode = false
-    @State var interaction = GameDetailInteraction()
-    @State private var hasRestoredChatPanel = false
+    @State var interaction = GameDetailInteraction.forGame()
+    @State var hasRestoredChatPanel = false
+    @Environment(\.saveGameWindowMode) private var saveWindowMode
+    // Switching between two correspondence games can keep every panel
+    // unchanged. The bookmark still needs the layout of the second game.
+    private struct WindowDisplay: Equatable {
+        let gameID: Int
+        let mode: GameWindowMode
+    }
+
+    private var windowDisplay: WindowDisplay? {
+        guard saveWindowMode != nil, let id = currentGame?.ogsID else { return nil }
+        let mode = GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+        return WindowDisplay(gameID: id, mode: mode)
+    }
     @AppStorage(SettingKey<Bool>.regularGameChatVisible.name, store: userDefaults)
-    private var regularGameChatVisible = false
+    private var regularGameChatVisible = SettingKey<Bool>.regularGameChatVisible.defaultValue
+    #if targetEnvironment(macCatalyst)
+    @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
+    private var macArrangement = MacGameArrangement.chatRight
+    #else
+    private var macArrangement: MacGameArrangement { .chatRight }
+    #endif
     @State private var showsCompactChatBoard = true
     @State private var variationShareDraft: VariationShareDraft?
     @State private var selectedChatChannel = OGSChatSendChannel.main
@@ -100,7 +133,7 @@ struct GameDetailView: View {
     }
     @StateObject private var gameControlState = GameControlState()
     @State private var selectedConditionalVariation: ConditionalMoveBranch?
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var stackRouter: StackRouter
     #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()
@@ -134,8 +167,11 @@ struct GameDetailView: View {
     /// root, which shows its own game; through Home elsewhere. The chip, the
     /// picker, the popover's live rows and Next all come here.
     private func showGame(_ game: Game) {
+        guard nav.gameWindow == nil else { return }
         gameControlSwitch.perform(game, on: owningStackRoute, in: stackRouter, navigation: nav,
-                                  animation: { change in withAnimation { change() } }) { next in
+                                  animation: { change in
+            withAnimation(reduceMotion ? nil : .default) { change() }
+        }) { next in
             currentGame = next
         }
     }
@@ -420,7 +456,7 @@ struct GameDetailView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .modifier(GameChromeButtonSurface())
+                    .modifier(FloatingControlSurface(shape: Circle()))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameZenExit)
                     .surroundUITestZenShortcut()
                 }
@@ -592,7 +628,7 @@ struct GameDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .modifier(GameChromeButtonSurface())
+            .modifier(FloatingControlSurface(shape: Circle()))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameSidebarToggle)
             .padding(.leading, 16)
             .padding(.top, chromeBandTop + 8)
@@ -634,7 +670,7 @@ struct GameDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .modifier(GameChromeButtonSurface())
+            .modifier(FloatingControlSurface(shape: Circle()))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameBack)
             .padding(.top, max(0, 144 - 22 - geometry.frame(in: .global).minY))
             // Out of the content into the bar's inset (negative padding wider
@@ -842,8 +878,9 @@ struct GameDetailView: View {
     }
     
     private var zenAnimation: Animation? {
-        guard SurroundTheme.current(storedID: gameThemeID) == .festivalDeck else { return .default }
-        return reduceMotion ? nil : .easeInOut(duration: 0.44)
+        guard !reduceMotion else { return nil }
+        return SurroundTheme.current(storedID: gameThemeID) == .festivalDeck
+            ? .easeInOut(duration: 0.44) : .default
     }
 
     func enterZenMode() {
@@ -899,7 +936,7 @@ struct GameDetailView: View {
                 SingleGameView(
                     compact: compact,
                     game: currentGame,
-                    goToNextGame: goToNextGame,
+                    goToNextGame: nav.gameWindow == nil ? goToNextGame : nil,
                     horizontal: horizontal,
                     zenMode: $zenMode,
                     zenBoardCenterY: windowGeometry.map { $0.windowSize.height / 2 - (top ?? 0) },
@@ -913,6 +950,7 @@ struct GameDetailView: View {
                         || (zenMode && compactLandscape && verticalToolbarOutsideZen),
                     connection: connection,
                     restoresChatPanel: restoresChatPanel,
+                    macArrangement: macArrangement.relative(to: layoutDirection),
                     attachedKeyboardVisible: effectiveAttachedKeyboardVisible,
                     keyboardOverlap: keyboardOverlap(),
                     interaction: $interaction,
@@ -1023,9 +1061,17 @@ struct GameDetailView: View {
 
     var body: some View {
         measuredContent
+        #if targetEnvironment(macCatalyst)
+        .macGameWindow(minimumGameWidth: MacGamePanels(
+            chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, arrangement: macArrangement
+        ).minimumWidth)
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             contentWidth = width
             restoreChatPanelIfNeeded(contentWidth: width)
+        }
+        .onChange(of: windowDisplay, initial: true) { _, display in
+            if let display { saveWindowMode?(display.gameID, display.mode) }
         }
         .onChange(of: interaction) { oldValue, newValue in
             guard hasRestoredChatPanel, !compactLayout,
@@ -1083,7 +1129,8 @@ struct GameDetailView: View {
         if currentGame.isUserPlaying,
            let userColor = currentGame.userStoneColor,
            let opponent = currentGame.currentPlayer(with: userColor.opponentColor()) {
-            title = "vs \(opponent.usernameAndRank(hidesRank: hidesRank))"
+            title = String(localized: "vs \(opponent.usernameAndRank(hidesRank: hidesRank))",
+                           comment: "Game window title with the opponent’s name and optional rank.")
             if currentGame.rengo {
                 if let opponentTeam = currentGame.gameData?.rengoTeams?[userColor.opponentColor()] {
                     if opponentTeam.count > 1 {
@@ -1092,7 +1139,12 @@ struct GameDetailView: View {
                 }
             }
         }
-        if currentGame.gamePhase == .stoneRemoval {
+        if nav.gameWindow != nil {
+            if !currentGame.isUserPlaying || title.isEmpty {
+                title = String(localized: "\(currentGame.blackName) vs \(currentGame.whiteName)",
+                               comment: "Game window title with Black’s name followed by White’s.")
+            }
+        } else if currentGame.gamePhase == .stoneRemoval {
             title = String(localized: "Stone removal")
         } else if currentGame.gamePhase == .finished {
             title = String(localized: "Game over")
@@ -1187,7 +1239,10 @@ struct GameDetailView: View {
         .overlay(alignment: .topTrailing) { zenExitOverlay(in: geometry) }
         .overlay(alignment: .topLeading) { duoSidebarButton }
         .overlay(alignment: .topTrailing) { duoBackButton(in: geometry) }
-        .sheet(isPresented: self.$showSettings) {
+        #if targetEnvironment(macCatalyst)
+        .localMacPresentation(showSettings)
+        #endif
+        .sheet(isPresented: self.$showSettings, onDismiss: optionsDismissed) {
             AppNavigationStack {
                 ScrollView {
                     VStack {
@@ -1214,6 +1269,12 @@ struct GameDetailView: View {
                     }
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .environment(\.openMacDemo, { demo in
+                trialAfterOptions = demo
+                showSettings = false
+            })
+            #endif
             // Settings retain the app's accent even when legacy game bars
             // use the meadow foreground for their unbacked controls.
             .modifier(GameDetailLegacyTint(color: .accentColor))
@@ -1242,6 +1303,9 @@ struct GameDetailView: View {
             if newGame.ID != oldGame.ID {
                 chatSessions.deactivate(gameID: oldGame.ID, accountID: ogs.user?.id, on: chatPage)
                 selectedConditionalVariation = nil
+                #if targetEnvironment(macCatalyst)
+                trialAfterOptions = nil
+                #endif
                 showSettings = false
                 closeGameControlPopover()
                 if GameDetailDisplayReset.restoresDisplayDefaults(from: oldGame, to: newGame) {
@@ -1258,6 +1322,9 @@ struct GameDetailView: View {
         }
         .onChange(of: ogs.user?.id) { _, newAccountID in
             chatSessions.discardOtherAccounts(keeping: newAccountID)
+            #if targetEnvironment(macCatalyst)
+            trialAfterOptions = nil
+            #endif
             clearKeyboardVisibility()
             selectedConditionalVariation = nil
             festivalPlayViewport = nil
@@ -1299,6 +1366,8 @@ struct GameDetailView: View {
         return AnyView(
             result.modifier(GameToolbarLayout(
                 game: currentGame,
+                gameTitle: navigationTitle,
+                windowWidth: windowGeometry?.windowSize.width ?? geometry.size.width,
                 gameControlState: gameControlState,
                 connection: connection,
                 activityResults: nav.activityResults,
@@ -1328,8 +1397,10 @@ struct GameDetailView: View {
             ))
             .onPreferenceChange(KoiPondMoonlightKey.self) { moonlight = $0 }
             .environment(\.koiPondMoonlight, theme == .koiPond && colorScheme == .dark ? moonlight : nil)
-            // Games use the whole window; the native sidebar overlays it.
+            #if !targetEnvironment(macCatalyst)
+            // Catalyst controls its tiled sidebar through the game window.
             .appTabBarHidden(true)
+            #endif
             // Content and toolbar items (header chips and their details, the
             // header identity) share one profile action: the chat hand-off
             // ends composer focus before the push, so UIKit cannot restore it.
@@ -1581,6 +1652,31 @@ extension EnvironmentValues {
 /// Navigation owns these items, including their Liquid Glass, safe-area insets,
 /// native vertical placement, and overflow. Game content never imitates a bar.
 private struct GameToolbarLayout: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if targetEnvironment(macCatalyst)
+    // A background window keeps its own staged stone when the menu bar
+    // starts following a different board or a field takes focus.
+    @State private var protectsStone = false
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
+    private var nextTurn: Game? {
+        guard nav.offersTurnCycle, ogs.isLoggedIn,
+              let next = ogs.turnCycle(from: game.ogsID).next else {
+            return nil
+        }
+        return ogs.activeGames[next]
+    }
+
+    private func macModeLayout(hasNext: Bool) -> MacGameModeLayout {
+        MacGameModeLayout(windowWidth: windowWidth, conditional: showsConditionalMoves,
+                          flowingInk: SurroundTheme.current(storedID: gameThemeID).isFlowingInk,
+                          hasNext: hasNext, playback: !game.analysisAvailable)
+    }
+
+    @AppStorage(MacGameArrangement.preferencesKey, store: userDefaults)
+    private var macArrangement = MacGameArrangement.chatRight
+    @State private var showsGameLayout = false
+    #endif
+    @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundTheme) private var theme
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
@@ -1590,6 +1686,8 @@ private struct GameToolbarLayout: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var game: Game
+    let gameTitle: String
+    let windowWidth: CGFloat
     @ObservedObject var gameControlState: GameControlState
     /// The window's connection status, for the title slot's capsule and
     /// the header clocks' mark.
@@ -1692,8 +1790,65 @@ private struct GameToolbarLayout: ViewModifier {
     private func setChatVisible(_ visible: Bool) {
         gameControl.toolbarAction {
             if !visible && chatIsPresented { endChatInput() }
-            withAnimation { interaction.setChatVisible(visible) }
+            changePanel { interaction.setChatVisible(visible) }
         }
+    }
+
+    private func setAnalyzing(_ selected: Bool) {
+        gameControl.toolbarAction {
+            if selected && chatIsPresented { endChatInput() }
+            changePanel { interaction.setAnalyzing(selected) }
+        }
+    }
+
+    private var toolbarActions: GameToolbarActions? {
+        #if targetEnvironment(macCatalyst)
+        guard !showsGameLayout else { return nil }
+        #endif
+        guard WindowCommandHost.isSupported, gameControl.isOnScreen,
+              !showSettings, !gameControl.isPopoverOpen, ogs.superchatCover == nil else { return nil }
+        return GameToolbarActions(chat: chatIsPresented, analysis: analyzingIsPresented, zen: zenMode,
+                                  setChat: setChatVisible, setAnalysis: setAnalyzing, setZen: { enabled in
+            if enabled {
+                endChatInput()
+                enterZenMode()
+            } else {
+                exitZenMode()
+            }
+        })
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private var gameLayout: MacGameLayoutTarget {
+        MacGameLayoutTarget(board: ObjectIdentifier(game), panels: Binding {
+            MacGamePanels(chat: chatIsPresented, analysis: analyzingIsPresented, arrangement: macArrangement)
+        } set: { updated in
+            if updated.arrangement != macArrangement { macArrangement = updated.arrangement }
+            if updated.chat != chatIsPresented { setChatVisible(updated.chat) }
+            if updated.analysis != analyzingIsPresented { setAnalyzing(updated.analysis) }
+        }, playback: !game.analysisAvailable)
+    }
+
+    private var layoutButton: some View {
+        Button { gameControl.toolbarAction { showsGameLayout.toggle() } } label: {
+            Label("Game Layout", systemImage: "rectangle.split.3x1")
+        }
+        .help("Game Layout")
+        .accessibilityIdentifier("game.layout")
+        .popover(isPresented: $showsGameLayout) {
+            MacGameLayoutPopover(target: gameLayout)
+        }
+    }
+    #endif
+
+    private func changePanel(_ change: () -> Void) {
+        #if targetEnvironment(macCatalyst)
+        // Catalyst already animates a window that grows to its new minimum.
+        // Avoid a competing layout animation while its toolbar is moving.
+        change()
+        #else
+        withAnimation(reduceMotion ? nil : .default) { change() }
+        #endif
     }
 
     private func endChatInput() {
@@ -1720,15 +1875,7 @@ private struct GameToolbarLayout: ViewModifier {
             }
             .modifier(GameToolbarMinimumTouchTarget())
         }
-        Toggle(isOn: Binding(
-            get: { analyzingIsPresented },
-            set: { selected in
-                gameControl.toolbarAction {
-                    if selected && chatIsPresented { endChatInput() }
-                    withAnimation { interaction.setAnalyzing(selected) }
-                }
-            }
-        )) {
+        Toggle(isOn: Binding(get: { analyzingIsPresented }, set: setAnalyzing)) {
             Label(game.analysisAvailable ? "Analyze mode" : "Playback mode",
                   systemImage: game.analysisAvailable ? "arrow.triangle.branch" : "arrow.left.and.right")
                 .modifier(GameToolbarMinimumTouchTarget())
@@ -1770,7 +1917,9 @@ private struct GameToolbarLayout: ViewModifier {
     @ViewBuilder private var utilityModeButton: some View {
         if compact && interaction.panel == .chat {
             Button {
-                gameControl.toolbarAction { withAnimation { showsCompactChatBoard.toggle() } }
+                gameControl.toolbarAction {
+                    withAnimation(reduceMotion ? nil : .default) { showsCompactChatBoard.toggle() }
+                }
             } label: {
                 if showsCompactChatBoard {
                     Label("Hide main board", image: "custom.squareshape.split.3x3.slash")
@@ -1790,6 +1939,7 @@ private struct GameToolbarLayout: ViewModifier {
             }
             // Zen from Analyze shows the live game; leaving restores the analysis.
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameZenEnter)
+            .help("Zen mode (⌃⌘Z)")
             .surroundUITestZenShortcut()
         }
     }
@@ -1800,6 +1950,7 @@ private struct GameToolbarLayout: ViewModifier {
                 .modifier(GameToolbarMinimumTouchTarget())
         }
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameOptions)
+        .help("Options")
     }
 
     private var flowingInkButton: some View {
@@ -1839,6 +1990,9 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     @ViewBuilder private var utilityButtons: some View {
+        #if targetEnvironment(macCatalyst)
+        layoutButton
+        #endif
         utilityModeButton
         optionsButton
     }
@@ -1944,12 +2098,59 @@ private struct GameToolbarLayout: ViewModifier {
         return .none
     }
 
+    #if targetEnvironment(macCatalyst)
+    private var macSubtitle: String {
+        let speed: String = switch game.resolvedSpeed {
+        case .live: String(localized: "Live")
+        case .blitz: String(localized: "Blitz")
+        case .rapid: String(localized: "Rapid")
+        default: String(localized: "Correspondence")
+        }
+        return [speed, ActivityRowContents.board(width: game.width, height: game.height)].joined(separator: " · ")
+    }
+
+    @ToolbarContentBuilder private var macGameHeading: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            // Keep one hosted slot at its full width from the first frame.
+            MacToolbarControls {
+                if showsClocksInHeader {
+                    MacGameToolbarClocks(game: game, topLeftPlayerColor: topLeftPlayerColor,
+                                         blocksGameActions: gameControlState.blocksGameActions,
+                                         connection: headerClockConnection)
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                        .environment(\.openPlayerProfile, openPlayerProfile)
+                        .environment(\.surroundTheme, theme)
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: gameTitle).font(.system(size: 15, weight: .semibold))
+                        Text(verbatim: macSubtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(theme.showsSceneArt ? theme.detailSecondaryForeground : SurroundTheme.macSecondaryLabel)
+                    }
+                    .lineLimit(1)
+                    .modifier(MacToolbarHeading(theme: theme, height: MacGameToolbarClocks.height))
+                    .frame(width: MacGameToolbarClocks.width, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .frame(width: MacGameToolbarClocks.width, height: MacGameToolbarClocks.height)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+    #endif
+
     @ToolbarContentBuilder private var principalItems: some ToolbarContent {
         // Independent conditions (one is true at most): Xcode 26.2 cannot
         // type-check nested conditions inside an else-if chain here.
+        #if targetEnvironment(macCatalyst)
+        if principalItem != .status { macGameHeading }
+        #else
         if principalItem == .clocks {
             ToolbarItem(placement: .principal) { headerClocks }
         }
+        #endif
         if principalItem == .status {
             ToolbarItem(placement: .principal) {
                 GameConnectionStatusCapsule(connection: connection, socket: ogs.socketStatus)
@@ -1987,12 +2188,18 @@ private struct GameToolbarLayout: ViewModifier {
 
     /// The items after the control, as the arrangements' builders emit them.
     private var gameControlFollowers: GameControlPopover.Followers {
+        #if targetEnvironment(macCatalyst)
+        // The hosted group, then Game Layout, Zen and Options.
+        let layout = macModeLayout(hasNext: nextTurn != nil)
+        return .init(buttons: 3, modeGroupWidth: layout.width + MacGameModeLayout.spacing)
+        #else
         // Analyze, Chat, Zen and Options, plus Conditional moves and Back
         // when those appear.
         GameControlPopover.Followers(
             buttons: 4 + (showsConditionalMoves ? 1 : 0) + (showsBackInRail ? 1 : 0),
             hasThemeButton: SurroundTheme.current(storedID: gameThemeID).isFlowingInk
         )
+        #endif
     }
 
     /// Duo's vertical toolbar, the same in every pose: the control in its own
@@ -2090,7 +2297,8 @@ private struct GameToolbarLayout: ViewModifier {
         let placement = arrangement.activeGamesPlacement(compact: compact)
         let input = gameControlInput()
         let allowsPicker = gameControl.switchRule.allowsPicker
-        let value = GameControlSlot(input, context: gameControlContext(allowsPicker: allowsPicker))
+        let value = nav.gameWindow == nil
+            ? GameControlSlot(input, context: gameControlContext(allowsPicker: allowsPicker)) : nil
         let isOpen = gameControl.isPopoverOpen
         // While its popover is open the control stays, in its last state,
         // even when nothing waits any more.
@@ -2229,9 +2437,31 @@ private struct GameToolbarLayout: ViewModifier {
     /// utilities, at the top.
     @ToolbarContentBuilder private func wideControlItems(_ slot: GameActiveGamesSlot) -> some ToolbarContent {
         GameActiveGamesSlotItems(slot: slot)
+        #if targetEnvironment(macCatalyst)
+        let turn = nextTurn
+        let layout = macModeLayout(hasNext: turn != nil)
+        ToolbarItem(placement: .topBarTrailing) {
+            // Native toolbar conversion strips the label insets and substitutes
+            // the system tint. Keep the three buttons in one hosted item.
+            MacToolbarControls {
+                MacGameModeButtons(game: game, layout: layout, nextTurn: turn,
+                                   protectsStone: protectsStone || nav.hasStagedHomeStone,
+                                   isAnalyzing: analyzingIsPresented,
+                                   showsChat: chatIsPresented, setAnalyzing: setAnalyzing,
+                                   setChatVisible: setChatVisible) { selectedConditionalVariation = $0 }
+                    .environment(\.surroundTheme, theme)
+                    .environment(\.surroundAllowsRemoteActivity, allowsRemoteActivity)
+                    .environmentObject(ogs)
+                    .environmentObject(nav)
+            }
+            .frame(width: layout.width, height: MacGameModeLayout.height)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        #else
         GameVerticalToolbarGroup(placement: .topBarTrailing) {
             modeButtons
         }
+        #endif
         ToolbarItemGroup(placement: .topBarTrailing) {
             utilityButtons
         }
@@ -2242,15 +2472,26 @@ private struct GameToolbarLayout: ViewModifier {
         // draws the bar, so the control is there from the bar's first frame.
         let control = gameControlBarState()
         return content
+            .environment(\.gameToolbarActions, toolbarActions)
+            #if targetEnvironment(macCatalyst)
+            .onPreferenceChange(MacStagedStoneKey.self) { protectsStone = $0 }
+            .modifier(MacGameLayoutFocus(
+                game: game, target: toolbarActions != nil && !zenMode ? gameLayout : nil
+            ))
+            #endif
             // SwiftUI also places custom principal content in its title
             // slot. Remove only an unused slot, preserving clocks, the
             // connection status and player identity when they occupy it.
-            .toolbar(removing: isVerticalToolbar || principalItem == .none ? .title : nil)
+            .toolbar(removing: isVerticalToolbar || principalItem == .none
+                     || (Self.isCatalyst && principalItem == .clocks) ? .title : nil)
             .environment(\.compactGameModesInToolbar, !zenMode)
             // Where Exit is drawn in the content, Zen's circle beside it.
             .environment(\.gameControlZen, control.zenCircle)
             .toolbar {
                 if zenMode {
+                    #if targetEnvironment(macCatalyst)
+                    if showsClocksInHeader { macGameHeading }
+                    #endif
                     zenItems(control.zen)
                 } else {
                     principalItems
@@ -2301,27 +2542,6 @@ private struct GameToolbarLayout: ViewModifier {
             ))
             .modifier(GameControlCycleHook())
             #endif
-    }
-}
-
-/// Our own chrome where a hidden navigation bar leaves its corner: Exit Zen,
-/// the Zen circle and its countdown, and the Duo sidebar button.
-struct GameChromeButtonSurface<SurfaceShape: InsettableShape>: ViewModifier {
-    var shape: SurfaceShape
-
-    func body(content: Content) -> some View {
-        let lit = content.background { KoiPondSheen(shape: shape) }
-        if #available(iOS 26.0, macCatalyst 26.0, *) {
-            lit.glassEffect(.regular.interactive(), in: shape)
-        } else {
-            lit.background(.regularMaterial, in: shape)
-        }
-    }
-}
-
-extension GameChromeButtonSurface where SurfaceShape == Circle {
-    init() {
-        self.init(shape: Circle())
     }
 }
 
@@ -2435,7 +2655,7 @@ private struct GameConnectionStatusCapsule: View {
                 Button { connection.retry() } label: {
                     Text("Retry")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(.systemIndigo))
+                        .foregroundStyle(SurroundTheme.standard.statusBadge)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
                         .background(.white, in: Capsule())
@@ -2452,7 +2672,7 @@ private struct GameConnectionStatusCapsule: View {
         .padding(.horizontal, offersRetry ? 4 : 14)
         .padding(.leading, offersRetry ? 10 : 0)
         .frame(height: 32)
-        .background(Color(.systemIndigo), in: Capsule())
+        .background(SurroundTheme.standard.statusBadge, in: Capsule())
         .accessibilityElement(children: .contain)
     }
 }
@@ -2949,6 +3169,15 @@ private struct GameToolbarOrientation: ViewModifier {
         #endif
     }
 }
+
+#if targetEnvironment(macCatalyst)
+struct MacStagedStoneKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+#endif
 
 struct GameDetailClocksInHeaderPreferenceKey: PreferenceKey {
     static var defaultValue = false

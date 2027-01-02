@@ -58,7 +58,13 @@ struct ThanksView: View {
     }
 }
 
-/// Surround's two legal pages, opened inside the app.
+/// About on iPhone and iPad and the Mac's Help menu share the same links.
+enum SurroundAboutLinks {
+    static let review = URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!
+    static let contact = URL(string: "mailto:khoahong@hey.com")!
+}
+
+/// Surround's two legal pages, also available from the Mac's Help menu.
 enum SurroundLegalPage: String, CaseIterable, Identifiable {
     case terms
     case privacy
@@ -72,7 +78,7 @@ enum SurroundLegalPage: String, CaseIterable, Identifiable {
         }
     }
 
-    private var url: URL {
+    var url: URL {
         switch self {
         case .terms: URL(string: "https://files.honganhkhoa.com/SurroundTerms.html")!
         case .privacy: URL(string: "https://files.honganhkhoa.com/SurroundPrivacyPolicy.html")!
@@ -246,12 +252,12 @@ struct AboutView: View {
 
     private var links: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Link(destination: URL(string: "https://apps.apple.com/app/id1535010544?action=write-review")!) {
+            Link(destination: SurroundAboutLinks.review) {
                 rowLabel(Text("Write a Review"), .leaves)
             }
             .accessibilityIdentifier(ID.aboutWriteReview)
             Divider()
-            Link(destination: URL(string: "mailto:khoahong@hey.com")!) {
+            Link(destination: SurroundAboutLinks.contact) {
                 rowLabel(Text("Contact"), .leaves)
             }
             Divider()

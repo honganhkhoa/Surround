@@ -379,6 +379,31 @@ class BoardPosition: ObservableObject {
         }
     }
     
+    /// A variation may start during free placement and end in normal play.
+    /// Select the rule anew for each move, including in a detached preview.
+    struct PlayRules: Equatable {
+        var freeHandicapStones = 0
+        var allowsSelfCapture = false
+
+        func placement(from board: BoardPosition) -> PlacementRule {
+            if freeHandicapStones > 1, board.lastMoveNumber < freeHandicapStones - 1 {
+                return .freeHandicap
+            }
+            return allowsSelfCapture ? .selfCaptureAllowed : .standard
+        }
+    }
+
+    /// Preview, pointer selection and commitment all need the same next
+    /// player. During free handicap placement Black can move again.
+    enum PlacementRule: Equatable {
+        case standard, selfCaptureAllowed, freeHandicap
+
+        func position(after move: Move, from board: BoardPosition) throws -> BoardPosition {
+            if self == .freeHandicap { return try board.makeHandicapPlacement(move: move) }
+            return try board.makeMove(move: move, allowsSelfCapture: self == .selfCaptureAllowed)
+        }
+    }
+
     func makeHandicapPlacement(move: Move) throws -> BoardPosition {
         switch move {
         case .pass:

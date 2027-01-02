@@ -129,6 +129,85 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(popover.exists, "Back keeps the popover")
     }
 
+    func testRengoOrganizerAssignsAndUnassignsWithoutStartingAGame() {
+        let id = FixtureID.rengoChallengeID
+        let app = launch(.hostingRengo, open: .sheet, actions: .succeed)
+        tap(ID.activityRow("waiting-rengo-\(id)"), in: app, matching: .button)
+        let nominee = ID.profileRengoMenu(id, 851_009)
+        let start = app.buttons["Start"].firstMatch
+        func openMenu(team: String) {
+            let menu = element(nominee, in: app)
+            XCTAssertTrue(menu.label.hasPrefix("AmberKite"), menu.label)
+            #if targetEnvironment(macCatalyst)
+            XCTAssertTrue(waitForValue(team, in: menu, timeout: stateSettleTimeout))
+            #endif
+            tap(menu, description: "Open AmberKite’s team menu", in: app)
+        }
+        func command(_ id: String, _ title: String, required: Bool = false) -> XCUIElement {
+            #if targetEnvironment(macCatalyst)
+            let item = app.menuItems.matching(
+                NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@", id, title, title)
+            ).firstMatch
+            if required { XCTAssertTrue(item.exists(within: 10), title) }
+            return item
+            #else
+            if required { return requiredMenuButton(id, title: title, in: app) }
+            return menuButton(id, title: title, in: app)
+            #endif
+        }
+
+        XCTAssertTrue(waitUntilDisabled(start), "Two assigned players are not enough to start.")
+        openMenu(team: "Unassigned")
+        let black = command(ID.rengoMoveToBlack, "Move to Black team", required: true)
+        XCTAssertTrue(command(ID.rengoMoveToWhite, "Move to White team", required: true).isEnabled)
+        XCTAssertFalse(command(ID.rengoUnassign, "Unassign").exists)
+        tap(black, description: "Assign the third player", in: app)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { start.exists && start.isEnabled })
+        keepScreenshot("Rengo – organizer can start with three assigned players", in: app)
+        openMenu(team: "Black")
+        let unassign = command(ID.rengoUnassign, "Unassign", required: true)
+        XCTAssertFalse(command(ID.rengoMoveToBlack, "Move to Black team").exists)
+        XCTAssertTrue(command(ID.rengoMoveToWhite, "Move to White team", required: true).isEnabled)
+        tap(unassign, description: "Return AmberKite to the waiting players", in: app)
+        XCTAssertTrue(waitUntilDisabled(start))
+        XCTAssertTrue(query(nominee, in: app).exists)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    /// The first answer is lost. The offline service must not get another
+    /// request until the user explicitly chooses Accept a second time.
+    func testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry() {
+        let app = launch(.challengeReceived, actions: .failOnce)
+        let game = ID.gameDetail(FixtureID.acceptedGameID(FixtureID.usualChallengeID))
+        let message = "Check your games and challenges before trying again."
+        let problem = app.staticTexts.matching(
+            NSPredicate(format: "label == %@ OR value == %@", message, message)
+        ).firstMatch
+        chooseOnHome(homeChallengeButton("Accept", in: app), named: "Accept the offline challenge once", in: app)
+        XCTAssertTrue(problem.exists(within: 12))
+        XCTAssertFalse(query(game, in: app).exists)
+        keepScreenshot("Home challenge – first reply lost", in: app)
+        tap(app.buttons["OK"].firstMatch, description: "Acknowledge the missing reply", in: app)
+        XCTAssertTrue(waitForAbsence(problem, timeout: stateSettleTimeout))
+        let accept = homeChallengeButton("Accept", in: app)
+        XCTAssertTrue(accept.isEnabled)
+        XCTAssertFalse(query(game, in: app).exists)
+        chooseOnHome(accept, named: "Retry the fixture challenge after checking Home", in: app)
+        element(game, in: app)
+        keepScreenshot("Home challenge – live game after explicit retry", in: app)
+    }
+
+    func testHomeAcceptStaysOnHomeForACorrespondenceInvitation() {
+        let app = launch(.nothingLeads, actions: .succeed)
+        let gameID = FixtureID.acceptedGameID(FixtureID.correspondenceChallengeID)
+        let accept = homeChallengeButton("Accept", in: app)
+        chooseOnHome(accept, named: "Accept a correspondence invitation from Home", in: app)
+        element(ID.homeGame(gameID), in: app)
+        XCTAssertTrue(waitForAbsence(accept, timeout: stateSettleTimeout))
+        element(ID.screenHome, in: app)
+        XCTAssertFalse(query(ID.gameDetail(gameID), in: app).exists)
+    }
+
     func testAcceptingALiveChallengeOpensTheGame() {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let app = launch(.challengeReceived, open: .sheet, actions: .succeed)
@@ -222,17 +301,44 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
 
     // MARK: Offline
 
+    func testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable() {
+        for offline in [true, false] {
+            let app = launch(.challengeReceived, offline: offline)
+            let profile = element(
+                ID.profileChallengeEntry(FixtureID.usualChallengeID, 851_001), in: app, matching: .button
+            )
+            for name in ["Accept", "Reject"] {
+                let button = homeChallengeButton(name, in: app)
+                if offline {
+                    XCTAssertTrue(waitUntilDisabled(button), "\(name) must wait for the window to reconnect")
+                    XCTAssertEqual(button.value as? String, reconnecting)
+                } else {
+                    XCTAssertTrue(button.isEnabled)
+                    XCTAssertNotEqual(button.value as? String, reconnecting)
+                    #if targetEnvironment(macCatalyst)
+                    let summary = button.value as? String ?? ""
+                    XCTAssertTrue(summary.contains("CedarWave") && summary.contains("19×19"), summary)
+                    #endif
+                }
+            }
+            XCTAssertTrue(profile.isEnabled)
+            keepScreenshot(offline ? "Home challenge while reconnecting" : "Home challenge while connected", in: app)
+            #if targetEnvironment(macCatalyst)
+            click(profile, name: "Open CedarWave’s profile")
+            element(ID.screenPlayerProfile, in: app)
+            #else
+            XCTAssertTrue(profile.isHittable)
+            #endif
+            app.terminate()
+        }
+    }
+
     func testOfflineDimsActionsButViewAndOpenWork() {
         let usualID = "challenge-\(FixtureID.usualChallengeID)"
         let openID = "waiting-open-\(FixtureID.openChallengeID)"
         var app = launch(.several, open: .sheet, offline: true)
-        // The line reads Reconnecting… until the outage's 30 s pass, then
-        // Can’t reach OGS with Retry; the actions read Reconnecting…
-        // throughout. Where the launch holds the 30 s the journey passes them
-        // itself. The Mac keeps real time: its steps can take the 30 s, so
-        // from the conversation on either wording is right, and the journey
-        // waits out what is left of them.
-        let beforeThePass = launchHoldsConnectionOutage ? [reconnecting] : [reconnecting, cantReachOGS]
+        // The outage stays at Reconnecting… throughout the conversation.
+        // Advance the held wait after checking the disabled actions.
         XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityStatus, in: app)),
                       "Offline, the list says Reconnecting…")
         keepScreenshot("Activity offline – Reconnecting…, actions off", in: app)
@@ -241,7 +347,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let conversationRow = revealInList(query(ID.activityRow("conversation-915100"), in: app), in: app)
         tap(conversationRow, description: "Open tenuki_tom's conversation", in: app)
         let conversation = element("messages.conversation", in: app)
-        XCTAssertTrue(waitForLabel(in: beforeThePass, of: element(ID.activityConversationStatus, in: app)),
+        XCTAssertTrue(waitForLabel(reconnecting, of: element(ID.activityConversationStatus, in: app)),
                       "The conversation shows the list's offline line")
         let field = element(ID.privateMessageComposer, in: app, matching: .textField)
         let send = app.buttons["Send message"].firstMatch
@@ -254,8 +360,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         keepScreenshot("Activity offline – a conversation's composer off", in: app)
         backToList(leaving: conversation, in: app)
         let status = element(ID.activityStatus, in: app)
-        XCTAssertTrue(beforeThePass.contains(status.label),
-                      "Back in the list, its own line still shows: \(status.label)")
+        XCTAssertEqual(status.label, reconnecting, "Back in the list, its own line still shows")
 
         // Read where they are: a control scrolled out of view still says
         // whether it's on.
@@ -266,10 +371,8 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(waitUntilDisabled(button), "Offline, \(name) is off")
             XCTAssertEqual(button.value as? String, reconnecting, "Offline, \(name) reads Reconnecting…")
         }
-        // The 30 s pass at once where the launch holds them, and on the Mac
-        // by the end of this wait.
-        if launchHoldsConnectionOutage { post(.passUnreachableDelay) }
-        XCTAssertTrue(waitForLabel(cantReachOGS, of: status, timeout: launchHoldsConnectionOutage ? nil : 40),
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel(cantReachOGS, of: status),
                       "Past the outage's 30 s, the list says Can’t reach OGS")
         XCTAssertTrue(query(ID.activityStatusRetry, in: app).exists, "Can’t reach OGS offers Retry")
         let accept = element(ID.activityRow(usualID, .accept), in: app, matching: .button)
@@ -408,6 +511,34 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Custom komi")).firstMatch
     }
 
+    /// Catalyst can report visible buttons inside Home as unhittable.
+    /// Scope the match to the scroll view, then check the actual click point.
+    private func homeChallengeButton(_ label: String, in app: XCUIApplication,
+                                     file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        let home = app.scrollViews.matching(identifier: ID.screenHome).firstMatch
+        let buttons = home.buttons.matching(NSPredicate(format: "label == %@", label))
+        let button = buttons.firstMatch
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            buttons.count == 1 && self.hasTappableInteractionPoint(
+                CGVector(dx: 0.5, dy: 0.5), button.frame, in: home.frame
+            )
+        }, "Home shows one visible \(label) button", file: file, line: line)
+        return button
+        #else
+        return cardButton(label, in: app, file: file, line: line)
+        #endif
+    }
+
+    private func chooseOnHome(_ button: XCUIElement, named name: String, in app: XCUIApplication,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        #if targetEnvironment(macCatalyst)
+        click(button, name: name, file: file, line: line)
+        #else
+        tap(button, description: name, in: app, file: file, line: line)
+        #endif
+    }
+
     /// A pushed challenge card's own Accept or Reject, which have no
     /// identifier. Home's card of the same challenge, under the list, has
     /// them too, so this is the one a tap reaches.
@@ -444,6 +575,9 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
     /// Home's title, which the in-game control's base form shares.
     private func backToHome(from gameID: Int, in app: XCUIApplication,
                             file: StaticString = #filePath, line: UInt = #line) {
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app, file: file, line: line)
+        #else
         let backs = app.navigationBars.buttons.matching(NSPredicate(
             format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
             "BackButton", ID.gameActiveGamesButton, "Active games", "Back"
@@ -455,6 +589,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         }, "Expected the game's Back", file: file, line: line)
         guard let back else { return }
         tap(back, description: "Back to Home", in: app, file: file, line: line)
+        #endif
         element(ID.screenHome, in: app, file: file, line: line)
         XCTAssertTrue(waitForAbsence(query(ID.gameDetail(gameID), in: app), timeout: stateSettleTimeout),
                       "Back leaves the game", file: file, line: line)
@@ -470,7 +605,7 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
             let viewport = list.frame.insetBy(dx: 0, dy: 60)
             let rowCenter = CGPoint(x: row.frame.midX, y: row.frame.midY)
             if row.isHittable && viewport.contains(rowCenter) { break }
-            drag(list, by: viewport.midY - rowCenter.y, in: app)
+            scrollList(list, by: viewport.midY - rowCenter.y, in: app)
         }
         XCTAssertTrue(waitUntilHittable(row, timeout: 10), "Expected \(row) in view", file: file, line: line)
         return row
@@ -485,27 +620,31 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         for _ in 0..<6 {
             let hidden = bar.frame.maxY - top.frame.minY
             if hidden <= 0 { return }
-            drag(list, by: hidden + 8, in: app)
+            scrollList(list, by: hidden + 8, in: app)
         }
     }
 
-    /// One drag that moves the list's content by about `distance` (down when
-    /// positive, at most 300 pt), then a hold so it stops there. It drags by
+    /// Move the list's content by about `distance` (down when positive,
+    /// at most 300 pt). A Mac scrolls with the wheel. On iOS, drag by
     /// the window's coordinates, in the list's leading margin beside the
     /// rows: in an iPadOS 27 popover XCTest finds no visible frame for the
     /// list's scroll view, under a zero-size container, so it can't swipe
     /// the element itself; a drag that starts on a row can open it (seen on
     /// iOS 18.6); and on the trailing side a drag can grab the scroll
     /// indicator, which scrolls the other way (seen in an iPadOS 18 sheet).
-    private func drag(_ list: XCUIElement, by distance: CGFloat, in app: XCUIApplication) {
+    private func scrollList(_ list: XCUIElement, by distance: CGFloat, in app: XCUIApplication) {
         let frame = list.frame
         let limit = min(frame.height * 0.4, 300)
+        #if targetEnvironment(macCatalyst)
+        center(of: list).scroll(byDeltaX: 0, deltaY: max(-limit, min(limit, distance)))
+        #else
         // The scroll view starts to follow about 10 pt into a drag.
         let travel = max(-limit, min(limit, distance + (distance < 0 ? -10 : 10)))
         let start = app.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: frame.minX + 8 - app.frame.minX, dy: frame.midY - app.frame.minY))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)),
                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        #endif
     }
 
     /// Frames for these identifiers from one snapshot, once two in a row agree.
@@ -552,12 +691,6 @@ final class ActivityListUITests: SurroundJourneyUITestCase {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND label == %@", label), object: element)
         return waitWithFinalCheck(for: [expectation], timeout: timeout ?? stateSettleTimeout) == .completed
-    }
-
-    private func waitForLabel(in labels: [String], of element: XCUIElement) -> Bool {
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true AND label IN %@", labels), object: element)
-        return waitWithFinalCheck(for: [expectation], timeout: stateSettleTimeout) == .completed
     }
 
     private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {

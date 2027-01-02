@@ -56,13 +56,14 @@ extension EnvironmentValues {
     }
 }
 
-/// A card's action that needs OGS, while the list that pushed it is offline:
-/// off, and VoiceOver reads Reconnecting…, as on the list's rows.
+/// Only controls that send a request depend on the connection. The profile
+/// and the challenge details remain available during the outage.
 private struct ActivityCardActionAvailability: ViewModifier {
-    let isOffline: Bool
+    @Environment(\.dimsChallengeActions) private var windowIsOffline
+    @Environment(\.activityCellActions) private var actions
 
     func body(content: Content) -> some View {
-        if isOffline {
+        if windowIsOffline || actions?.isOffline == true {
             content
                 .disabled(true)
                 .accessibilityValue(Text("Reconnecting…"))
@@ -81,10 +82,14 @@ extension ActivityCellActions {
 }
 
 extension View {
+    func requiresChallengeConnection() -> some View {
+        modifier(ActivityCardActionAvailability())
+    }
+
     /// A card's control that sends `action` through Activity: off while the
     /// list is offline, and part of the card's VoiceOver focus.
     func activityCardAction(_ actions: ActivityCellActions?, _ action: ActivityAction) -> some View {
-        modifier(ActivityCardActionAvailability(isOffline: actions?.isOffline == true))
+        requiresChallengeConnection()
             .resultFocus(actions?.focus, actions?.focusTarget(for: action))
     }
 
@@ -222,9 +227,8 @@ enum ActivityRowContents {
     static func board(width: Int, height: Int) -> String { "\(width)×\(height)" }
 
     /// Nil while the user hides ranks.
-    static func rank(_ user: OGSUser?) -> String? {
-        guard let user, !(userDefaults[.hidesRank] ?? false) else { return nil }
-        return user.formattedRank
+    static func rank(_ user: OGSUser?, hidesRank: Bool) -> String? {
+        hidesRank ? nil : user?.formattedRank
     }
 
     /// What a live game's row says in place of the turn: "Stone removal"
@@ -239,19 +243,19 @@ enum ActivityRowContents {
         return nil
     }
 
-    static func liveGame(_ facts: HomeGameFacts) -> ActivityRowContent {
+    static func liveGame(_ facts: HomeGameFacts, hidesRank: Bool) -> ActivityRowContent {
         let game = facts.game
         let state = pauseState(of: game) ?? facts.turnText
         let clock = game.gameData?.timeControl.system.shortDescription ?? ""
         return ActivityRowContent(
             title: facts.opponent?.username ?? "",
-            rank: rank(facts.opponent),
+            rank: rank(facts.opponent, hidesRank: hidesRank),
             details: [state, board(width: game.width, height: game.height), clock].filter { !$0.isEmpty },
             user: facts.opponent
         )
     }
 
-    static func challenge(_ challenge: OGSDirectChallenge, isLive: Bool) -> ActivityRowContent {
+    static func challenge(_ challenge: OGSDirectChallenge, isLive: Bool, hidesRank: Bool) -> ActivityRowContent {
         let game = challenge.game
         let ranked = game.ranked
             ? String(localized: "Ranked", comment: "ChallengeCell rank status")
@@ -260,7 +264,7 @@ enum ActivityRowContents {
         let more = [game.timeControl.shortDescription, String(localized: "\(komi, specifier: "%.1f") komi")]
         return ActivityRowContent(
             title: challenge.challenger?.username ?? "",
-            rank: rank(challenge.challenger),
+            rank: rank(challenge.challenger, hidesRank: hidesRank),
             details: [board(width: game.width, height: game.height), ranked, speed(isLive: isLive)],
             moreDetails: more.filter { !$0.isEmpty },
             user: challenge.challenger
@@ -583,9 +587,27 @@ private extension ActivityResults.Entry {
 
 // MARK: - Live game
 
+/// Only a row for one game can share its URL. Keep Activity's own Open
+/// action so a click in a game's popover still switches on that page.
+struct ActivityGameMenu: ViewModifier {
+    let game: Game
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        if WindowCommandHost.isSupported, let id = game.ogsID, id > 0 {
+            content
+                .contextMenu { GameRowOpenActions(game: game, open: open) }
+                .modifier(GameLinkDrag(url: game.ogsURL))
+        } else {
+            content
+        }
+    }
+}
+
 /// One of the user's live games: the opponent, their move or the user's,
 /// and the user's clock as Home draws it. The row opens the game.
 struct ActivityLiveGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let itemID: String
     let user: OGSUser?
@@ -597,7 +619,7 @@ struct ActivityLiveGameRow: View {
 
     var body: some View {
         let facts = HomeGameFacts(game: game, user: user)
-        let content = ActivityRowContents.liveGame(facts)
+        let content = ActivityRowContents.liveGame(facts, hidesRank: hidesRank)
         Button(action: open) {
             HStack(spacing: 12) {
                 ActivityRowTile(user: facts.opponent, symbol: nil, size: density.tile)
@@ -620,6 +642,7 @@ struct ActivityLiveGameRow: View {
             facts.userColor.map { facts.clock($0).chipTimeTicks } == true ? .updatesFrequently : []
         )
         .accessibilityIdentifier(ID.activityRow(itemID))
+        .modifier(ActivityGameMenu(game: game, open: open))
     }
 
     /// The user's clock as a spoken duration, such as "42 seconds", as the
@@ -690,7 +713,7 @@ struct ActivityChallengeRow: View {
                         ChallengeWarningLines(challenge: challenge, namesAutomaticHandicap: isGameOverCard)
                     }
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color(.systemOrange))
+                    .foregroundStyle(Color.readableWarning)
                     .accessibilityElement(children: .combine)
                 }
                 if dynamicTypeSize.isAccessibilitySize {

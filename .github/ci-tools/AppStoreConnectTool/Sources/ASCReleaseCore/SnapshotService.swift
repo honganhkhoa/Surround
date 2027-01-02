@@ -21,6 +21,15 @@ public final class SnapshotService {
             URLQueryItem(name: "limit", value: "200"),
         ])
         let summaries = try rawVersions.map(parseVersionSummary)
+        for summary in summaries {
+            if let platform = summary.attributes["platform"]?.stringValue, platform != release.platform {
+                throw ReleaseToolError.api("App Store version belongs to a different platform")
+            }
+            if release.platform == MacScreenshotReview.platform,
+               summary.attributes["platform"] != .string(MacScreenshotReview.platform) {
+                throw ReleaseToolError.api("Unverified Mac App Store version platform")
+            }
+        }
         let targetSummary = summaries.first { $0.versionString == release.version }
         if targetSummary == nil,
            let otherDraft = summaries.first(where: { $0.state == "PREPARE_FOR_SUBMISSION" }) {

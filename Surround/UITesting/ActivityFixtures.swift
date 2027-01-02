@@ -174,6 +174,7 @@ enum ActivityFixtures {
         case .challengeReceived: build.baseGame(.liveTheirMove); build.receive(.usual)
         case .unusualChallenge: build.baseGame(.liveTheirMove); build.receive(.unusual)
         case .searching: build.baseGame(.correspondenceTheirMove); build.quickMatch(.live)
+        case .hostingRengo: build.baseGame(.correspondenceTheirMove); build.hostRengo()
         case .waiting:
             build.baseGame(.correspondenceTheirMove)
             build.quickMatch(.live); build.quickMatch(.correspondence)
@@ -473,6 +474,22 @@ enum ActivityFixtures {
             challenge.game.height = 9
             state.openChallengeSentById[challenge.id] = challenge
             seed.firstSeen["open-\(challenge.id)"] = clock.ago(220)
+        }
+
+        /// The organizer is not playing. Assign the nominee to make
+        /// three assigned players, then Start becomes available.
+        mutating func hostRengo() {
+            var challenge = OGSChallengeSampleData.sampleRengoChallenge
+            challenge.id = ID.rengoChallengeID
+            challenge.challenger = user
+            challenge.game.id = ID.rengoChallengeID + 10_000
+            challenge.game.rengoAutoStart = 0
+            challenge.game.rengoBlackTeam = [Cast.cedarWave.id]
+            challenge.game.rengoWhiteTeam = [Cast.quietPine.id]
+            challenge.game.rengoNominees = [Cast.amberKite.id]
+            challenge.game.rengoParticipants = [Cast.cedarWave.id, Cast.quietPine.id, Cast.amberKite.id]
+            state.hostingRengoChallengeById[challenge.id] = challenge
+            seed.firstSeen["rengo-\(challenge.id)"] = clock.ago(600)
         }
 
         /// AmberKite's casual correspondence Rengo, which the user joined 10 min ago.

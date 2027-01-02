@@ -89,6 +89,13 @@ struct ActivityListView: View {
 
 // MARK: - What the list shows
 
+extension OGSService {
+    func hasPendingChallengeAction(forActivity itemID: String) -> Bool {
+        guard let id = ActivityItemRef.parse(itemID)?.challengeID else { return false }
+        return hasPendingChallengeAction(id)
+    }
+}
+
 /// What one window's Activity list shows now, from the window's input
 /// (`ActivityModel.Input.window`), which the window's bar and Game Detail's
 /// control read too, its last-known seek graph rows and its results; in
@@ -233,7 +240,7 @@ struct ActivityListSource {
         switch snapshot.model.list.first(where: { $0.id == itemID }) {
         case .challenge(let item):
             content = ogs.challengesReceived.first { $0.id == item.id }
-                .map { ActivityRowContents.challenge($0, isLive: item.isLive) }
+                .map { ActivityRowContents.challenge($0, isLive: item.isLive, hidesRank: true) }
         case .waiting(let waiting):
             content = waitingTarget(ActivityWaitingRef.parse(waiting.id), in: snapshot.openChallenges)
                 .map { self.content(of: $0, waiting: waiting, now: snapshot.input.now) }
@@ -248,6 +255,7 @@ struct ActivityListSource {
 // MARK: - The list
 
 private struct ActivityListContent: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let session: UUID
     let placement: ActivityListView.Placement
     let focus: ActivityRequest.Focus
@@ -357,7 +365,7 @@ private struct ActivityListContent: View {
                 // A game opened from a profile pushed here opens in the
                 // window, never inside the list.
                 let nav = nav
-                navigation.gameOpenOverride = { [weak nav] gameID in
+                navigation.gameOpenOverride = { [weak nav] gameID, _ in
                     nav?.closeActivity()
                     nav?.openGame(gameID)
                 }
@@ -550,7 +558,8 @@ private struct ActivityListContent: View {
                              isGameOverCard: Bool = false) -> ActivityRowActionState {
         ActivityRowActionState(isUnusual: isUnusual, isInGamePopover: placement == .gamePopover,
                                isGameOverCard: isGameOverCard, isOffline: isOffline,
-                               state: results.entries[itemID]?.state)
+                               state: results.entries[itemID]?.state,
+                               hasPendingRequest: ogs.hasPendingChallengeAction(forActivity: itemID))
     }
 
     @ViewBuilder
@@ -641,7 +650,7 @@ private struct ActivityListContent: View {
     /// includes an automatic handicap.
     private func challengeRow(_ challenge: OGSDirectChallenge, model: ActivityModel.Challenge,
                               itemID: String, after: String?, isGameOverCard: Bool = false) -> some View {
-        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive)
+        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive, hidesRank: hidesRank)
         let results = results
         let session = session
         let isUnusual = isGameOverCard ? challenge.isUnusualOnGameOverCard : model.isUnusual
@@ -829,7 +838,8 @@ private struct ActivityItemCardContent: View {
                         itemID: itemID, entry: entry,
                         actionState: ActivityRowActionState(isUnusual: false, isInGamePopover: false,
                                                             isOffline: connection.dimsActivityActions,
-                                                            state: entry.state),
+                                                            state: entry.state,
+                                                            hasPendingRequest: ogs.hasPendingChallengeAction(forActivity: itemID)),
                         focus: $voiceOverFocus,
                         retry: { send(.retry) { results.retry(itemID: itemID) } }, openGame: { _ in }
                     )

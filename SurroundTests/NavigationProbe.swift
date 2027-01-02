@@ -315,6 +315,10 @@ extension NavigationService {
         let route: StackRoute = tab == .publicGames ? .publicGame : .homeGame
         return stack(for: tab).pages[route].flatMap { $0.isLoading ? $0.gameID : nil }
     }
+    var isLoadingTabGame: Bool {
+        gameLoading(in: .home) != nil || gameLoading(in: .publicGames) != nil
+    }
+
     /// The game Public games' route shows.
     var publicGamesGame: Game? { stack(for: .publicGames).pages[.publicGame]?.game }
     /// The game that Game history's route shows, on Home's stack.

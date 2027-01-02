@@ -14,16 +14,60 @@ enum GameID: Hashable {
 }
 
 class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equatable {
-    struct AppliedMove {
+    /// Every subscriber receives the same event. Two visible boards of
+    /// one game reconcile it independently, but only one plays its sounds.
+    final class AppliedMove {
         let before: BoardPosition
         let after: BoardPosition
+
+        init(before: BoardPosition, after: BoardPosition) {
+            self.before = before
+            self.after = after
+        }
+
+        fileprivate private(set) var soundClaimed = false
+
+        // Game events are delivered synchronously on the main queue.
+        func claimSound() -> Bool {
+            guard !soundClaimed else { return false }
+            soundClaimed = true
+            return true
+        }
     }
+
+    /// A stone the user committed, kept until the board settles it. The echo
+    /// is a new position object, so it is matched by value.
+    struct CommittedStone: Equatable {
+        let moveNumber: Int
+        let move: Move?
+        let color: StoneColor?
+
+        init(_ position: BoardPosition) {
+            moveNumber = position.lastMoveNumber
+            move = position.lastMove
+            color = position.lastMoveColor
+        }
+
+        /// Whether `position` has this stone as its move with this number.
+        func isOnBoard(in position: BoardPosition) -> Bool {
+            var current: BoardPosition? = position
+            while let earlier = current, earlier.lastMoveNumber > moveNumber {
+                current = earlier.previousPosition
+            }
+            return current.map { CommittedStone($0) == self } ?? false
+        }
+    }
+
+    /// An echo belongs to this game, including for a board that missed the
+    /// commit and happens to receive the echo first. Keep only the stone,
+    /// never its chain of positions. A refusal removes just that request.
+    private var soundedCommits: [UUID: CommittedStone] = [:]
 
     /// Successful incremental main-line moves only. Snapshot reconstruction,
     /// analysis, undo and scoring can change positions without replaying audio.
     /// Passthrough delivery also keeps a newly opened game silent. The user's
-    /// own stone sounds earlier, on `moveCommits`, and each board skips the
-    /// matching move here, OGS's echo of it.
+    /// own stone can sound earlier, on `moveCommits`. The matching move
+    /// arrives here with its sound already claimed.
     let moveApplied = PassthroughSubject<AppliedMove, Never>()
 
     enum MoveCommit {
@@ -50,8 +94,8 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         weak var game: Game?
     }
 
-    /// Each window has its own OGSService, socket and Game, so one game can
-    /// have a model in every window. Main thread only.
+    /// Live subscriptions now share a canonical model. Independent models
+    /// can still exist during loading or replacement. Main thread only.
     private static var liveGames: [GameID: [WeakGame]] = [:]
     private static var liveGamesAtLastSweep = 0
 
@@ -109,6 +153,12 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         didSet {
             scoringRevision &+= 1
             if let data = gameData {
+                // A plan can arrive before the game rules. Rebuild its
+                // cached positions if the same moves now play differently.
+                if !conditionalMoveBranches.isEmpty, Self.playRules(for: oldValue) != playRules {
+                    moveTree.clearConditionalVariations()
+                    conditionalMoveBranches = []
+                }
                 self.gameName = data.gameName
                 self.blackPlayer = OGSUser.mergeUserInfoFromCache(user: self.blackPlayer, cachedUser: data.players.black)
                 self.whitePlayer = OGSUser.mergeUserInfoFromCache(user: self.whitePlayer, cachedUser: data.players.white)
@@ -166,19 +216,9 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                     }
                     self.positionByLastMoveNumber[position.lastMoveNumber] = position
                     for move in data.moves {
-                        var newPosition: BoardPosition? = nil
-                        if let handicap = gameData?.handicap, gameData?.freeHandicapPlacement ?? false {
-                            if position.lastMoveNumber < handicap - 1 {
-                                newPosition = try position.makeHandicapPlacement(move: move.move)
-                            }
-                        }
-                        if newPosition == nil {
-                            newPosition = try position.makeMove(move: move.move)
-                        }
-                        newPosition = moveTree.register(newPosition: newPosition!, fromPosition: position, mainBranch: true)
-                        self.positionByLastMoveNumber[newPosition!.lastMoveNumber] = newPosition
-                        
-                        position = newPosition!
+                        let next = try self.position(after: move.move, from: position)
+                        position = moveTree.register(newPosition: next, fromPosition: position, mainBranch: true)
+                        self.positionByLastMoveNumber[position.lastMoveNumber] = position
                         latestPlayerUpdate = move.extra?.playerUpdate
                     }
                     reconcileAuthoritativeMainBranch(endingAt: position)
@@ -236,6 +276,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     @Published var currentPosition: BoardPosition {
         didSet {
             if currentPosition !== oldValue {
+                if !soundedCommits.isEmpty {
+                    // A snapshot can settle the turn without a move event.
+                    // An undo must let the same stone sound on a replay.
+                    let turn = currentPosition.lastMoveNumber
+                    soundedCommits = turn < oldValue.lastMoveNumber
+                        ? [:] : soundedCommits.filter { $0.value.moveNumber > turn }
+                }
                 // Estimates belong to the current position only. MoveTree can
                 // reuse an earlier or analyzed node after a move or undo.
                 if oldValue.estimatedScores != nil { oldValue.estimatedScores = nil }
@@ -260,7 +307,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     var initialPosition: BoardPosition
     var ID: GameID
     var ogsURL: URL? {
-        if case .OGS(let id) = self.ID {
+        if case .OGS(let id) = self.ID, id > 0 {
             return URL(string: "\(OGSService.ogsRoot)/game/\(id)")
         }
         return nil
@@ -634,17 +681,22 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
             .switchToLatest()
             .sink { [weak self] in self?.objectWillChange.send() }
     }
-    
-    /// The position `move` leads to from `fromPosition` under this game's
-    /// rules, free handicap placement and self-capture included, without
-    /// registering it or announcing it.
+
+    private static func playRules(for data: OGSGame?) -> BoardPosition.PlayRules {
+        guard let data else { return .init() }
+        return .init(freeHandicapStones: data.freeHandicapPlacement ? data.handicap : 0,
+                     allowsSelfCapture: data.allowSelfCapture)
+    }
+
+    private var playRules: BoardPosition.PlayRules { Self.playRules(for: gameData) }
+
+    func placementRule(from position: BoardPosition) -> BoardPosition.PlacementRule {
+        playRules.placement(from: position)
+    }
+
+    /// Apply the rules without registering a move or announcing it.
     func position(after move: Move, from fromPosition: BoardPosition) throws -> BoardPosition {
-        if let handicap = gameData?.handicap,
-           gameData?.freeHandicapPlacement ?? false,
-           fromPosition.lastMoveNumber < handicap - 1 {
-            return try fromPosition.makeHandicapPlacement(move: move)
-        }
-        return try fromPosition.makeMove(move: move, allowsSelfCapture: gameData?.allowSelfCapture ?? false)
+        try placementRule(from: fromPosition).position(after: move, from: fromPosition)
     }
 
     @discardableResult
@@ -653,9 +705,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         let newPosition = try position(after: move, from: fromPosition)
         if fromPosition === currentPosition && fromAnalyticsPosition == nil {
             let registeredPosition = self.moveTree.register(newPosition: newPosition, fromPosition: self.currentPosition, mainBranch: true)
+            let applied = AppliedMove(before: fromPosition, after: registeredPosition)
+            if soundedCommits.values.contains(CommittedStone(registeredPosition)) {
+                _ = applied.claimSound()
+            }
             self.currentPosition = registeredPosition
             self.undoRequest = nil
-            moveApplied.send(AppliedMove(before: fromPosition, after: registeredPosition))
+            moveApplied.send(applied)
             return registeredPosition
         }
         if fromPosition === fromAnalyticsPosition {
@@ -674,8 +730,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
               let after = try? self.position(after: move, from: position) else { return nil }
         let committed = AppliedMove(before: position, after: after)
         moveCommits.send(.committed(committed, id: id))
-        for game in otherWindowsGames {
+        let others = otherWindowsGames
+        for game in others {
             game.moveCommits.send(.committedElsewhere(committed, id: id))
+        }
+        if committed.soundClaimed {
+            let stone = CommittedStone(after)
+            for game in [self] + others where game.currentPosition.lastMoveNumber < stone.moveNumber {
+                game.soundedCommits[id] = stone
+            }
         }
         return committed
     }
@@ -684,6 +747,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     /// echo of it is coming.
     func withdrawMoveCommit(id: UUID) {
         for game in [self] + otherWindowsGames {
+            game.soundedCommits[id] = nil
             game.moveCommits.send(.withdrawn(id: id))
         }
     }
@@ -846,10 +910,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         endingAt position: BoardPosition,
         ownerID: Int
     ) -> ConditionalMovePlan? {
-        guard canEditConditionalMoves(ownerID: ownerID),
-              moveTree.contains(position),
-              let variation = moveTree.variation(to: position),
-              variation.basePosition === currentPosition else {
+        guard let variation = conditionalReplyVariation(endingAt: position, ownerID: ownerID) else {
             return nil
         }
 
@@ -871,10 +932,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         endingAt position: BoardPosition,
         ownerID: Int
     ) -> ConditionalMoveAdditionEffect? {
-        guard canEditConditionalMoves(ownerID: ownerID),
-              moveTree.contains(position),
-              let variation = moveTree.variation(to: position),
-              variation.basePosition === currentPosition else {
+        guard let variation = conditionalReplyVariation(endingAt: position, ownerID: ownerID) else {
             return nil
         }
 
@@ -955,6 +1013,18 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         )
     }
 
+    /// A conditional pair must be an opponent's move and our reply. During
+    /// free placement Black may still have another stone to place instead.
+    /// Keep existing plans available for inspection and removal.
+    private func conditionalReplyVariation(endingAt position: BoardPosition, ownerID: Int) -> Variation? {
+        guard canEditConditionalMoves(ownerID: ownerID),
+              placementRule(from: currentPosition) != .freeHandicap,
+              moveTree.contains(position),
+              let variation = moveTree.variation(to: position),
+              variation.basePosition === currentPosition else { return nil }
+        return variation
+    }
+
     private func canEditConditionalMoves(ownerID: Int) -> Bool {
         guard let ogsID,
               ogs?.user?.id == ownerID,
@@ -1001,7 +1071,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         let replacementResult = moveTree.replaceConditionalVariations(
             from: basePosition,
             paths: paths,
-            allowsSelfCapture: gameData?.allowSelfCapture ?? false
+            rules: playRules
         )
         guard case .applied(let terminalPositions) = replacementResult else {
             return .rejected
@@ -1606,6 +1676,32 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         if chatUnreadCount != unread { chatUnreadCount = unread }
     }
 
+    /// A context menu can outlive a chat replay, a block or an undo. Only
+    /// open the exact preview that is still visible, on its original game.
+    /// Importing a line never goes through the game's live move path.
+    func openChatVariationInAnalysis(_ line: OGSChatLine) -> BoardPosition? {
+        guard analysisAvailable, let variation = line.variation,
+              visibleChatLog.contains(where: {
+                  $0.id == line.id && $0.variation?.position === variation.position
+                      && $0.variationData == line.variationData
+              }),
+              positionByLastMoveNumber[variation.basePosition.lastMoveNumber] === variation.basePosition,
+              moveTree.contains(variation.basePosition) else { return nil }
+
+        // Replay into detached positions first. A rules change must never
+        // leave the legal prefix of a now-illegal message in the tree.
+        var previous = variation.basePosition
+        var path = [BoardPosition]()
+        for move in variation.moves {
+            guard let next = try? position(after: move, from: previous) else { return nil }
+            path.append(next)
+            previous = next
+        }
+        guard previous.hasTheSamePosition(with: variation.position),
+              previous.nextToMove == variation.position.nextToMove else { return nil }
+        return moveTree.registerAnalysisLine(path, from: variation.basePosition)
+    }
+
     func addChatLine(_ line: OGSChatLine) {
         var line = line
         if let variationData = line.variationData {
@@ -1616,7 +1712,7 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
                 ), var variation = try? Variation(
                     basePosition: basePosition,
                     moves: moves,
-                    allowsSelfCapture: gameData?.allowSelfCapture ?? false
+                    rules: playRules
                 ) {
                     variation.markups = variationData.decodedMarkups(
                         boardWidth: width,

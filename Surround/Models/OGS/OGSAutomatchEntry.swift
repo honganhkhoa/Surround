@@ -1705,10 +1705,17 @@ extension OGSQuickMatchDraft {
         handicap.quickMatchSummary()
     }
 
-    func quickMatchClockDetailLines(
+    struct ClockRow: Equatable {
+        let system: OGSAutomatchClockSystem
+        let presets: [OGSQuickMatchClockPreset]
+    }
+
+    /// Each row has a preset for each supported size in board order.
+    /// Keep numeric values intact for tables and group equal times in prose.
+    func quickMatchClockRows(
         for selectedSpeed: TimeControlSpeed,
         fallbackPreference: OGSQuickMatchClockPreference
-    ) -> [String] {
+    ) -> [ClockRow] {
         let selectedSizes = quickMatchSelectedBoardSizes
         let sizes = selectedSizes.isEmpty ? [boardSize] : selectedSizes
         let selectedSystems = Set(
@@ -1727,30 +1734,37 @@ extension OGSQuickMatchDraft {
             }
         }
 
-        return systems.flatMap { system in
+        return systems.compactMap { system in
+            let presets = sizes.compactMap {
+                OGSQuickMatchClockPreset.preset(boardSize: $0, speed: selectedSpeed, system: system)
+            }
+            return presets.isEmpty ? nil : ClockRow(system: system, presets: presets)
+        }
+    }
+
+    func quickMatchClockDetailLines(
+        for selectedSpeed: TimeControlSpeed,
+        fallbackPreference: OGSQuickMatchClockPreference
+    ) -> [String] {
+        quickMatchClockRows(for: selectedSpeed, fallbackPreference: fallbackPreference).flatMap { row in
             var groups = [(sizes: [Int], preset: OGSQuickMatchClockPreset)]()
-            for size in sizes {
-                guard let preset = OGSQuickMatchClockPreset.preset(
-                    boardSize: size,
-                    speed: selectedSpeed,
-                    system: system
-                ) else { continue }
+            for preset in row.presets {
                 if let index = groups.firstIndex(where: {
                     $0.preset.timeControl == preset.timeControl
                 }) {
-                    groups[index].sizes.append(size)
+                    groups[index].sizes.append(preset.boardSize)
                 } else {
-                    groups.append((sizes: [size], preset: preset))
+                    groups.append(([preset.boardSize], preset))
                 }
             }
 
             return groups.map { group in
                 let clockName: String
-                if sizes.count > 1 && groups.count > 1 {
+                if groups.count > 1 {
                     let sizeNames = group.sizes.map { "\($0)×\($0)" }
-                    clockName = "\(ListFormatter.localizedString(byJoining: sizeNames)) · \(system.quickMatchTitle)"
+                    clockName = "\(ListFormatter.localizedString(byJoining: sizeNames)) · \(row.system.quickMatchTitle)"
                 } else {
-                    clockName = system.quickMatchTitle
+                    clockName = row.system.quickMatchTitle
                 }
                 return String(
                     localized: "\(clockName): \(group.preset.quickMatchShortDescription)",

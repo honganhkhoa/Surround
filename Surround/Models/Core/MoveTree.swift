@@ -371,6 +371,8 @@ class MoveTree: ObservableObject {
     ) -> Bool {
         existingPosition.previousPosition === fromPosition
             && existingPosition.lastMove == newPosition.lastMove
+            && existingPosition.nextToMove == newPosition.nextToMove
+            && existingPosition.captures == newPosition.captures
             && existingPosition.hasTheSamePosition(with: newPosition)
     }
 
@@ -554,13 +556,33 @@ class MoveTree: ObservableObject {
         fromPosition: BoardPosition,
         mainBranch: Bool
     ) -> BoardPosition {
-        register(
+        // Live moves publish the current position on Game. A single
+        // analysis move changes only the tree shared by the open boards.
+        if !mainBranch, contains(fromPosition) { objectWillChange.send() }
+        return register(
             newPosition: newPosition,
             fromPosition: fromPosition,
             source: mainBranch ? .main : .analysis,
             mainBranch: mainBranch,
             recalculatesLevels: true
         )
+    }
+
+    /// A complete, detached replay. Reattach each move to the canonical
+    /// prefix returned by registration, including a shared pass or a move
+    /// that has since become part of the actual game.
+    func registerAnalysisLine(_ path: [BoardPosition], from base: BoardPosition) -> BoardPosition? {
+        guard contains(base) else { return nil }
+        guard !path.isEmpty else { return base }
+        objectWillChange.send()
+        var previous = base
+        for candidate in path {
+            candidate.previousPosition = previous
+            previous = register(newPosition: candidate, fromPosition: previous, source: .analysis,
+                                mainBranch: false, recalculatesLevels: false)
+        }
+        calculateLevels()
+        return previous
     }
 
     /// Reconciles conditional paths into canonical move-tree nodes.
@@ -575,7 +597,7 @@ class MoveTree: ObservableObject {
     func replaceConditionalVariations(
         from basePosition: BoardPosition,
         paths: [ConditionalMovePath],
-        allowsSelfCapture: Bool
+        rules: BoardPosition.PlayRules
     ) -> ConditionalVariationReplacementResult {
         guard contains(basePosition) else {
             return .rejected
@@ -648,10 +670,8 @@ class MoveTree: ObservableObject {
             var replayedPosition = basePosition
             var replayedPositions = [BoardPosition]()
             for move in path.moves {
-                guard let nextPosition = try? replayedPosition.makeMove(
-                    move: move,
-                    allowsSelfCapture: allowsSelfCapture
-                ) else {
+                let rule = rules.placement(from: replayedPosition)
+                guard let nextPosition = try? rule.position(after: move, from: replayedPosition) else {
                     replayedPositions = []
                     break
                 }
@@ -733,7 +753,7 @@ class MoveTree: ObservableObject {
         _ = replaceConditionalVariations(
             from: initialPosition,
             paths: [],
-            allowsSelfCapture: false
+            rules: .init()
         )
     }
     

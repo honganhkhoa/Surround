@@ -9,7 +9,51 @@ import Foundation
 import Combine
 import SwiftUI
 
-#if OGS_BETA
+#if SURROUND_MAC_PUSH_TEST && MAIN_APP
+let userDefaultsSuite = "com.honganhkhoa.Surround.Beta.LocalPushTest"
+
+/// The signed Beta Debug fixture has its own account and preferences.
+/// An ordinary Beta build never reads this configuration.
+enum MacPushTest {
+    /// Only the decision and a synthetic game ID or count go to the
+    /// loopback runner. No notification content or device data.
+    static func report(_ decision: String, number: Int? = nil) {
+        let url = LocalPushTestServers.saved.environment.rootURL
+            .appendingPathComponent("push-test")
+            .appendingPathComponent(decision)
+        let id = URLQueryItem(name: "kind", value: number.map { String($0) })
+        var request = URLRequest(url: url.appending(queryItems: [id]))
+        request.httpMethod = "POST"
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    static let fixture: [String: Any] = {
+        guard Bundle.main.bundleIdentifier == "com.honganhkhoa.Surround.Beta",
+              let fixture = Bundle.main.infoDictionary?["SurroundMacPushTest"] as? [String: Any],
+              let expires = fixture["expires"] as? Double, Date().timeIntervalSince1970 < expires,
+              SurroundService.isProductionEnvironment() == false else {
+            fatalError("The Mac push test requires a current fixture and sandbox signing.")
+        }
+        return fixture
+    }()
+
+    static func preferences() -> UserDefaults {
+        guard let defaults = UserDefaults(suiteName: userDefaultsSuite),
+              let config = fixture["config"] as? Data,
+              let account = try? JSONDecoder().decode(OGSUIConfig.self, from: config),
+              let session = fixture["session"] as? String, !session.isEmpty,
+              let csrf = account.csrfToken, !csrf.isEmpty, account.user.anonymous == false else {
+            fatalError("The Mac push test needs its own signed-in fixture account.")
+        }
+        defaults.removePersistentDomain(forName: userDefaultsSuite)
+        defaults[.ogsUIConfig] = account
+        defaults[.ogsSessionId] = session
+        defaults[.ogsCsrfCookie] = csrf
+        defaults[.notificationEnabled] = true
+        return defaults
+    }
+}
+#elseif OGS_BETA
 let userDefaultsSuite = "group.com.honganhkhoa.Surround.Beta"
 #else
 let userDefaultsSuite = "group.com.honganhkhoa.Surround"
@@ -21,6 +65,9 @@ enum SurroundWidgetContract {
 }
 
 private func makeSurroundUserDefaults() -> UserDefaults {
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    return MacPushTest.preferences()
+    #else
     #if DEBUG && MAIN_APP
     if SurroundUITestContract.isEnabled {
         let suiteName = SurroundUITestContract.preferencesSuite
@@ -57,6 +104,7 @@ private func makeSurroundUserDefaults() -> UserDefaults {
     ThemeNews.seedIfNeeded(defaults, inUseBefore: ThemeNews.wasInUse(defaults, suiteName: userDefaultsSuite))
     #endif
     return defaults
+    #endif
 }
 
 let userDefaults = makeSurroundUserDefaults()
@@ -196,6 +244,34 @@ extension UserDefaults {
 }
 #endif
 
+/// Shared with the app extensions. An account ID alone cannot distinguish
+/// signing out and signing back in as the same player. Keep only this
+/// non-secret generation in pending tasks, never a copy of the credentials.
+struct OverviewAccount: Equatable {
+    let playerID: Int
+    private let generation: String?
+
+    init?(_ preferences: UserDefaults) {
+        guard let config = preferences[.ogsUIConfig],
+              config.user.id > 0, config.user.anonymous != true,
+              (preferences[.ogsCsrfCookie] ?? config.csrfToken) != nil,
+              preferences[.ogsSessionId] != nil else { return nil }
+        playerID = config.user.id
+        generation = preferences[.overviewLogin]
+    }
+
+    func cachedOverview(in preferences: UserDefaults, allowStale: Bool) -> [String: Any]? {
+        guard OverviewAccount(preferences) == self else { return nil }
+        if !allowStale {
+            guard preferences[.latestOGSOverviewOutdated] != true,
+                  let updated = preferences[.latestOGSOverviewTime],
+                  Date().timeIntervalSince(updated) < 60 else { return nil }
+        }
+        guard let data = preferences[.latestOGSOverview] else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+}
+
 extension UserDefaults {
     /// Whether an overview, which doesn't say whose it is, lists the signed-in
     /// account's games and challenges; nil if it lists none, and false for any
@@ -239,6 +315,10 @@ extension UserDefaults {
 }
 
 extension SettingKey {
+    static var overviewLogin: SettingKey<String> {
+        .init(name: "overviewLogin")
+    }
+
 #if DEBUG
     static var appStoreScreenshotWidgetFixture: SettingKey<AppStoreScreenshotWidgetFixture> {
         return .init(name: "appStoreScreenshotWidgetFixture", encoded: true)
@@ -302,7 +382,11 @@ extension SettingKey {
 
     /// The last chat-panel choice made in a regular Game Detail layout.
     static var regularGameChatVisible: SettingKey<Bool> {
+        #if targetEnvironment(macCatalyst)
+        return .init(name: "regularGameChatVisible", defaultValue: true)
+        #else
         return .init(name: "regularGameChatVisible", defaultValue: false)
+        #endif
     }
     
     static var hasUsedAddToConditionalMoves: SettingKey<Bool> {
@@ -360,10 +444,19 @@ extension SettingKey {
         return .init(name: "profileShowsRatings", defaultValue: false)
     }
     
+    static var pushPreferencePending: SettingKey<Bool> {
+        .init(name: "pushPreferencePending", defaultValue: false)
+    }
+
     static var sgsAccessToken: SettingKey<String> {
         return .init(name: "sgsAccessToken")
     }
     
+    /// The environment originally used to create this registration.
+    static var sgsProductionPush: SettingKey<Bool> {
+        .init(name: "sgsProductionPush")
+    }
+
     static var cachedOGSGames: SettingKey<[Int: Data]> {
         return .init(name: "cachedOGSGames", encoded: true, defaultValue: [Int: Data]())
     }
@@ -419,6 +512,14 @@ extension SettingKey {
     }
     
     // Reminder: When adding a key, check if it needs to be reset on logout.
+}
+
+/// Observe this key in every window using the same suite and default
+/// as Setting. A view reading Setting directly only updates on its next draw.
+extension AppStorage where Value == Bool {
+    init(_ key: SettingKey<Bool>) {
+        self.init(wrappedValue: key.defaultValue, key.name, store: userDefaults)
+    }
 }
 
 @propertyWrapper

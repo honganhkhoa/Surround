@@ -167,10 +167,14 @@ final class GameDetailThemePerformanceTests: SurroundJourneyUITestCase {
     }
 
     /// Settings' panels scrolling past the scene.
-    func testSettingsScroll() {
+    func testSettingsScroll() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac Settings window has no themed scrolling background.")
+        #else
         let app = launch(into: .settings, screen: ID.screenSettings)
         defer { app.terminate() }
         measureScroll("settings-scroll", app: app)
+        #endif
     }
 
     // MARK: - Helpers

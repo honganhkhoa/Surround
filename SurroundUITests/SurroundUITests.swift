@@ -111,7 +111,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 XCTFail("Expected the native collection containing the Analyze menu item", file: file, line: line)
                 return
             }
-            let window = app.frame
+            // In Split View the application frame can begin at zero even
+            // when the menu belongs to the window on the right.
+            let host = app.windows.containing(.button, identifier: menuItem.identifier).firstMatch
+            let window = host.frame
             let covered = menu.frame.intersection(window)
                 .insetBy(dx: -8, dy: -8).intersection(window)
             let clearRegions = [
@@ -131,7 +134,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 XCTFail("Expected visible backdrop outside the native Analyze menu", file: file, line: line)
                 return
             }
-            app.coordinate(withNormalizedOffset: .zero)
+            host.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: region.midX - window.minX,
                                      dy: region.midY - window.minY)).tap()
         }
@@ -159,6 +162,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        #if targetEnvironment(macCatalyst)
+        // AppKit exposes a menu item's subtitle as part of its title.
+        if menuItem.title.contains(subtitle) { return }
+        #endif
         let combinedMenuItemText = [
             menuItem.identifier,
             menuItem.label,
@@ -210,7 +217,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #if targetEnvironment(macCatalyst)
         let confirmationButton = app.sheets
             .buttons
-            .matching(identifier: "Delete branch")
+            .matching(NSPredicate(format: "title == %@ OR identifier == %@", "Delete branch", "Delete branch"))
             .firstMatch
         let appeared = confirmationButton.exists(within: 10)
         if !appeared {
@@ -226,13 +233,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             file: file,
             line: line
         )
-        tap(
-            confirmationButton,
-            description: "Delete branch confirmation",
-            in: app,
-            file: file,
-            line: line
-        )
+        click(confirmationButton, name: "Delete branch confirmation", file: file, line: line)
         #else
         tap(
             SurroundUITestContract.AccessibilityID.gameAnalyzeConfirmDelete,
@@ -283,7 +284,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             .scrollView,
             identifier: SurroundUITestContract.AccessibilityID.gameAnalyzeTreeScroll
         ).allElementsBoundByIndex
-        let frames = [app.frame, analysisTree.frame]
+        #if targetEnvironment(macCatalyst)
+        // Catalyst reports screen coordinates for the tree, but no frame
+        // for the application. Clip to the actual game window.
+        let windowFrame = mainWindow(app).frame
+        #else
+        let windowFrame = app.frame
+        #endif
+        let frames = [windowFrame, analysisTree.frame]
             + ancestorScrollViews.map { $0.frame }
         var viewport = CGRect.infinite
         for frame in frames {
@@ -653,7 +661,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.gameAnalysis.rawValue,
-        ])
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         let selectedAnalysisPosition =
             SurroundUITestContract.AccessibilityID.gameAnalysisPosition(
                 baseMoveNumber:
@@ -1029,11 +1037,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     func testPrivateMessageProfileEntriesPreserveConversationDraft() {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.messagesInbox.rawValue,
-        ])
+        ], orientation: phone ? .portrait : .landscapeLeft)
         let peerID = 765_826
         let rowID = SurroundUITestContract.AccessibilityID.privateMessageRow(peerID)
         let toolbarID = SurroundUITestContract.AccessibilityID.profileMessageToolbarEntry(peerID)
@@ -1078,8 +1087,6 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(back, description: "Return from Profile's conversation to the peer Profile", in: app)
         assertLoadedProfile(named: "hakhoa", in: app)
         navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
-        element(rowID, in: app)
         let retainedComposer = element(SurroundUITestContract.AccessibilityID.privateMessageComposer,
                                        in: app, matching: .textField)
         XCTAssertTrue(waitUntilHittable(retainedComposer, timeout: 10),
@@ -1089,6 +1096,18 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(element(toolbarID, in: app, matching: .button).label.contains("hakhoa"),
                       "The restored Messages conversation must still belong to the original peer.")
         keepScreenshot("Private message – Profile Back restores peer and exact draft", in: app)
+
+        // An iPad keeps the inbox beside the conversation. On the phone,
+        // one more Back must reach that inbox, without another profile.
+        if phone {
+            guard let inbox = visibleBack(
+                NSPredicate(format: "identifier == %@ OR label IN %@", "BackButton", ["Back", "Messages"]),
+                in: app, description: "Back to Messages"
+            ) else { return }
+            tap(inbox, description: "Return from the retained conversation to Messages", in: app)
+        }
+        element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
+        element(rowID, in: app)
     }
 
     func testMessagesNavigationIsHiddenWhenSignedOut() {
@@ -1119,6 +1138,139 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
     }
 
+    #if !targetEnvironment(macCatalyst)
+    func testAdvancedTimePreservesPeriodsAndShowsTheEstimatedBoardSpeed() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.compatibilityScreenshotLaunchArgument, Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.advancedTime.rawValue,
+        ], orientation: .portrait, language: "en")
+
+        let periods = element(id.timePeriods, in: app, matching: .stepper)
+        let before = periods.value as? String
+        tap(periods.buttons[id.timePeriods + "-Increment"], description: "Add a period", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { periods.value as? String != before })
+        guard let changed = periods.value as? String else {
+            return XCTFail("The period count should be readable.")
+        }
+        let japanese = app.buttons["Japanese Byo-Yomi"].firstMatch
+        let fischer = app.buttons["Fischer"].firstMatch
+        tap(japanese, description: "Select the same edited clock", in: app)
+        XCTAssertTrue(japanese.isSelected)
+        XCTAssertEqual(periods.value as? String, changed)
+        tap(fischer, description: "Compare the live Fischer clock", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !periods.exists })
+        tap(japanese, description: "Return to the edited clock", in: app)
+        XCTAssertTrue(waitForValue(changed, in: periods, timeout: 5))
+        keepScreenshot("Advanced time – periods retained after changing systems", in: app)
+
+        let blitz = app.switches["Blitz"].firstMatch
+        setSwitch(blitz, to: "1", description: "Use Blitz")
+        XCTAssertTrue(waitForValue("1", in: blitz, timeout: 5))
+        tap(fischer, description: "Compare the default Blitz Fischer clock", in: app)
+        let estimate = element(id.customGameEstimatedSpeed, in: app)
+        XCTAssertTrue(estimate.label.localizedCaseInsensitiveContains("live"), estimate.label)
+        keepScreenshot("Advanced time – expected speed on this board", in: app)
+        tap(japanese, description: "Choose a clock within the Blitz range", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !estimate.exists })
+    }
+
+    func testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.compatibilityScreenshotLaunchArgument, Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.customGame.rawValue,
+        ], orientation: .portrait, language: "en")
+        element(id.screenCustomGame, in: app)
+
+        func toggle(_ identifier: String, to value: String) {
+            let control = element(identifier, in: app, matching: .switch)
+            scrollIntoTappableArea(control, in: app)
+            setSwitch(control, to: value, description: identifier)
+            XCTAssertTrue(waitForValue(value, in: control, timeout: 5))
+        }
+        func openRules() {
+            let rules = app.buttons["Advanced rules settings"].firstMatch
+            XCTAssertTrue(rules.exists(within: 10))
+            scrollIntoTappableArea(rules, in: app)
+            tap(rules, description: "Open Advanced Rules", in: app)
+            XCTAssertTrue(app.navigationBars["Advanced rules settings"].exists(within: 10))
+        }
+        func back() {
+            let bar = app.navigationBars["Advanced rules settings"].firstMatch
+            let button = bar.buttons.matching(identifier: "BackButton").firstMatch
+            tap(button.exists ? button : bar.buttons.firstMatch, description: "Return to the form", in: app)
+            element(id.screenCustomGame, in: app)
+        }
+
+        toggle(id.customGameRanked, to: "0")
+        toggle(id.customGameAutoColor, to: "0")
+        let colors = element(id.customGameColor, in: app, matching: .segmentedControl)
+        scrollIntoTappableArea(colors, in: app)
+        tap(colors.buttons["Random"], description: "Choose a random color", in: app)
+        XCTAssertTrue(colors.buttons["Random"].isSelected)
+        tap(colors.buttons["White"], description: "Choose White", in: app)
+
+        openRules()
+        toggle(id.rulesStandardKomi, to: "0")
+        let komi = element(id.rulesKomi, in: app, matching: .stepper)
+        let before = komi.value as? String
+        tap(komi.buttons[id.rulesKomi + "-Increment"], description: "Add half a point", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { komi.value as? String != before })
+        let adjusted = komi.value as? String
+        XCTAssertNotNil(adjusted)
+        back()
+        XCTAssertTrue(colors.buttons["White"].isSelected)
+        openRules()
+        XCTAssertTrue(waitForValue("0", in: element(id.rulesStandardKomi, in: app, matching: .switch), timeout: 5))
+        XCTAssertEqual(element(id.rulesKomi, in: app, matching: .stepper).value as? String, adjusted)
+        keepScreenshot("Custom komi after reopening Advanced Rules", in: app)
+        toggle(id.rulesStandardKomi, to: "1")
+        XCTAssertFalse(komi.exists)
+        back()
+    }
+    #endif
+
+    #if !targetEnvironment(macCatalyst)
+    func testPreferredSettingRemovalAsksFirstAndKeepsUnconfirmedSettings() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.preferredSettings.rawValue,
+        ], orientation: .portrait)
+        element(id.screenPreferredSettings, in: app)
+        let trash = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", id.preferredSetting(0), "Remove preferred setting"
+        )).firstMatch
+        let confirmation = app.alerts["Remove this preferred setting?"].firstMatch
+        func askToRemove() {
+            XCTAssertTrue(trash.exists(within: 5))
+            scrollIntoTappableArea(trash, in: app)
+            tap(trash, description: "Request removal of the first setup", in: app)
+            XCTAssertTrue(confirmation.exists(within: 5))
+            XCTAssertTrue(confirmation.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS %@", "Live 9×9")
+            ).firstMatch.exists)
+        }
+        askToRemove()
+        tap(confirmation.buttons["Cancel"], description: "Keep this setting", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !confirmation.exists && trash.isHittable })
+        askToRemove()
+        keepScreenshot("Preferred Settings – confirm removal of one setup", in: app)
+        // This fixture has no authenticated storage socket. A rejected write
+        // leaves the list intact and the action available for another try.
+        tap(confirmation.buttons["Remove"], description: "Confirm removal in the offline fixture", in: app)
+        let problem = app.alerts["Couldn’t update preferred settings"].firstMatch
+        XCTAssertTrue(problem.exists(within: 5))
+        tap(problem.buttons["OK"], description: "Acknowledge failure", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { trash.isEnabled && trash.isHittable })
+        XCTAssertTrue(app.buttons.matching(identifier: id.preferredSetting(1)).firstMatch.exists)
+    }
+    #endif
+
     func testPreferredSettingEditorRetainsRulesAcrossNavigation() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1128,13 +1280,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
         let edit = app.buttons.matching(NSPredicate(
             format: "identifier == %@ AND label == %@",
-            SurroundUITestContract.AccessibilityID.preferredSetting(0), "Edit"
+            SurroundUITestContract.AccessibilityID.preferredSetting(0), "Edit preferred setting"
         )).firstMatch
         XCTAssertTrue(edit.exists(within: 10))
         scrollIntoTappableArea(edit, in: app)
         tap(edit, description: "Edit the first preferred setting", in: app)
         XCTAssertTrue(app.navigationBars["Edit preferred setting"].exists(within: 10))
         let editor = element(SurroundUITestContract.AccessibilityID.screenCustomGame, in: app, matching: .scrollView)
+        #if !targetEnvironment(macCatalyst)
+        if editor.frame.width >= 720 {
+            let id = SurroundUITestContract.AccessibilityID.self
+            let board = element(id.customGameBoardSize, in: app, matching: .segmentedControl)
+            let speed = element(id.customGameSpeed, in: app, matching: .segmentedControl)
+            let first = board.frame
+            let second = speed.frame
+            XCTAssertFalse(first.isEmpty || second.isEmpty)
+            XCTAssertLessThan(first.maxX, second.minX)
+            XCTAssertTrue(first.minY < second.maxY && second.minY < first.maxY,
+                          "The board and time controls should share a row in a wide editor.")
+            keepScreenshot("Preferred setting – board and clock together", in: app)
+        }
+        #endif
 
         let advancedRules = app.buttons["Advanced rules settings"].firstMatch
         XCTAssertTrue(advancedRules.exists(within: 10))
@@ -1161,6 +1327,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(retainedRule.exists(within: 10),
                       "Returning from Advanced rules must preserve the existing editor draft's rule.")
         keepScreenshot("Preferred setting – edited rule retained after Back", in: app)
+
+        #if !targetEnvironment(macCatalyst)
+        let save = app.navigationBars["Edit preferred setting"].buttons["Save"].firstMatch
+        tap(save, description: "Try a save with no authenticated storage socket", in: app)
+        let problem = app.alerts["Couldn’t update preferred settings"].firstMatch
+        XCTAssertTrue(problem.exists(within: 5))
+        keepScreenshot("Preferred setting – offline save keeps the draft", in: app)
+        tap(problem.buttons["OK"], description: "Dismiss the offline warning", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { save.exists && save.isEnabled && save.isHittable })
+        XCTAssertTrue(retainedRule.exists, "The unsaved changes should still be in the editor.")
+        #endif
 
         navigateBack(from: "Edit preferred setting")
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
@@ -1319,6 +1496,2878 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    // On the iPad simulator, XCTest can report a successful typeKey for
+    // Return or Escape without delivering it. Submit through the text
+    // input system there. Keep real key events on Mac and physical iPad.
+    private func pressReturn(in field: XCUIElement, app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        field.typeText("\n")
+        #else
+        app.typeKey(.return, modifierFlags: [])
+        #endif
+    }
+
+    private func clearPendingStone(in app: XCUIApplication) {
+        #if targetEnvironment(simulator)
+        tap(SurroundUITestContract.AccessibilityID.gameActionsMenu, in: app)
+        let clear = requiredMenuButton("game.pending.clear", title: "Clear pending stone", in: app)
+        tap(clear, description: "Clear the pending stone", in: app)
+        #else
+        app.typeKey(.escape, modifierFlags: [])
+        #endif
+    }
+
+    private func stageAndClearCoordinate(in app: XCUIApplication, on board: XCUIElement) throws {
+        let original = try XCTUnwrap(board.value as? String)
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("a19")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        // Opening the dialog again must not replace the pending stone.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(field.exists)
+        XCTAssertTrue(submit.isEnabled)
+        clearPendingStone(in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == original })
+    }
+
+    func testKeyboardMarksAndClearsTheLastStoneInAnalysis() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = id.homeGame(Contract.fixtureGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1080, height: 700), language: "en")
+        click(element(game, in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Hardware keyboard on iPad or Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(live.contains("last move at J13"))
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        tap(id.gameAnalyzeMarkerMenu, in: app)
+        activate(analyzeMenuItem(id.gameAnalyzeMarkerTool("letters"), catalystTitle: "Letters", in: app))
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        tapAnalyzeMenuItem("game.analyze.coordinate", catalystTitle: "Enter Coordinate…", in: app)
+
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let apply = app.buttons["game.coordinate.select"].firstMatch
+        func edit(_ expected: String) {
+            XCTAssertTrue(field.exists(within: 5))
+            field.typeText("j13")
+            XCTAssertTrue(pollUntil(timeout: 5) { apply.isEnabled })
+            let status = element("game.coordinate.status", in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                [status.label, status.title, status.value as? String ?? ""].contains { $0.contains(expected) }
+            })
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        }
+        edit("Label A at J13")
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("Marked points (1)") == true })
+        app.typeKey("l", modifierFlags: [.command])
+        edit("Remove Label A at J13")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertFalse(app.buttons["Submit move"].firstMatch.exists)
+        XCTAssertEqual(board.value as? String, live)
+    }
+
+    func testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = id.homeGame(Contract.fixtureGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1080, height: 700), language: "en")
+        click(element(game, in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Hardware keyboard on iPad or Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let submit = app.buttons["Submit move"].firstMatch
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let choose = app.buttons["game.coordinate.select"].firstMatch
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        XCTAssertTrue(choose.exists(within: 5))
+        XCTAssertTrue([choose.label, choose.title].contains("Add to Analysis"))
+        field.typeText("a19")
+        XCTAssertTrue(pollUntil(timeout: 5) { choose.isEnabled })
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && (board.value as? String)?.contains("last move at A19") == true
+        })
+        XCTAssertFalse(submit.exists)
+        let branch = try XCTUnwrap(board.value as? String)
+        XCTAssertNotEqual(branch, live)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("A19")
+        XCTAssertFalse(choose.isEnabled, "The sheet must read the local stone.")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(field.exists)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Occupied point in a local analysis branch", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        #else
+        keepScreenshot("Occupied point in a local analysis branch", in: app)
+        tap("game.coordinate.cancel", in: app)
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists && board.value as? String == branch })
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live },
+                      "Previous Move after Cancel should return to \(live), saw \(String(describing: board.value))")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == branch })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live && !submit.exists })
+        try stageAndClearCoordinate(in: app, on: board)
+    }
+
+    func testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+                         Contract.scoringReviewLaunchArgument]
+        let game = id.homeGame(Contract.homeStatesStoneRemovalGameID)
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 980, height: 660), language: "en")
+        click(element(game, in: app), name: "Scoring game")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(game, in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(original.contains("scoring"))
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let review = app.buttons["game.scoring.review"].firstMatch
+        let send = app.buttons["game.scoring.send"].firstMatch
+        func open() {
+            app.typeKey("l", modifierFlags: [.command])
+            XCTAssertTrue(field.exists(within: 5))
+            XCTAssertTrue(review.exists)
+            XCTAssertFalse(review.isEnabled)
+            XCTAssertFalse(send.exists)
+        }
+        func read(_ key: String) -> String {
+            let text = element(key, in: app)
+            return [text.label, text.value as? String ?? "", text.title].joined(separator: " ")
+        }
+        func preview(_ name: String) {
+            field.typeText(name)
+            XCTAssertTrue(pollUntil(timeout: 5) { review.isEnabled })
+            XCTAssertFalse(send.exists)
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(send.exists(within: 5))
+            XCTAssertFalse(field.exists)
+        }
+
+        open()
+        field.typeText("I2")
+        XCTAssertFalse(review.isEnabled)
+        app.typeKey("a", modifierFlags: [.command])
+        preview("e2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as alive"))
+        XCTAssertTrue(read("game.scoring.points").contains("E2, F2"))
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Review two dead stones", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(send.exists, "A second Return must leave the review open")
+        click(element("game.scoring.back", in: app), name: "Edit selection")
+        #else
+        keepScreenshot("Review two dead stones", in: app)
+        tap("game.scoring.back", in: app)
+        #endif
+        XCTAssertTrue(field.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command])
+        preview("A1")
+        XCTAssertTrue(read("game.scoring.summary").contains("Clear neutral marks"))
+        XCTAssertTrue(read("game.scoring.points").contains("A1"))
+        #if targetEnvironment(simulator)
+        tap("game.scoring.cancel", in: app)
+        #else
+        app.typeKey(.escape, modifierFlags: [])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+        XCTAssertEqual(board.value as? String, original)
+
+        // A local socket echoes only an explicit edit. It must change E2
+        // and F2 together, without clearing the separate mark at A1.
+        open()
+        preview("E2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as alive"))
+        #if targetEnvironment(simulator)
+        tap("game.scoring.send", in: app)
+        #else
+        app.typeKey(.return, modifierFlags: [.command])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+        open()
+        preview("F2")
+        XCTAssertTrue(read("game.scoring.summary").contains("Mark as dead"))
+        XCTAssertTrue(read("game.scoring.points").contains("E2"))
+        #if targetEnvironment(macCatalyst)
+        click(element("game.scoring.back", in: app), name: "Check remaining mark")
+        #else
+        tap("game.scoring.back", in: app)
+        #endif
+        XCTAssertTrue(field.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command])
+        preview("A1")
+        XCTAssertTrue(read("game.scoring.summary").contains("Clear neutral marks"))
+        #if targetEnvironment(macCatalyst)
+        app.typeKey(.escape, modifierFlags: [])
+        #else
+        tap("game.scoring.cancel", in: app)
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 5) { !send.exists })
+    }
+
+    func testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.demoGameLaunchArgument, "frostPine", Contract.themeAccessLaunchArgument, "free",
+                         Contract.boardReadingLaunchArgument]
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 980, height: 660), screen: id.screenDemoGame, language: "en")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        element(id.screenDemoGame, in: app)
+        #endif
+        let board = element(id.demoBoard, in: app)
+        let opening = try XCTUnwrap(board.value as? String)
+        XCTAssertTrue(opening.contains("move 10"))
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let select = app.buttons["game.coordinate.select"].firstMatch
+        let submit = app.buttons[id.demoSubmit].firstMatch
+        #if targetEnvironment(macCatalyst)
+        // These are the fixture's isolated preferences. The same clicks
+        // must still play automatically once the typed stone is cleared.
+        let gameFrame = mainWindow(app).frame
+        let tabs = element(id.demoTabs, in: app)
+        tabs.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).click()
+        click(element(id.demoSetting("autoSubmit"), in: app), name: "Automatically submit clicks")
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists })
+        #endif
+        func stageA19() {
+            XCTAssertTrue(field.exists(within: 5))
+            #if targetEnvironment(macCatalyst)
+            // Check every presentation. A later fitted sheet could put
+            // the field and actions below the original game window.
+            XCTAssertTrue(select.exists(within: 5))
+            XCTAssertTrue(gameFrame.contains(field.frame) && gameFrame.contains(select.frame),
+                          "Expected \(field.frame) and \(select.frame) inside \(gameFrame)")
+            #endif
+            field.typeText("D4") // White already occupies the point in the demo.
+            XCTAssertTrue(select.exists(within: 5))
+            XCTAssertFalse(select.isEnabled)
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(field.exists)
+            XCTAssertFalse(select.isEnabled)
+            app.typeKey("a", modifierFlags: [.command])
+            field.typeText("A19")
+            XCTAssertTrue(pollUntil(timeout: 5) { select.isEnabled })
+            pressReturn(in: field, app: app)
+            XCTAssertTrue(pollUntil(timeout: 8) {
+                !field.exists && submit.exists && submit.isEnabled &&
+                    (board.value as? String)?.contains("move 10, pending stone at A19") == true
+            })
+        }
+        app.typeKey("l", modifierFlags: [.command])
+        stageA19()
+        keepScreenshot("The demo awaits Submit for a typed coordinate", in: app)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(element("demo.pending", in: app).label.contains("A19"))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
+        // Exercise the two buttons as well as Command-L and Escape.
+        click(element("demo.coordinate", in: app), name: "Enter Coordinate")
+        stageA19()
+        click(element("demo.clearPending", in: app), name: "Clear pending stone")
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && board.value as? String == opening })
+        app.typeKey("l", modifierFlags: [.command])
+        stageA19()
+        #endif
+        #if targetEnvironment(simulator)
+        // The pending stone owns the board until Submit or Undo.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(field.exists(within: 1))
+        // XCTest drops the named Return key on iPad simulators. A
+        // newline delivers the same key, including its modifiers.
+        app.typeKey("\n", modifierFlags: [])
+        XCTAssertTrue(submit.exists && submit.isEnabled)
+        XCTAssertTrue((board.value as? String)?.contains("move 10, pending stone at A19") == true)
+        app.typeKey("\n", modifierFlags: [.command])
+        #else
+        app.typeKey(.return, modifierFlags: [.command])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            (board.value as? String)?.contains("move 11, last move at A19") == true
+        })
+        #if targetEnvironment(simulator)
+        // The shortcut changes back to Enter Coordinate after Submit.
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("A18")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && (board.value as? String)?.contains("move 11, pending stone at A18") == true
+        })
+        // Changing the preview by touch must keep the board still from
+        // touch down through release, or the gesture will be cancelled.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.contains("move 11, pending stone at K10") == true
+        })
+        tap(submit, description: "Play K10", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            !submit.exists && (board.value as? String)?.contains("move 12, last move at K10") == true
+        })
+        #elseif targetEnvironment(macCatalyst)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !submit.exists && (board.value as? String)?.contains("move 12, last move at K10") == true
+        })
+        #endif
+    }
+
+    func testOpeningALinkRevealsThePendingStoneOnAnotherTab() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument]
+        let game = Contract.fixtureGameID
+        #if targetEnvironment(macCatalyst)
+        let app = launchMac(arguments, size: CGSize(width: 1100, height: 740), language: "en")
+        click(element(id.homeGame(game), in: app), name: "Live board")
+        #else
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Window commands on iPad and Mac")
+        let app = launchApp(additionalLaunchArguments: arguments, language: "en")
+        tap(id.homeGame(game), in: app)
+        #endif
+        let board = element(id.gameBoard, in: app)
+        let point = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+        #if targetEnvironment(macCatalyst)
+        point.click()
+        #else
+        point.tap()
+        #endif
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        let staged = try XCTUnwrap(board.value as? String)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("https://online-go.com/game/\(game)")
+        pressReturn(in: field, app: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !field.exists && board.exists && board.value as? String == staged && submit.isHittable
+        })
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(app.windows.matching(identifier: "SceneWindow").count, 1)
+        #endif
+        keepScreenshot("Game link returns to the original pending stone", in: app)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    func testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        try checkAnalysisArrows(in: app)
+    }
+
+    private func checkAnalysisArrows(in app: XCUIApplication,
+                                     file: StaticString = #filePath, line: UInt = #line) throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String, file: file, line: line)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        func shows(_ fragment: String) {
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                (board.value as? String)?.contains(fragment) == true
+            }, "Expected “\(fragment)” in \(String(describing: board.value))", file: file, line: line)
+        }
+
+        app.typeKey(.leftArrow, modifierFlags: [])
+        shows("move 184,")
+        app.typeKey(.leftArrow, modifierFlags: [.command])
+        shows("move 0")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        shows("move 1,")
+        app.typeKey(.rightArrow, modifierFlags: [.command])
+        shows(live)
+
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = app.textFields[id.gameChatInput].firstMatch
+        XCTAssertTrue(input.exists(within: 5), file: file, line: line)
+        // Chat replaces Analysis on iPad. The two can stay open together on Mac.
+        let bar = app.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        XCTAssertFalse(bar.exists, file: file, line: line)
+        app.typeText("ab")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("c")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "acb" }, file: file, line: line)
+        XCTAssertEqual(board.value as? String, live, file: file, line: line)
+        app.typeKey("c", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !input.exists }, file: file, line: line)
+        XCTAssertFalse(bar.exists, file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertEqual(board.value as? String, live, file: file, line: line)
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(bar.exists(within: 5), file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        shows("move 184,")
+        app.typeKey("a", modifierFlags: [.command, .option])
+        shows(live)
+    }
+
+    func testIPadKeyboardStagesAndClearsACoordinate() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        try stageAndClearCoordinate(in: app, on: element(id.gameBoard, in: app))
+    }
+
+    func testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        element(id.screenHome, in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        let button = app.buttons["game.link.open"].firstMatch
+        XCTAssertFalse(button.isEnabled)
+        field.typeText("https://online-go.com/game/\(Contract.fixtureGameID)")
+        XCTAssertTrue(pollUntil(timeout: 5) { button.isEnabled })
+        tap(button, description: "Open a validated game from the keyboard", in: app)
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("1", modifierFlags: [.command])
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        XCTAssertEqual(board.value as? String, original)
+        keepScreenshot("iPad keyboard returns to the game", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        element(id.screenHome, in: app)
+    }
+
+    func testIPadNewWindowRestoresTheHostedGameAndItsAnalysisPanel() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.replayMainWindowLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
+        ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        let games = app.windows.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let studies = games.containing(.any, identifier: id.gameAnalyzeControlBar)
+        let before = studies.count
+        XCTAssertGreaterThan(before, 0)
+        app.typeKey("n", modifierFlags: [.command, .shift])
+        let restored = try waitForNewScene(beside: source, in: app)
+        XCTAssertTrue(pollUntil(timeout: 12) { games.count > before }, "New Window restores the selected game.")
+        XCTAssertTrue(pollUntil(timeout: 6) { studies.count > before }, "Its hosted tab restores Analysis too.")
+        keepScreenshot("iPad restored game with Analysis", in: app)
+        if #unavailable(iOS 26.0) {
+            tap(sceneProbe(for: restored, in: app), description: "Focus the restored study", in: app)
+        }
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { studies.count == before }, "The original study stays open")
+        let survivor = studies.firstMatch.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+        XCTAssertEqual(try sceneProbeValue(survivor)["sessionID"] as? String, source.id)
+    }
+
+    func testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument])
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        // Exercise the Game command, independent of the Debug toolbar shortcut.
+        app.typeKey("z", modifierFlags: [.control, .command])
+        let exit = element(id.gameZenExit, in: app)
+        keepScreenshot("iPad Zen from the Game menu", in: app)
+        #if targetEnvironment(simulator)
+        app.typeKey("z", modifierFlags: [.control, .command])
+        #else
+        app.typeKey(.escape, modifierFlags: [])
+        #endif
+        XCTAssertTrue(pollUntil(timeout: 8) { !exit.exists && board.value as? String == live })
+        element(id.gameZenEnter, in: app)
+    }
+
+    func testIPadTurnShortcutsProtectAPendingStoneAcrossTabs() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+        ], language: "en")
+        tap(id.homeGame(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let submit = app.buttons["Submit move"].firstMatch
+        // The top left point is empty in the live fixture.
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        // Previous would replace the board on Home with another game.
+        app.typeKey(.tab, modifierFlags: [.control, .shift])
+        app.typeKey("1", modifierFlags: [.command])
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            submit.exists && submit.isEnabled && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        keepScreenshot("iPad returns to the pending stone", in: app)
+        clearPendingStone(in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { !submit.exists && board.value as? String == live })
+        #if targetEnvironment(simulator)
+        // Like Escape, XCTest's special Tab can leave this board unchanged
+        // even though direct Control-Tab works. Use the first waiting game
+        // in Activity after clearing, with the same destination assertion.
+        tap(id.gameActiveGamesButton, in: app)
+        tap(id.activityRow("correspondence-games"), in: app)
+        #else
+        app.typeKey(.tab, modifierFlags: [.control])
+        #endif
+        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+    }
+
+    func testIPadDraggingAGameOpensTheSource() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad game drag")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        // Drag across one row. A vertical gesture can scroll Home
+        // instead, even when both boards are fully on screen.
+        let app = launchApp(additionalLaunchArguments: [Contract.homeStatesLaunchArgument], orientation: .portrait)
+        let source = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app)
+        let target = element(id.homeGame(Contract.homeStatesStoneRemovalGameID), in: app)
+        for board in [source, target] {
+            let frame = board.frame
+            XCTAssertTrue(board.isHittable && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
+                          "The drag must start and end on screen. Board \(frame) in \(app.frame)")
+        }
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        // With delayed touch delivery, moving after 0.45 s can cancel
+        // the press before the link lifts. Give it time to lift, then
+        // let the context menu close before releasing over the target.
+        source.coordinate(withNormalizedOffset: center).press(
+            forDuration: 1.5, thenDragTo: target.coordinate(withNormalizedOffset: center),
+            withVelocity: .slow, thenHoldForDuration: 1.5)
+        element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+        element(id.gameBoard, in: app)
+        XCTAssertFalse(app.descendants(matching: .any)
+            .matching(identifier: id.gameDetail(Contract.homeStatesStoneRemovalGameID)).firstMatch.exists)
+        keepScreenshot("iPad game link drag destination", in: app)
+    }
+
+    func testIPadGameRowOffersShareAndOpensADedicatedGame() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad window actions")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
+        ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
+        let game = Contract.fixtureGameID
+        let row = element(id.homeGame(game), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
+                                          title: "Open in New Window", in: app)
+        XCTAssertTrue(menuButton("game.menu.copyLink", title: "Copy Game Link", in: app).exists)
+        XCTAssertTrue(menuButton("game.menu.share", title: "Share…", in: app).exists)
+        keepScreenshot("iPad game row menu", in: app)
+        tap(open, description: "Open a dedicated game", in: app)
+        let gameSession = try waitForNewScene(beside: source, in: app, focusGameWindow: true)
+        element(id.gameDetail(game), in: app)
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        keepScreenshot("iPad dedicated game window", in: app)
+        try checkAnalysisArrows(in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertEqual(board.value as? String, original)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id.gameDetail(game)).firstMatch.exists)
+
+        // Leave only the game window on iPadOS 18. Restoring a Split
+        // View pair can relaunch the app without XCTest's arguments.
+        if #unavailable(iOS 26.0) {
+            let main = sceneProbe(for: source.id, in: app)
+            let dedicated = sceneProbe(for: gameSession, in: app)
+            if main.exists && main.isHittable {
+                tap(main, description: "Focus the original Home window", in: app)
+                app.typeKey("w", modifierFlags: [.command])
+                XCTAssertTrue(pollUntil(timeout: 10) { !main.exists && dedicated.exists })
+            }
+        }
+        // A new fixture must still get its own Home when the game was last.
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 4)
+        app.terminate()
+        let fresh = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.sceneActivationLaunchArgument,
+        ])
+        element("test.sceneActivation", in: fresh)
+        element(id.screenHome, in: fresh)
+        element(id.homeGame(game), in: fresh)
+    }
+    #endif
+
+    #if targetEnvironment(macCatalyst)
+    private func macCommand(_ menu: String, _ title: String, in app: XCUIApplication,
+                            file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = app.menuBars.menuBarItems[menu].firstMatch
+        XCTAssertTrue(item.exists(within: 5), "Expected \(menu)", file: file, line: line)
+        item.click()
+        let command = item.menuItems[title].firstMatch
+        XCTAssertTrue(command.exists(within: 5), "Expected \(menu) > \(title)", file: file, line: line)
+        return command
+    }
+
+    private func assertChatKeepsArrowKeys(
+        _ input: XCUIElement, board: XCUIElement, position: String, in app: XCUIApplication,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(input.exists(within: 5), file: file, line: line)
+        // A spelling suggestion for a partial word can consume the first
+        // arrow. Digits let us check the insertion point with autocorrect on.
+        app.typeText("12")
+        XCTAssertTrue(pollUntil(timeout: 5) { input.value as? String == "12" }, file: file, line: line)
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists, file: file, line: line)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("3")
+        let insertedAtCaret = pollUntil(timeout: 5) { input.value as? String == "132" }
+        XCTAssertEqual(board.value as? String, position, "Chat editing owns the arrow keys.", file: file, line: line)
+        XCTAssertTrue(insertedAtCaret, "Expected 132 after moving left in chat, got \(String(describing: input.value))",
+                      file: file, line: line)
+    }
+
+    func testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = id.homeGame(Contract.fixtureGameID)
+        click(element(home, in: app), name: "Live game")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let move = "Move Game to New Window"
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        XCTAssertTrue(app.buttons["Submit move"].firstMatch.exists(within: 5))
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Pass"].firstMatch.exists(within: 5))
+        app.typeKey("l", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.textFields[id.gameChatInput].firstMatch.exists(within: 5))
+        app.typeText("Keep this")
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        // A panel change need not dismiss a text field. Closing Chat
+        // explicitly returns the arrows to the board.
+        setGameChatVisible(false, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String != live })
+        let previous = try XCTUnwrap(board.value as? String)
+        let action = macCommand("Window", move, in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        let detached = scenes.containing(.any, identifier: id.gameBoard).firstMatch
+        let source = scenes.containing(.any, identifier: home).firstMatch
+        let moved = detached.descendants(matching: .any).matching(identifier: id.gameBoard).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && source.exists && moved.exists && moved.value as? String == previous
+        })
+        let items = detached.descendants(matching: .any)
+        XCTAssertTrue(items.matching(identifier: id.gameAnalyzeControlBar).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: id.gameSidebarToggle).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: id.gameNext).firstMatch.exists)
+        XCTAssertFalse(items.matching(identifier: "game.mac.nextTurn").firstMatch.exists)
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { moved.value as? String == live })
+        keepWindowScreenshots("Moved game and the original list", in: app)
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = detached.textFields[id.gameChatInput].firstMatch
+        assertChatKeepsArrowKeys(input, board: moved, position: live, in: app)
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !moved.exists })
+    }
+
+    func testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = id.homeGame(Contract.fixtureGameID)
+        let source = scenes.containing(.any, identifier: home).firstMatch
+        let original = source.frame.size
+        click(element(home, in: app), name: "Live game")
+        element(id.gameChatLog, in: app)
+        macCommand("Window", "Move Game to New Window", in: app).click()
+        let game = scenes.containing(.any, identifier: id.gameBoard).firstMatch
+        let controls = game.descendants(matching: .any)
+        let board = controls.matching(identifier: id.gameBoard).firstMatch
+        let chat = controls.matching(identifier: id.gameChatLog).firstMatch
+        let tree = controls.matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        let moved = pollUntil(timeout: 12) { scenes.count == 2 && source.exists && board.exists && chat.exists }
+        guard moved else {
+            return XCTFail("The original list and the game with Chat should be in different windows.")
+        }
+        let live = try XCTUnwrap(board.value as? String)
+        let toolbar = macToolbarItems(in: game)
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+        let analysis = toolbar.matching(identifier: id.gameAnalyzeToggle).firstMatch
+        let options = macToolbarItem("Options", identifier: id.gameOptions, in: game)
+
+        func check(_ width: CGFloat, line: UInt = #line) {
+            // Only main windows carry the launch-size probe. Grab the
+            // dedicated window's own corner and measure its native frame.
+            for _ in 0..<3 where abs(game.frame.width - width) > 6 {
+                let delta = CGVector(dx: width - game.frame.width, dy: 0)
+                let corner = game.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                    .withOffset(CGVector(dx: -2, dy: -2))
+                corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
+                _ = pollUntil(timeout: 3) { abs(game.frame.width - width) <= 6 }
+            }
+            let ready = pollUntil(timeout: 6) {
+                abs(game.frame.width - width) <= 6 && chat.exists && board.exists
+                    && (clocks + [analysis, options]).allSatisfy {
+                        $0.exists && !$0.frame.isEmpty && game.frame.contains($0.frame)
+                    }
+            }
+            keepWindowScreenshots("Game window at \(Int(width)) pt", in: app)
+            guard ready else {
+                keepHierarchy(of: app, name: "Game window toolbar")
+                return XCTFail("The clocks and actions should be reachable at \(width) pt.", line: line)
+            }
+            XCTAssertLessThanOrEqual(clocks[1].frame.maxX, analysis.frame.minX, line: line)
+            XCTAssertLessThanOrEqual(board.frame.maxX, chat.frame.minX, line: line)
+            XCTAssertEqual(board.value as? String, live, line: line)
+            XCTAssertEqual(source.frame.size, original, line: line)
+        }
+        check(820)
+        check(760)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            game.frame.width >= 961 && tree.exists && chat.exists && board.exists
+        })
+        XCTAssertEqual(source.frame.size, original)
+        keepWindowScreenshots("Window grows to make room for both panels", in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !tree.exists })
+        check(760)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists })
+    }
+
+    func testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.demoGameLaunchArgument, "frostPine",
+            Contract.themeAccessLaunchArgument, "free",
+        ], size: CGSize(width: 1200, height: 760), screen: id.screenDemoGame)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let board = element(id.demoBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let submit = element(id.demoSubmit, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        let move = "Move Game to New Window"
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled, "The demo is on another tab.")
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && submit.isEnabled })
+        let action = macCommand("Window", move, in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        let source = scenes.containing(.any, identifier: id.screenHome).firstMatch
+        let demo = scenes.containing(.any, identifier: id.demoBoard).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && source.exists && demo.exists && submit.exists && submit.isEnabled
+        })
+        XCTAssertFalse(macCommand("Window", move, in: app).isEnabled, "A dedicated demo cannot move again.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Your theme stays Classic"))
+        XCTAssertEqual(board.value as? String, "move 10, black to play")
+        click(submit, name: "Play the waiting stone in the local demo")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        // Moving the window can open the green button's Move & Resize menu.
+        // Hovering away leaves an open menu able to consume Command-W.
+        center(of: board).hover()
+        app.typeKey(.escape, modifierFlags: [])
+        keepWindowScreenshots("Demo in a dedicated window", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && source.exists && !demo.exists })
+    }
+
+    func testMacOpenGameLinkValidatesTheHostBeforeNavigating() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let idNumber = Contract.fixtureGameID
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        let open = app.buttons["game.link.open"].firstMatch
+        XCTAssertTrue(field.exists(within: 5))
+        XCTAssertFalse(open.isEnabled)
+        field.typeText("https://beta.online-go.com/game/\(idNumber)")
+        element("game.link.invalid", in: app)
+        XCTAssertFalse(open.isEnabled)
+        app.typeKey("a", modifierFlags: [.command])
+        field.typeText("https://online-go.com/game/\(idNumber)")
+        XCTAssertTrue(pollUntil(timeout: 5) { open.isEnabled })
+        click(open, name: "Open the local test game")
+        element(id.gameDetail(idNumber), in: app)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        keepWindowScreenshots("After opening a game link in Home", in: app)
+        XCTAssertEqual(scenes.count, 1, "The link should use this empty Home tab")
+        XCTAssertTrue(scenes.containing(.any, identifier: id.gameDetail(idNumber)).firstMatch.exists)
+        XCTAssertTrue(macCommand("File", "Copy Game Link", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        let actions = element(id.gameActionsMenu, in: app)
+        click(actions, name: "More")
+        XCTAssertTrue(app.menuItems["Copy Game Link"].firstMatch.exists(within: 5))
+        XCTAssertTrue(app.menuItems["Share…"].firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testMacToolbarShowsTheNextTurnWithoutTakingClockSpace() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let live = id.gameDetail(Contract.fixtureGameID)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live game")
+        element(live, in: app)
+        let turn = element("game.mac.nextTurn", in: app)
+        let tools = gameAnalyzeControl(in: app)
+        let full = try XCTUnwrap(turn.value as? String)
+        XCTAssertFalse(full.isEmpty)
+        XCTAssertGreaterThanOrEqual(turn.frame.width, 170)
+        XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
+        keepWindowScreenshots("Next turn with opponent and time", in: app)
+
+        // Exercise the wide, clock-only and icon-only buttons on the
+        // ordinary Home stack, where the game can actually change.
+        func visitNextAndReturn() {
+            click(turn, name: "Next game that needs you")
+            element(id.gameDetail(Contract.homeStatesLowTimeGameID), in: app)
+            app.typeKey(.tab, modifierFlags: [.shift, .control])
+            element(live, in: app)
+        }
+        visitNextAndReturn()
+
+        // At 1,038 pt the clock fits beside the shorter panel labels.
+        // Adding the panel symbols too early used to displace the clock.
+        for (width, buttonWidth) in [(1100, 105), (1038, 105), (900, 36)] {
+            // Switching games can close Chat. With no side panel even
+            // a narrow window can fit both clocks beside the board.
+            if width == 900 { openGameChat(in: app) }
+            resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) { abs(turn.frame.width - CGFloat(buttonWidth)) <= 3 })
+            XCTAssertLessThanOrEqual(turn.frame.maxX, tools.frame.minX)
+            if width == 900 {
+                let white = macToolbarItems(in: mainWindow(app)).matching(identifier: "game.clock.white").firstMatch
+                XCTAssertTrue(white.exists(within: 5))
+                let activity = macToolbarItem("Active games", identifier: id.gameActiveGamesButton, in: mainWindow(app))
+                XCTAssertTrue(activity.exists(within: 5))
+                XCTAssertLessThanOrEqual(white.frame.maxX, activity.frame.minX)
+                XCTAssertLessThanOrEqual(activity.frame.maxX, turn.frame.minX)
+                XCTAssertEqual(white.frame.midY, turn.frame.midY, accuracy: 6)
+            }
+            keepWindowScreenshots("Next turn at \(width)", in: app)
+            if width == 1038 || width == 900 { visitNextAndReturn() }
+        }
+    }
+
+    func testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1160, height: 740))
+        let live = id.gameDetail(Contract.fixtureGameID)
+        let correspondence = id.gameDetail(Contract.homeStatesLowTimeGameID)
+        let home = element(id.homeNewGame, in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        element(live, in: app)
+        app.typeKey(.tab, modifierFlags: [.control])
+        element(correspondence, in: app)
+        app.typeKey(.tab, modifierFlags: [.shift, .control])
+        element(live, in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("n", modifierFlags: [.command])
+        element(id.quickMatchFind, in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        element(id.screenPublicGames, in: app)
+        app.typeKey("1", modifierFlags: [.command])
+        element(live, in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { home.exists && home.isHittable })
+    }
+
+    func testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument],
+                            size: CGSize(width: 980, height: 660), language: "en")
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
+        let board = element(id.gameBoard, in: app)
+        let original = try XCTUnwrap(board.value as? String)
+        let rows = element(id.gameBoard + ".rows", in: app)
+        // Catalyst's AXSlider can appear as Other in XCTest. Check the
+        // separate row control over the board through both reading modes.
+        let rowType = rows.elementType
+        XCTAssertTrue(rowType == .slider || rowType == .other, "Unexpected row control \(rowType)")
+        XCTAssertFalse(rows.frame.isEmpty)
+        XCTAssertEqual(rows.frame, board.frame)
+        XCTAssertEqual(rows.label, "Go board")
+        XCTAssertEqual(original, "19 by 19, move 185, last move at J13")
+        try stageAndClearCoordinate(in: app, on: board)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            rows.label == "Board preview" && board.value as? String != original
+        })
+    }
+
+    func testMacCoordinateEntryCanOnlyStageALegalStone() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 980, height: 660))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let menu = app.menuBars.menuBarItems["Game"].firstMatch
+        let enter = menu.menuItems["Enter Coordinate…"].firstMatch
+        let field = app.textFields["game.coordinate.field"].firstMatch
+        let choose = app.buttons["game.coordinate.select"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(menu.exists(within: 5))
+        menu.click()
+        XCTAssertTrue(enter.isEnabled)
+        enter.click()
+        XCTAssertTrue(field.exists(within: 5))
+        field.typeText("I19")
+        XCTAssertTrue(choose.exists(within: 5))
+        XCTAssertFalse(choose.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(field.exists)
+        app.typeKey("a", modifierFlags: [.command])
+        app.typeText("a19")
+        XCTAssertTrue(pollUntil(timeout: 5) { choose.isEnabled })
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists && submit.exists })
+        XCTAssertEqual(board.value as? String, live)
+        menu.click()
+        XCTAssertFalse(enter.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists })
+        XCTAssertEqual(board.value as? String, live)
+    }
+
+    /// The pointer itself is absent from XCUIScreenshot. Read the actual
+    /// board under it so the check fails for an invisible ghost stone too.
+    private func cornerSample(of board: XCUIElement) -> (pixels: [UInt8], center: CGVector)? {
+        guard let image = board.screenshot().image.cgImage else { return nil }
+        // This 19×19 fixture has no coordinates. Goban fits whole pixels
+        // per cell and centers the grid. On a 492 px board that leaves
+        // 17 px outside the grid, split between the two edges.
+        let edge = min(image.width, image.height) / 19
+        let cell = CGRect(x: (image.width - 19 * edge) / 2, y: (image.height - 19 * edge) / 2,
+                          width: edge, height: edge)
+        guard edge >= 8, let sample = image.cropping(to: cell) else { return nil }
+        let center = CGVector(dx: cell.midX / CGFloat(image.width), dy: cell.midY / CGFloat(image.height))
+        var pixels = [UInt8](repeating: 0, count: 16 * 16)
+        let drew = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 16, height: 16,
+                                          bitsPerComponent: 8, bytesPerRow: 16,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+            return true
+        }
+        return drew ? (pixels, center) : nil
+    }
+
+    func testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Live board")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let pass = app.buttons["Pass"].firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        for width in [1180, 980] {
+            if width == 980 { resizeMacWindow(toContent: CGSize(width: 980, height: 620), in: app) }
+            pass.hover()
+            let empty = try XCTUnwrap(cornerSample(of: board))
+            func changed() -> Int? {
+                guard let sample = cornerSample(of: board) else { return nil }
+                return zip(empty.pixels, sample.pixels).filter { abs(Int($0) - Int($1)) >= 12 }.count
+            }
+            let corner = board.coordinate(withNormalizedOffset: empty.center)
+            corner.hover()
+            XCTAssertTrue(pollUntil(timeout: 5) { (changed() ?? 0) >= 64 },
+                          "A19 should show a ghost stone at \(width) pt")
+            XCTAssertTrue(pass.isEnabled)
+            XCTAssertEqual(board.value as? String, live)
+            keepWindowScreenshots("A19 pointer preview at \(width) pt", in: app)
+            pass.hover()
+            XCTAssertTrue(pollUntil(timeout: 5) { (changed() ?? 256) < 12 },
+                          "Leaving the board should restore the empty point")
+            XCTAssertFalse(app.buttons["Submit move"].firstMatch.exists)
+            XCTAssertEqual(board.value as? String, live)
+        }
+    }
+
+    func testMacOfflineRelaunchStartsWithOneWindowAtTheNewSize() {
+        let arguments = [SurroundUITestContract.homeStatesLaunchArgument]
+        let app = launchMac(arguments, size: CGSize(width: 1180, height: 760), requireLaunchSize: true)
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 })
+        app.terminate()
+
+        // The next fixture must start clean even when Catalyst restores
+        // both main windows and their previous frames.
+        let size = CGSize(width: 1160, height: 740)
+        let fresh = launchMac(arguments, size: size, requireLaunchSize: true)
+        XCTAssertEqual(fresh.windows.matching(identifier: "SceneWindow").count, 1)
+        XCTAssertEqual(contentSize(in: fresh), size)
+    }
+
+    func testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let live = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let other = scenes.containing(.any, identifier: id.gameDetail(Contract.homeStatesLowTimeGameID))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(live.firstMatch.exists(within: 5))
+        let board = element(id.gameBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        let submit = live.firstMatch.buttons["Submit move"].firstMatch
+        let next = macToolbarItems(in: live.firstMatch).matching(identifier: "game.mac.nextTurn").firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && next.exists && !next.isEnabled })
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && live.count == 1 &&
+                scenes.containing(.any, identifier: id.homeGame(Contract.fixtureGameID)).firstMatch.exists
+        })
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(pollUntil(timeout: 5) { live.count == 2 })
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(pollUntil(timeout: 5) { other.count == 1 && live.count == 1 })
+        // The new window can cycle, even through a copy of the same
+        // game. The original still owns its staged stone and toolbar.
+        XCTAssertTrue(submit.exists && next.exists && !next.isEnabled)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && live.count == 1 && other.count == 0 })
+        XCTAssertTrue(submit.exists && next.exists && !next.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !submit.exists && next.isEnabled })
+    }
+
+    func testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.replayMainWindowLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let games = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        let studies = scenes.containing(.any, identifier: id.gameAnalyzeControlBar)
+        let inputs = app.textFields.matching(identifier: id.gameChatInput)
+        let draft = "Only in the first window"
+        let original = inputs.matching(NSPredicate(format: "value == %@", draft))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(games.firstMatch.exists(within: 5))
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(studies.firstMatch.exists(within: 5))
+        app.typeKey("l", modifierFlags: [.command, .option])
+        XCTAssertTrue(inputs.firstMatch.exists(within: 5))
+        app.typeText(draft)
+        XCTAssertTrue(original.firstMatch.exists(within: 5))
+
+        // Reopen the encoded destination through the normal restoration
+        // reader. Drafts belong to the original window and stay there.
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && games.count == 2 && studies.count == 2 && inputs.count == 2
+        })
+        XCTAssertEqual(original.count, 1)
+        keepWindowScreenshots("Restored panels with an empty composer", in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { games.count == 1 && original.count == 1 })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && studies.count == 1 && original.count == 1 })
+    }
+
+    func testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let source = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let target = element(id.homeGame(Contract.homeStatesLowTimeGameID), in: app, matching: .button)
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        source.coordinate(withNormalizedOffset: center).click(
+            forDuration: 0.3, thenDragTo: target.coordinate(withNormalizedOffset: center)
+        )
+        let copies = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && copies.count == 1 })
+        XCTAssertFalse(scenes.containing(.any, identifier: id.gameDetail(Contract.homeStatesLowTimeGameID))
+            .firstMatch.exists)
+        let action = macCommand("File", "Open Game in New Window", in: app)
+        XCTAssertTrue(action.isEnabled)
+        action.click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && copies.count == 2 })
+        XCTAssertFalse(macCommand("File", "Open Game in New Window", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && copies.count == 1 })
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { source.exists && target.exists && copies.count == 0 })
+    }
+
+    func testMacGameLinksFocusAnExistingStudyAndReleaseClosedWindows() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let first = Contract.fixtureGameID
+        let second = Contract.homeStatesLowTimeGameID
+        let row = element(id.homeGame(first), in: app, matching: .button)
+        let home = scenes.containing(.any, identifier: id.homeGame(first)).firstMatch
+        let live = scenes.containing(.any, identifier: id.gameDetail(first)).firstMatch
+        let slower = scenes.containing(.any, identifier: id.gameDetail(second)).firstMatch
+        func openLink(_ number: Int, line: UInt = #line) {
+            app.typeKey("o", modifierFlags: [.command])
+            let field = app.textFields["game.link.input"].firstMatch
+            XCTAssertTrue(field.exists(within: 5), line: line)
+            field.typeText("https://online-go.com/game/\(number)")
+            click(app.buttons["game.link.open"].firstMatch, name: "Follow link to \(number)", line: line)
+            XCTAssertTrue(pollUntil(timeout: 5) { !field.exists }, line: line)
+        }
+
+        // Catalyst can report the underlying ScrollView as the row’s
+        // hit target. Use its visible center, just as the drag test does.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        // The native context menu can replace the SwiftUI identifier and
+        // expose the command as a title, with no accessibility label.
+        let open = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title == %@", id.gameMenuWindow(first), "Open in New Window"
+        )).firstMatch
+        XCTAssertTrue(open.exists(within: 10))
+        open.click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.exists && live.exists })
+        app.typeKey("a", modifierFlags: [.command, .option])
+        let study = live.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        XCTAssertTrue(study.exists(within: 5))
+        openLink(second)
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 3 && home.exists && study.exists && slower.exists })
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        keepWindowScreenshots("Two live game windows and Home", in: app)
+
+        // An action after following the link must reach the original
+        // study. A count of three by itself would also pass a no-op.
+        openLink(first)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { scenes.count == 3 && live.exists && !study.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && home.exists && slower.exists && !live.exists })
+        openLink(first)
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 3 && home.exists && live.exists && slower.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && slower.exists && !live.exists })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && home.exists })
+    }
+
+    func testMacGameKeysRespectThePendingStoneAndChatFocus() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        let pass = app.buttons["Pass"].firstMatch
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        let menu = app.menuBars.menuBarItems["Game"].firstMatch
+        XCTAssertTrue(menu.exists(within: 5))
+        menu.click()
+        XCTAssertTrue(menu.menuItems["Pass…"].firstMatch.isEnabled)
+        XCTAssertFalse(menu.menuItems["Submit Move"].firstMatch.isEnabled)
+        menu.menuItems["Pass…"].firstMatch.click()
+        // The Mac presents this alert as a sheet with a destructive Pass
+        // button. Scope both actions to it so the board's Pass cannot match.
+        let confirmation = app.sheets.containing(NSPredicate(
+            format: "elementType == %lu AND title == %@", XCUIElement.ElementType.button.rawValue, "Dismiss"
+        )).firstMatch
+        XCTAssertTrue(confirmation.exists(within: 5))
+        XCTAssertTrue(confirmation.buttons.matching(NSPredicate(format: "title == %@", "Pass")).firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !confirmation.exists })
+
+        // A19 is empty. Neither hovering nor a second click may submit.
+        let a19 = board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025))
+        a19.hover()
+        XCTAssertEqual(board.value as? String, live)
+        XCTAssertTrue(pass.isEnabled)
+        a19.click()
+        XCTAssertTrue(submit.exists(within: 5))
+        a19.click()
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(board.value as? String, live)
+        let next = element("game.mac.nextTurn", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !next.isEnabled })
+        XCTAssertFalse(macCommand("Go", "Next Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [.control, .shift])
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertEqual(board.value as? String, live)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertFalse(macCommand("Go", "Previous Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [.control, .shift])
+        XCTAssertTrue(element(id.screenPublicGames, in: app).exists)
+        app.typeKey("1", modifierFlags: [.command])
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && submit.isEnabled && !next.isEnabled })
+        XCTAssertEqual(board.value as? String, live)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pass.exists(within: 5))
+        XCTAssertTrue(pollUntil(timeout: 5) { next.isEnabled })
+        XCTAssertEqual(board.value as? String, live)
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String != live })
+        let previous = try XCTUnwrap(board.value as? String)
+        app.typeKey("l", modifierFlags: [.command, .option])
+        let input = app.textFields[id.gameChatInput].firstMatch
+        assertChatKeepsArrowKeys(input, board: board, position: previous, in: app)
+        app.typeKey("c", modifierFlags: [.command, .option])
+        XCTAssertTrue(pollUntil(timeout: 5) { !input.exists })
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+    }
+
+    func testMacGamePanelsAndClocks() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.themeLaunchArgument, "nebulaPearl",
+        ], size: CGSize(width: 900, height: 600))
+        let window = mainWindow(app)
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        click(live, name: "Open the live game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let tree = window.descendants(matching: .any).matching(identifier: id.gameAnalyzeTreeScroll).firstMatch
+        let clockIDs = ["game.clock.black", "game.clock.white"]
+        let toolbar = macToolbarItems(in: window)
+        let toolbarClocks = clockIDs.map { toolbar.matching(identifier: $0).firstMatch }
+        let clocks = clockIDs.map { window.descendants(matching: .any).matching(identifier: $0).firstMatch }
+
+        func checkLayout(_ name: String, analysis: Bool, inToolbar: Bool, line: UInt = #line) {
+            let settled = pollUntil(timeout: 10) {
+                guard tree.exists == analysis, chat.exists, board.exists,
+                      clocks.allSatisfy({ $0.exists && !$0.frame.isEmpty }),
+                      toolbarClocks.allSatisfy({ $0.exists == inToolbar }) else { return false }
+                return !chat.frame.isEmpty && (!analysis || !tree.frame.isEmpty)
+            }
+            keepWindowScreenshots("Game – \(name)", in: app)
+            if !settled { keepHierarchy(of: app, name: name) }
+            XCTAssertTrue(settled, "Expected both clocks \(inToolbar ? "in the toolbar" : "beside the board") and the requested panels at \(name)", line: line)
+            XCTAssertFalse(toolbar.matching(identifier: "game.mac.moveNumber").firstMatch.exists, line: line)
+            if !inToolbar {
+                let moveCount = NSPredicate(format: "label MATCHES %@ OR title MATCHES %@",
+                                            ".*Move [0-9]+$", ".*Move [0-9]+$")
+                XCTAssertFalse(toolbar.matching(moveCount).firstMatch.exists, line: line)
+            }
+            let frame = board.frame
+            XCTAssertGreaterThanOrEqual(frame.width, 399, line: line)
+            XCTAssertEqual(frame.height, frame.width, accuracy: 1, line: line)
+            XCTAssertGreaterThanOrEqual(chat.frame.minX, frame.maxX - 1, line: line)
+            if analysis {
+                XCTAssertLessThanOrEqual(tree.frame.maxX, frame.minX + 1, line: line)
+                XCTAssertEqual(tree.frame.maxY, chat.frame.maxY, accuracy: 1,
+                               "The single-line composer and Analysis footer should align.", line: line)
+            }
+            for clock in clocks {
+                XCTAssertTrue(window.frame.contains(clock.frame), line: line)
+                if inToolbar {
+                    XCTAssertLessThan(clock.frame.maxY, frame.minY, line: line)
+                } else {
+                    XCTAssertLessThanOrEqual(clock.frame.maxX, frame.minX + 1, line: line)
+                }
+            }
+        }
+
+        func toggleAnalysis() {
+            click(gameAnalyzeControl(in: app), name: "Analysis")
+        }
+        checkLayout("Chat at 900 × 600", analysis: false, inToolbar: true)
+        XCTAssertEqual(contentSize(in: app), CGSize(width: 900, height: 600))
+        toggleAnalysis()
+        let minimum = CGSize(width: 962, height: 600)
+        XCTAssertTrue(pollUntil(timeout: 10) { self.contentSize(in: app) == minimum },
+                      "Opening Analysis beside Chat must grow the window to \(minimum). Got \(String(describing: contentSize(in: app)))")
+        checkLayout("Both panels at the minimum", analysis: true, inToolbar: true)
+        XCTAssertEqual(board.frame.width, 400, accuracy: 1)
+        for control in [id.gameAnalyzeActionsMenu, id.gameAnalyzeMarkerMenu, id.gameAnalyzeBackToFork,
+                        id.gameAnalyzePrevious, id.gameAnalyzeNext] {
+            let frame = element(control, in: app).frame
+            XCTAssertGreaterThanOrEqual(frame.minX, window.frame.minX, control)
+            XCTAssertLessThanOrEqual(frame.maxX, window.frame.minX + 250, control)
+        }
+
+        resizeMacWindow(toContent: CGSize(width: 1200, height: 760), in: app)
+        checkLayout("Both panels at the default size", analysis: true, inToolbar: true)
+        let fullBoard = board.frame.width
+        XCTAssertGreaterThan(fullBoard, 600)
+        toggleAnalysis()
+        checkLayout("Chat at the default size", analysis: false, inToolbar: false)
+        XCTAssertEqual(board.frame.width, fullBoard, accuracy: 1)
+        toggleAnalysis()
+        XCTAssertTrue(pollUntil(timeout: 10) { tree.exists && toolbarClocks.allSatisfy(\.exists) })
+
+        let wide = CGSize(width: 1440, height: 760)
+        resizeMacWindow(toContent: wide, in: app, fromLeft: window.frame.maxX > wide.width + 8)
+        checkLayout("Both panels in a wide window", analysis: true, inToolbar: false)
+        XCTAssertEqual(board.frame.width, fullBoard, accuracy: 6, "Moving the clocks must not shrink the board.")
+
+        // The sidebar returns on demand without replacing either game panel.
+        let sidebar = macToolbarItem("Toggle sidebar", identifier: id.gameSidebarToggle, in: window)
+        let leadingEdge = tree.frame.minX
+        click(sidebar, name: "Show the sidebar")
+        XCTAssertTrue(pollUntil(timeout: 8) { tree.frame.minX > leadingEdge + 100 && chat.exists })
+        click(sidebar, name: "Hide the sidebar")
+        XCTAssertTrue(pollUntil(timeout: 8) { abs(tree.frame.minX - leadingEdge) < 2 })
+        setGameChatVisible(false, in: app)
+        XCTAssertTrue(tree.exists, "Closing Chat keeps Analysis open.")
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 400)
+        // A corner drag can stop a few points short of 600 pt. Opening Chat
+        // should change only the width and leave that actual height alone.
+        let draggedHeight = contentSize(in: app)?.height
+        let previousWindow = window.frame
+        XCTAssertTrue(toolbarClocks.allSatisfy(\.exists), "The title bar keeps its clocks after a live resize.")
+        openGameChat(in: app)
+        let grew = pollUntil(timeout: 10) {
+            guard let size = self.contentSize(in: app) else { return false }
+            return size.width == minimum.width && size.height == draggedHeight && tree.exists
+                && toolbarClocks.allSatisfy(\.exists)
+        }
+        if !grew {
+            keepWindowScreenshots("Game – Reopened Chat", in: app)
+            keepHierarchy(of: app, name: "Game – Reopened Chat")
+        }
+        XCTAssertTrue(grew, "Expected width \(minimum.width) and retained height \(String(describing: draggedHeight)), got \(String(describing: contentSize(in: app))). Window \(previousWindow) became \(window.frame).")
+        XCTAssertEqual(board.frame.width, 400, accuracy: 1)
+        click(toolbarClocks[0], name: "Open clock details from the toolbar")
+        element("game.details", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        goBack(in: app)
+        element(id.screenHome, in: app)
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertTrue(macToolbarItem("Themes", identifier: id.homeThemes, in: window).exists(within: 5),
+                      "Home gets its own title bar controls back after leaving the game.")
+    }
+
+    /// The Window menu also offers Left and Bottom, and both panel
+    /// pickers offer Left. Only match a segment in the requested picker.
+    private func macPanelChoice(_ title: String, picker: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: picker)
+            .descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+    }
+
+    func testMacGameLayoutWaitsForConfirmationsAndOtherSheets() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+
+        func checkLayout(available: Bool, during: String) {
+            let reset = macCommand("View", "Reset Game Layout", in: app)
+            XCTAssertEqual(reset.isEnabled, available, during)
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        checkLayout(available: true, during: "Before a confirmation")
+        macCommand("Game", "Pass…", in: app).click()
+        let pass = app.sheets.containing(NSPredicate(
+            format: "elementType == %lu AND title == %@", XCUIElement.ElementType.button.rawValue, "Dismiss"
+        )).firstMatch
+        XCTAssertTrue(pass.exists(within: 5))
+        checkLayout(available: false, during: "Pass confirmation")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !pass.exists })
+
+        macCommand("Help", "Keyboard Shortcuts", in: app).click()
+        let guide = element("help.shortcuts", in: app)
+        checkLayout(available: false, during: "Keyboard Shortcuts")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !guide.exists })
+
+        app.typeKey("o", modifierFlags: [.command])
+        let field = element("game.link.input", in: app)
+        checkLayout(available: false, during: "Open Game Link")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        checkLayout(available: true, during: "After dismissal")
+    }
+
+    func testMacGameLayoutWaitsForCoordinateEntryToClose() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Open a game")
+        element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        macCommand("Game", "Enter Coordinate…", in: app).click()
+        let field = element("game.coordinate.field", in: app)
+        let reset = macCommand("View", "Reset Game Layout", in: app)
+        XCTAssertFalse(reset.isEnabled, "A layout command must not close Analysis under the coordinate sheet.")
+        let view = app.menuBars.menuBarItems["View"]
+        for title in ["Analysis Along the Bottom", "Swap Chat and Analysis"] {
+            XCTAssertFalse(view.menuItems[title].firstMatch.isEnabled, title)
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        XCTAssertTrue(macCommand("View", "Reset Game Layout", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testMacSameSpeedGameSwitchRestoresTheSecondBoardWithAnalysis() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let games = Contract.liveBannerCorrespondenceGameIDs
+        let app = launchMac([Contract.liveGameBannerNavigationLaunchArgument, Contract.replayMainWindowLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        click(macHomeRowButton(id.homeGame(games[0]), in: app), name: "First correspondence game")
+        element(id.gameDetail(games[0]), in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        click(macToolbarItem("OrbitFox, your move", identifier: id.gameActiveGamesButton, in: mainWindow(app)),
+              name: "Active games")
+        let popover = element(id.gameActiveGamesPopover, in: app)
+        let next = popover.descendants(matching: .button).matching(identifier: id.gameActiveGamesEntry(games[1])).firstMatch
+        click(next, name: "Second correspondence game")
+        element(id.gameDetail(games[1]), in: app)
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let boards = scenes.containing(.any, identifier: id.gameDetail(games[1]))
+        let studies = boards.containing(.any, identifier: id.gameAnalyzeControlBar)
+        XCTAssertTrue(pollUntil(timeout: 12) { boards.count == 2 }, "Both windows should show the second game.")
+        XCTAssertTrue(pollUntil(timeout: 5) { studies.count == 2 }, "An unchanged panel choice follows the game.")
+    }
+
+    func testMacSettingsCoverTracksTheOfflineWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.activityStateLaunchArgument, Contract.ActivityFixtureState.challengeReceived.rawValue,
+                             Contract.activityConnectionLaunchArgument, Contract.ActivityFixtureConnection.offline.rawValue],
+                            size: CGSize(width: 1180, height: 760))
+        let settings = openMacSettings(in: app)
+        let home = app.windows.matching(identifier: "SceneWindow").containing(.any, identifier: id.screenHome)
+        macCommand("Window", "Home", in: app).click()
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 0 && settings.exists })
+        macCommand("Superchat (Debug)", "Start", in: app).click()
+        element(id.superchatCover, in: app)
+        let reply = element(id.superchatCoverReply, in: app, matching: .textField)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            !reply.isEnabled && reply.value as? String == "Reconnecting…"
+        }, "The reply in Settings should read Reconnecting… and be disabled.")
+        keepWindowScreenshots("Settings under the offline cover", in: app)
+    }
+
+    func testMacSettingsDemoLeavesAnOpenNewGameFormIntact() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        macCommand("Window", "Home", in: app).click()
+        click(macHomeControl("New Game", identifier: id.homeNewGame, in: app), name: "New Game")
+        let quick = element(id.quickMatchRecap, in: app)
+        macCommand("Window", "Settings", in: app).click()
+        let before = scenes.count
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            scenes.count == before + 1 && demo.count == 1 && quick.exists && settings.exists
+        },
+                      "Start the demo separately without replacing or covering the open form.")
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == before && demo.count == 0 && quick.exists })
+    }
+
+    func testMacTrialFromOptionsClosesTheSheetBeforeShowingTheDemo() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+        click(macToolbarItem("Options", identifier: id.gameOptions, in: mainWindow(app)), name: "Game Options")
+        element(id.screenGameOptions, in: app)
+        click(element(id.themeAllThemes, in: app, matching: .button), name: "All themes")
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let page = app.descendants(matching: .any).matching(identifier: id.screenThemePage).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 6) { !page.exists }, "Options cannot cover the trial board.")
+        element(id.demoBoard, in: app)
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Frost & Pine"))
+        closeMacDemo(in: app)
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+    }
+
+    func testMacTrialFromDetachedGameOpensItsOwnDemoWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        element(id.gameBoard, in: app)
+        macCommand("Window", "Move Game to New Window", in: app).click()
+        let games = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 2 && games.count == 1 && scenes.containing(.any, identifier: id.screenHome).count == 1
+        })
+        macCommand("Surround", "Themes…", in: app).click()
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let demos = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 12) { demos.count == 1 && scenes.count == 3 && games.count == 1 })
+        XCTAssertTrue(element(id.demoCaption, in: app).label.contains("Frost & Pine"))
+        keepWindowScreenshots("A trial in its own window beside the game", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 2 && demos.count == 0 && games.count == 1 })
+    }
+
+    func testMacThemesFromADemoDoesNotOfferANestedTrial() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.themeAccessLaunchArgument, "free", Contract.demoGameLaunchArgument, "standard"],
+                            size: CGSize(width: 1180, height: 760), screen: id.screenDemoGame)
+        macCommand("Surround", "Themes…", in: app).click()
+        openMacTrialPage(in: app, browser: element(id.screenAllThemes, in: app))
+        element(id.themeBuy, in: app)
+        XCTAssertFalse(app.buttons[id.themeTryDemo].exists, "A demo cannot present a second demo.")
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        element(id.demoBoard, in: app)
+    }
+
+    func testMacGameLayoutMovesPanelsAndRemembersPositions() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        let view = app.menuBars.menuBarItems["View"].firstMatch
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        func viewCommand(_ name: String, enabled: Bool = true, line: UInt = #line) {
+            view.click()
+            let item = view.menuItems[name].firstMatch
+            XCTAssertTrue(item.exists(within: 5), name, line: line)
+            XCTAssertEqual(item.isEnabled, enabled, name, line: line)
+            if enabled { item.click() }
+            else { app.typeKey(.escape, modifierFlags: []) }
+        }
+        viewCommand("Reset Game Layout", enabled: false)
+        click(live, name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let tree = window.descendants(matching: .any).matching(identifier: id.gameAnalyzeTreeScroll).firstMatch
+        viewCommand("Swap Chat and Analysis", enabled: false)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        XCTAssertTrue(tree.exists(within: 5))
+        viewCommand("Swap Chat and Analysis")
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.frame.maxX <= board.frame.minX && board.frame.maxX <= tree.frame.minX
+        })
+        keepWindowScreenshots("Game – Chat on the left", in: app)
+        let layout = macToolbarItem("Game Layout", identifier: "game.layout", in: window)
+        click(layout, name: "Choose panel positions")
+        let bottom = macPanelChoice("Bottom", picker: "game.layout.analysis", in: app)
+        click(bottom, name: "Put Analysis below the board")
+        keepWindowScreenshots("Game – Panel choices", in: app)
+        // Catalyst hides the board's accessibility subtree while the
+        // popover is frontmost. Its frames return after dismissal.
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && board.exists &&
+                tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
+        })
+        let clock = element("game.clock.black", in: app)
+        XCTAssertGreaterThanOrEqual(clock.frame.minX, board.frame.maxX)
+        XCTAssertEqual(board.frame.width, 488, accuracy: 2)
+        keepWindowScreenshots("Game – Analysis below", in: app)
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 399)
+        XCTAssertTrue(chat.exists && tree.exists)
+        XCTAssertLessThanOrEqual(board.frame.maxY, tree.frame.minY)
+        keepWindowScreenshots("Game – Analysis below at the minimum", in: app)
+        goBack(in: app)
+        element(id.screenHome, in: app)
+        click(live, name: "Reopen game")
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.exists && board.exists && chat.frame.maxX <= board.frame.minX && !tree.exists
+        }, "The next game remembers where Chat is. Analysis waits for a request.")
+        setGameAnalyzing(true, in: app)
+        XCTAssertGreaterThanOrEqual(tree.frame.minY, board.frame.maxY)
+        viewCommand("Reset Game Layout")
+        XCTAssertTrue(pollUntil(timeout: 8) { !tree.exists && board.frame.maxX <= chat.frame.minX })
+    }
+
+    func testMacDraggingPanelTitlesKeepsTheBoardAndOtherPanelOpen() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument],
+                            size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let live = try XCTUnwrap(board.value as? String)
+        func move(_ title: String, to destination: XCUICoordinate) {
+            let heading = element("game.panel.\(title)", in: app)
+            XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "game.panel.\(title)").count, 1)
+            heading.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .click(forDuration: 0.2, thenDragTo: destination)
+        }
+        let left = window.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
+        let bottom = window.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.95))
+        XCTAssertGreaterThanOrEqual(chat.frame.minX, board.frame.maxX)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("pending stone at A19") == true })
+        let pending = board.value as? String
+        move("chat", to: board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertGreaterThanOrEqual(chat.frame.minX, board.frame.maxX)
+        XCTAssertEqual(board.value as? String, pending)
+        move("chat", to: left)
+        XCTAssertTrue(pollUntil(timeout: 8) { chat.frame.maxX <= board.frame.minX })
+        XCTAssertEqual(board.value as? String, pending)
+        keepWindowScreenshots("Chat moved with A19 still awaiting submission", in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+
+        app.typeKey("a", modifierFlags: [.command, .option])
+        let tree = element(id.gameAnalyzeTreeScroll, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { tree.frame.minX >= board.frame.maxX })
+        let position = board.value as? String
+        move("analysis", to: bottom)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && tree.frame.minY >= board.frame.maxY && chat.frame.maxX <= board.frame.minX
+        })
+        move("analysis", to: left)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            tree.exists && chat.exists && tree.frame.maxX <= board.frame.minX && chat.frame.minX >= board.frame.maxX
+        })
+        XCTAssertEqual(board.value as? String, position)
+        keepWindowScreenshots("Analysis moved from the bottom to the left", in: app)
+    }
+
+    func testMacChatUpdatesKeepAStagedStoneAndAPinnedVariation() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.incomingGameChatLaunchArgument,
+        ], size: CGSize(width: 1180, height: 760), language: "en")
+        click(element(id.homeGame(Contract.fixtureGameID), in: app), name: "Play")
+        let board = element(id.gameBoard, in: app)
+        openGameChat(in: app)
+        app.typeKey("g", modifierFlags: [.control, .option, .command])
+        let variationID = id.gameChatLine("incoming-0")
+        let message = revealChatItem(variationID, in: app, matching: .button)
+        board.hover()
+        let live = try XCTUnwrap(board.value as? String)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).click()
+        let submit = app.buttons["Submit move"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            submit.exists && (board.value as? String)?.contains("pending stone at A19") == true
+        })
+        let pending = try XCTUnwrap(board.value as? String)
+        center(of: message).hover()
+        // Wait past the pointer dwell. Escape must still belong to the stone.
+        XCTAssertFalse(pollUntil(timeout: 1) { board.value as? String != pending || !submit.exists })
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live && !submit.exists })
+
+        board.hover()
+        center(of: message).hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.label == "Board preview" })
+        click(message, name: "Pin the incoming variation")
+        assertSelected(variationID, in: app)
+        board.hover()
+        let pinned = try XCTUnwrap(board.value as? String)
+        XCTAssertNotEqual(pinned, live)
+        app.typeKey("g", modifierFlags: [.control, .option, .command])
+        element(id.gameChatLine("incoming-1"), in: app)
+        assertSelected(variationID, in: app)
+        XCTAssertEqual(board.value as? String, pinned)
+        keepWindowScreenshots("Game chat received another line while pinned", in: app)
+        click(message, name: "Return to the live game")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+    }
+
+    /// The pointer can still be over a chat line from the last window.
+    /// Check the fixture’s live position before recording any previews.
+    private func liveChatPosition(on board: XCUIElement, line: UInt = #line) -> String {
+        board.hover()
+        let live = "position:101:cq"
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live }, line: line)
+        return live
+    }
+
+    func testMacChatPointerReturnsToThePinnedPreview() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let board = element(id.gameBoard, in: app)
+        let live = liveChatPosition(on: board)
+        let variationID = id.gameChatLine("app-store-chat-variation")
+        let message = revealChatItem(variationID, in: app, matching: .button)
+        center(of: message).hover()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.hasPrefix("variation:91:ii-hh-hi-cq") == true
+        })
+        assertNotSelected(variationID, in: app)
+        board.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+        click(message, name: "Pin this variation")
+        assertSelected(variationID, in: app)
+        let pinned = try XCTUnwrap(board.value as? String)
+        let move = revealChatItem(id.gameChatMove(91), in: app, matching: .button)
+        center(of: move).hover()
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (board.value as? String)?.hasPrefix("position:91:") == true
+        })
+        board.hover()
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == pinned })
+        assertSelected(variationID, in: app)
+        click(message, name: "Unpin this variation")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == live })
+    }
+
+    func testMacChatVariationOpensInAnalysisOnlyOnRequest() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameChat.rawValue,
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let board = element(id.gameBoard, in: app)
+        let original = liveChatPosition(on: board)
+        let messageID = id.gameChatLine("app-store-chat-variation")
+        let message = revealChatItem(messageID, in: app, matching: .button)
+        let controls = app.descendants(matching: .any).matching(identifier: id.gameAnalyzeControlBar).firstMatch
+        click(message, name: "Preview the variation")
+        assertSelected(messageID, in: app)
+        XCTAssertFalse(controls.exists)
+        let preview = board.value as? String
+        XCTAssertTrue(preview?.hasPrefix("variation:91:ii-hh-hi-cq") == true)
+        center(of: message).rightClick()
+        let open = app.menuItems["Open in Analysis"].firstMatch
+        XCTAssertTrue(open.exists(within: 5))
+        open.click()
+        XCTAssertTrue(controls.exists(within: 5))
+        assertNotSelected(messageID, in: app)
+        XCTAssertEqual(board.value as? String, preview)
+        let tip = id.gameAnalysisPosition(baseMoveNumber: 91, movePath: ["ii", "hh", "hi", "cq"])
+        assertSelected(tip, in: app)
+        keepWindowScreenshots("Game – Shared variation in Analysis", in: app)
+        setGameAnalyzing(false, in: app)
+        XCTAssertEqual(board.value as? String, original)
+        XCTAssertTrue(message.exists)
+    }
+
+    func testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        // The static Analysis screenshot has no window command target.
+        // Open the same game from Home with its actual menu commands.
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
+            Contract.analysisDisabledLaunchArgument,
+        ], size: CGSize(width: 1200, height: 760))
+        click(element(id.homeGame(Contract.screenshotPrimaryGameID), in: app), name: "Open the game without Analysis")
+        element(id.gameBoard, in: app)
+        macCommand("View", "Playback", in: app).click()
+        let bar = element(id.gameAnalyzeControlBar, in: app)
+        let bottom = macCommand("View", "Playback Along the Bottom", in: app)
+        let items = app.menuBars.menuBarItems["View"].firstMatch.menuItems
+        XCTAssertTrue(items["Playback"].firstMatch.isEnabled)
+        XCTAssertTrue(items["Swap Chat and Playback"].firstMatch.exists)
+        XCTAssertFalse(items["Swap Chat and Analysis"].firstMatch.exists)
+        XCTAssertFalse(items["Analysis Along the Bottom"].firstMatch.exists)
+        XCTAssertTrue(bottom.isEnabled)
+        bottom.click()
+        let board = element(id.gameBoard, in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { bar.frame.minY >= board.frame.maxY })
+        app.typeKey("l", modifierFlags: [.command])
+        XCTAssertFalse(app.textFields["game.coordinate.field"].firstMatch.exists)
+        XCTAssertFalse(macCommand("Game", "Enter Coordinate…", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        keepWindowScreenshots("Playback below a game with Analysis disabled", in: app)
+    }
+
+    func testMacPublicGamesLaunchesWithIncreasedContrast() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.publicGames.rawValue,
+            Contract.catalystAccessibilityLaunchArgument,
+            Contract.appearanceLaunchArgument, "dark",
+        ], size: CGSize(width: 900, height: 600), screen: id.screenPublicGames)
+        let geometry = element(id.catalystWindowGeometry, in: app)
+        let refresh = macToolbarItem("Refresh public games", identifier: "publicGames.refresh", in: mainWindow(app))
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            (geometry.value as? String)?.hasSuffix("|high-contrast-ax3") == true &&
+                refresh.exists && refresh.frame.width >= 32
+        })
+        XCTAssertFalse(refresh.isEnabled, "The offline feed cannot refresh over the network.")
+        keepWindowScreenshots("Public Games at increased contrast", in: app)
+    }
+
+    func testMacDirectGameLaunchKeepsEachToolbarButton() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let window = mainWindow(app)
+        // The avatar placeholder once became a native menu containing
+        // only its initial. Check the first frame without resizing first.
+        let next = macToolbarItems(in: window).matching(identifier: "game.mac.nextTurn").firstMatch
+        let conditional = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        let analysis = gameAnalyzeControl(in: app)
+        let chat = gameChatControl(in: app)
+        let controls = [next, conditional, analysis, chat]
+        // Catalyst can report no hit point for the embedded next-turn
+        // button. Check its layout and destination here. This screenshot
+        // scene pins the current game, so the Home journey tests switching.
+        let ready = pollUntil(timeout: 10) {
+            let bounds = window.frame
+            return controls.allSatisfy {
+                $0.exists && $0.isEnabled && $0.frame.width >= 32 && bounds.contains($0.frame)
+            }
+        }
+        keepWindowScreenshots("Direct launch with the next turn and conditional moves", in: app)
+        guard ready else {
+            keepHierarchy(of: app, name: "Game toolbar on launch")
+            return XCTFail("Expected separate next turn, conditional moves, Analysis and Chat buttons.")
+        }
+        for (left, right) in zip(controls, controls.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+            XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 3)
+        }
+        XCTAssertTrue(analysis.isSelected)
+        click(chat, name: "Open Chat beside Analysis")
+        element(id.gameChatLog, in: app)
+        XCTAssertTrue(analysis.isSelected)
+        click(analysis, name: "Close Analysis without closing Chat")
+        XCTAssertTrue(pollUntil(timeout: 5) { !analysis.isSelected && chat.isSelected })
+        click(conditional, name: "Show the conditional moves plan")
+        let plan = element(id.gameConditionalPopover, in: app)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !plan.exists })
+        XCTAssertTrue((next.value as? String)?.hasPrefix("IndigoCrane, ") == true)
+    }
+
+    func testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits() throws {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.gameAnalysis.rawValue,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 1200, height: 760), screen: id.gameBoard)
+        let chat = gameChatControl(in: app)
+        XCTAssertTrue(chat.exists(within: 5))
+        let count = try XCTUnwrap(chat.value as? String)
+        XCTAssertGreaterThan(Int(count) ?? 0, 0)
+        let fullWidth = chat.frame.width
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.frame.width < fullWidth && chat.frame.width >= 32 && chat.value as? String == count
+        })
+        keepWindowScreenshots("Unread chat in the smallest toolbar slot", in: app)
+        click(chat, name: "Read game chat")
+        element(id.gameChatLog, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { chat.isSelected && (chat.value as? String ?? "").isEmpty })
+    }
+
+    /// The app itself has no hit point on Mac. Scroll inside Home's window,
+    /// then click the visible board or its Conditional moves button.
+    private func macHomeRowButton(_ identifier: String, in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let window = mainWindow(app)
+        let button = app.buttons.matching(identifier: identifier).firstMatch
+        for _ in 0..<5 {
+            if button.exists && !button.frame.isEmpty && window.frame.contains(button.frame) { return button }
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(button.exists && !button.frame.isEmpty && window.frame.contains(button.frame),
+                      "Expected the Home button inside its window", file: file, line: line)
+        return button
+    }
+
+    func testMacGameModeButtons() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let gameID = Contract.conditionalMovesFixtureGameID
+        // A live game and Flowing Ink each add an item beside the three modes.
+        let app = launchMac([
+            Contract.liveGameBannerNavigationLaunchArgument,
+            Contract.liveGameBannerConditionalMovesLaunchArgument,
+            Contract.themeLaunchArgument, "flowingInk",
+        ], size: CGSize(width: 900, height: 600))
+        let window = mainWindow(app)
+        let game = macHomeRowButton(id.homeGame(gameID), in: app)
+        click(game, name: "Open the game with conditional moves")
+        element(id.gameDetail(gameID), in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let toolbar = macToolbarItems(in: window)
+        let conditional = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        let modes = [conditional, gameAnalyzeControl(in: app), gameChatControl(in: app)]
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+
+        func checkToolbar(width: CGFloat, analysis: Bool, line: UInt = #line) {
+            let ready = pollUntil(timeout: 10) {
+                self.contentSize(in: app)?.width == width && chat.exists
+                    && (modes + clocks).allSatisfy { $0.exists && !$0.frame.isEmpty && window.frame.contains($0.frame) }
+            }
+            keepWindowScreenshots("Game – Conditional moves at \(Int(width)) pt", in: app)
+            if !ready { keepHierarchy(of: app, name: "Game mode buttons") }
+            XCTAssertTrue(ready, "Expected three modes and both clocks in the toolbar with Chat open.", line: line)
+            guard ready else { return }
+            XCTAssertTrue(gameChatControl(in: app).isSelected, line: line)
+            XCTAssertEqual(gameAnalyzeControl(in: app).isSelected, analysis, line: line)
+            XCTAssertTrue((clocks[0].value as? String)?.hasPrefix("Their move") == true, line: line)
+            XCTAssertGreaterThanOrEqual(clocks[1].frame.minX - clocks[0].frame.maxX, 7, line: line)
+            XCTAssertLessThanOrEqual(clocks[1].frame.maxX, conditional.frame.minX, line: line)
+            let frames = modes.map(\.frame).sorted { $0.minX < $1.minX }
+            for frame in frames {
+                XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 32, "\(frame)", line: line)
+            }
+            for (left, right) in zip(frames, frames.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 5, "\(left) beside \(right)", line: line)
+            }
+        }
+        checkToolbar(width: 900, analysis: false)
+        click(conditional, name: "Conditional moves")
+        element(id.gameConditionalPopover, in: app)
+        element(id.gameConditionalPopoverTitle, in: app)
+        let branch = id.gameConditionalVariation(Contract.conditionalMovesFixtureBranchIDs[1])
+        click(element(branch, in: app, matching: .button), name: "Analyze the second conditional variation")
+        element(id.gameAnalyzeControlBar, in: app)
+        func position(_ path: [String]) -> String {
+            id.gameAnalysisPosition(baseMoveNumber: Contract.conditionalMovesFixtureRootMoveNumber,
+                                    movePath: path)
+        }
+        let selected = Contract.conditionalMovesFixturePaths[1]
+        assertSelected(position(selected), in: app)
+        checkToolbar(width: 962, analysis: true)
+        let tip = element(position(selected), in: app)
+        let parent = element(position(Array(selected.dropLast())), in: app)
+        let siblingID = position(Contract.conditionalMovesFixturePaths[2])
+        let sibling = element(siblingID, in: app)
+        XCTAssertEqual(tip.frame.midY - parent.frame.midY, 28, accuracy: 1)
+        XCTAssertEqual(abs(sibling.frame.midX - tip.frame.midX), 28, accuracy: 1)
+        click(sibling, name: "Select the neighboring conditional line")
+        assertSelected(siblingID, in: app)
+        assertNotSelected(position(selected), in: app)
+    }
+
+    /// A restored frame can replace the requested size. If necessary, resize
+    /// the actual window before measuring its controls or opening a sheet.
+    private func minimumMacFixture(_ arguments: [String], screen: String, language: String? = nil,
+                                   file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
+        let app = launchApp(additionalLaunchArguments: arguments + [
+            SurroundUITestContract.catalystWindowSizeLaunchArgument, "900x600",
+        ], language: language)
+        element(screen, in: app, file: file, line: line)
+        let minimum = CGSize(width: 900, height: 600)
+        let atMinimum = pollUntil(timeout: 5) { self.contentSize(in: app, isAbout: minimum) }
+        if !atMinimum {
+            resizeMacWindow(toContent: minimum, in: app, file: file, line: line)
+        }
+        return app
+    }
+
+    func testMacPausedToolbarClocks() {
+        typealias Contract = SurroundUITestContract
+        let app = minimumMacFixture([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.activeGameBoard.rawValue,
+            Contract.gameDetailDesignArtboardLaunchArgument, "79",
+            Contract.gameDetailClockStateLaunchArgument, "paused",
+        ], screen: Contract.AccessibilityID.gameBoard)
+        let toolbar = macToolbarItems(in: mainWindow(app))
+        let clocks = ["game.clock.black", "game.clock.white"].map { toolbar.matching(identifier: $0).firstMatch }
+        XCTAssertTrue(pollUntil(timeout: 10) { clocks.allSatisfy { $0.exists && !$0.frame.isEmpty } })
+        keepWindowScreenshots("Game – Paused correspondence clocks", in: app)
+        let values = clocks.compactMap { $0.value as? String }
+        XCTAssertEqual(values.filter { $0.hasPrefix("Their move") }.count, 1)
+        XCTAssertEqual(values.filter { $0.contains("Weekend") }.count, 2,
+                       "Each player’s clock still announces the shared pause reason.")
+    }
+
+    func testMacHomeLayoutAndThemes() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.appearanceLaunchArgument, "dark",
+            Contract.newThemesLaunchArgument,
+            Contract.themeAccessLaunchArgument, "free",
+        ], size: CGSize(width: 1200, height: 760))
+        let window = mainWindow(app)
+        XCTAssertTrue(pollUntil(timeout: 10) { window.title == "Home" })
+        // Five correspondence turns, including scoring, plus the live game.
+        let heading = macToolbarItems(in: window).matching(NSPredicate(
+            format: "label CONTAINS %@ OR title CONTAINS %@", "6 games on your move", "6 games on your move"
+        )).firstMatch
+        XCTAssertTrue(heading.exists(within: 5))
+        XCTAssertFalse(window.descendants(matching: .any).matching(identifier: id.homeAppearance).firstMatch.exists)
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let boards = [Contract.homeStatesLowTimeGameID, Contract.homeStatesPausedGameID,
+                      Contract.homeStatesStoneRemovalGameID, Contract.homeStatesUnknownClockGameID,
+                      Contract.homeStatesUnknownClockScoringGameID].map {
+            element(id.homeGame($0), in: app, matching: .button)
+        }
+        func firstRowCount() -> Int {
+            let frames = boards.map(\.frame)
+            let top = frames.map(\.minY).min() ?? 0
+            return frames.filter { abs($0.minY - top) < 2 }.count
+        }
+        func checkRowBoard(_ board: XCUIElement, line: UInt = #line) {
+            let frame = board.frame
+            XCTAssertEqual(frame.width, 120, accuracy: 1, line: line)
+            XCTAssertEqual(frame.height, 120, accuracy: 1, line: line)
+        }
+        func checkListAlignment(line: UInt = #line) {
+            let liveName = element(id.homeGamePlayerInfo(Contract.fixtureGameID), in: app)
+            let rowName = element(id.homeGamePlayerInfo(Contract.homeStatesLowTimeGameID), in: app)
+            XCTAssertEqual(live.frame.minX, boards[0].frame.minX, accuracy: 1, line: line)
+            XCTAssertEqual(liveName.frame.minX, rowName.frame.minX, accuracy: 1, line: line)
+            XCTAssertEqual(rowName.frame.minX - boards[0].frame.maxX, 12, accuracy: 1, line: line)
+        }
+        checkRowBoard(live)
+        let columns = firstRowCount()
+        XCTAssertGreaterThan(columns, 1)
+        let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
+        func resizeToMinimum(line: UInt = #line) {
+            // Drag past the minimum so a single drag reaches the exact
+            // size even if the pointer stops a few points short.
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -2, dy: -2))
+            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(CGVector(dx: -350, dy: -210)))
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                self.contentSize(in: app) == CGSize(width: 900, height: 600)
+            }, "One live resize should reach the minimum content size.", line: line)
+        }
+        let titleBarY = themes.frame.midY - window.frame.minY
+        func checkTitleBar(line: UInt = #line) {
+            XCTAssertTrue(heading.exists(within: 5), line: line)
+            XCTAssertTrue(themes.exists(within: 5), line: line)
+            XCTAssertEqual(themes.frame.midY - window.frame.minY, titleBarY, accuracy: 1, line: line)
+        }
+        func hasNews() -> Bool {
+            let description = [themes.title, themes.label, String(describing: themes.value ?? "")]
+            return description.contains { $0.contains("4") }
+                || macToolbarItems(in: window).matching(identifier: id.themeNewCount).firstMatch.exists
+        }
+        keepWindowScreenshots("Home – Boards in Dark Mode at 1200 × 760", in: app)
+        XCTAssertTrue(hasNews(), "Themes counts the four new themes before the first visit.")
+        click(themes, name: "Themes")
+        let sheet = element(id.screenAllThemes, in: app)
+        let first = element(id.themeOption("standard"), in: app).frame
+        let fifth = element(id.themeOption("flowingInk"), in: app).frame
+        let tiles = sheet.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", id.themeOption("")))
+        let frames = tiles.allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+        XCTAssertEqual(fifth.minY, first.minY, accuracy: 1, "All five free themes fit across the Mac sheet.")
+        XCTAssertEqual(frames.filter { abs($0.minY - first.minY) < 1 }.count, 5)
+        XCTAssertTrue(frames.contains { abs($0.minX - first.minX) < 1 && $0.minY >= first.maxY - 1 },
+                      "The next row starts beneath the first tile.")
+        keepWindowScreenshots("Home – All Themes", in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !sheet.exists && themes.exists && !hasNews() },
+                      "Opening All Themes clears the badge.")
+
+        func choose(_ title: String) {
+            click(macHomeControl(title, identifier: title, in: app), name: title)
+        }
+        choose("List")
+        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
+        checkRowBoard(boards[0])
+        checkRowBoard(live)
+        checkListAlignment()
+        checkTitleBar()
+        keepWindowScreenshots("Home – List in Dark Mode at 1200 × 760", in: app)
+        // Popping a game can leave an empty toolbar even though Home has
+        // returned and the window still has its correct title.
+        click(live, name: "Open the live game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        goBack(in: app)
+        checkTitleBar()
+        resizeToMinimum()
+        checkRowBoard(boards[0])
+        checkRowBoard(live)
+        checkListAlignment()
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+        checkTitleBar()
+        keepWindowScreenshots("Home – List at 900 × 600 after a live resize", in: app)
+        for (title, identifier) in [("Themes", id.homeThemes), ("New Game", id.homeNewGame),
+                                    ("Preferred Settings", id.homePreferredSettings)] {
+            let item = macHomeControl(title, identifier: identifier, in: app)
+            XCTAssertFalse(item.frame.isEmpty)
+            XCTAssertTrue(window.frame.contains(item.frame), "\(title) is inside the narrow window.")
+        }
+        choose("Boards")
+        XCTAssertTrue(pollUntil(timeout: 10) { boards[0].frame.width >= 266 })
+        XCTAssertLessThan(firstRowCount(), columns, "The grid wraps as the window narrows.")
+        for board in boards {
+            XCTAssertGreaterThanOrEqual(board.frame.width, 266)
+            XCTAssertEqual(board.frame.width, boards[0].frame.width, accuracy: 1,
+                           "A partial last row keeps the full row’s column width.")
+            XCTAssertEqual(board.frame.width, board.frame.height, accuracy: 1)
+            XCTAssertLessThanOrEqual(board.frame.maxX, window.frame.maxX)
+        }
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+        checkTitleBar()
+        keepWindowScreenshots("Home – Boards at 900 × 600 after a live resize", in: app)
+        choose("List")
+        XCTAssertTrue(pollUntil(timeout: 10) { abs(boards[0].frame.width - 120) < 1 })
+        checkTitleBar()
+        resizeMacWindow(toContent: CGSize(width: 1100, height: 710), in: app)
+        checkTitleBar()
+        resizeToMinimum()
+        checkTitleBar()
+    }
+
+    func testMacNewGameFitsTranslatedGameAndSpeedChoices() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let arguments = [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.quickMatch.rawValue,
+            SurroundUITestContract.quickMatchFromHomeLaunchArgument,
+        ]
+        let labels = [("de", "Offene Herausforderungen"), ("pt-BR", "Por correspondência"),
+                      ("vi", "Thời gian thực"), ("th", "เรียลไทม์")]
+        for (language, title) in labels {
+            // Opening a sheet before Catalyst finishes restoring the window
+            // can block resizing and leave the sheet at the previous width.
+            let app = minimumMacFixture(arguments, screen: id.screenHome, language: language)
+            app.typeKey("n", modifierFlags: [.command])
+            element(id.quickMatchRecap, in: app)
+            let choice = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "title == %@ OR label == %@", title, title)).firstMatch
+            let font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+            keepWindowScreenshots("New Game – \(language)", in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                choice.exists && choice.frame.width >= textWidth
+            }, "The \(language) translation should fit without truncating \(title).")
+            let rapid = element(id.quickMatchClockValues("rapid"), in: app)
+            let oneBoardHeight = rapid.frame.height
+            let find = element(id.quickMatchFind, in: app)
+            click(element(id.quickMatchBoardSize(13), in: app), name: "Include 13 by 13")
+            click(element(id.quickMatchBoardSize(19), in: app), name: "Include 19 by 19")
+            let live = element(id.quickMatchClockValues("live"), in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                rapid.label.contains("19×19") && rapid.label.contains("13×13") &&
+                    rapid.frame.height <= oneBoardHeight + 1 && live.frame.maxY < find.frame.minY
+            }, "All three \(language) clock columns must fit without breaking system names across lines.")
+            // The last line sits inside the scroll view. The persistent
+            // footer starts 16 points above its 24-point default button.
+            let waiting = element(id.quickMatchWaitingLegend, in: app)
+            let popular = element(id.quickMatchPopularLegend, in: app)
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                max(waiting.frame.maxY, popular.frame.maxY) <= find.frame.midY - 28
+            }, "The \(language) legend should fit above the footer before scrolling.")
+            keepWindowScreenshots("Three clock columns – \(language)", in: app)
+            click(macNewGameClose(in: app), name: "Close New Game")
+            XCTAssertTrue(pollUntil(timeout: 5) { !find.exists })
+            app.terminate()
+        }
+    }
+
+    func testMacPanelDirectionsAndChatUseFrenchLabels() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1200, height: 760),
+                            language: "fr")
+        let window = mainWindow(app)
+        click(element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button), name: "Open a game")
+        let board = element(id.gameBoard, in: app)
+        let chat = element(id.gameChatLog, in: app)
+        let toggle = macToolbarItem("Discussion", identifier: id.gameDisplayModePicker + ".chat", in: window)
+        XCTAssertTrue(pollUntil(timeout: 5) { toggle.exists && toggle.frame.width > 80 },
+                      "The French Chat label should have room beside its symbol.")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: id.gameChatInput).count, 1)
+        let send = app.buttons.matching(identifier: id.gameChatSend)
+            .matching(NSPredicate(format: "label == 'Envoyer un message' OR title == 'Envoyer un message'"))
+        XCTAssertTrue(send.firstMatch.exists(within: 5), "The Send button should name the action.")
+        let layout = macToolbarItem("Disposition de la partie", identifier: "game.layout", in: window)
+        click(layout, name: "Choose panel positions")
+        // "Left" as a game status translates as "Quitté", a different word.
+        let left = macPanelChoice("Gauche", picker: "game.layout.chat", in: app)
+        keepWindowScreenshots("Game layout – French", in: app)
+        click(left, name: "Place the chat to the left of the board")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            chat.exists && board.exists && chat.frame.maxX <= board.frame.minX
+        })
+    }
+
+    func testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([], size: CGSize(width: 900, height: 600))
+        tap(id.homeNewGame, in: app)
+        let recap = element(id.quickMatchRecap, in: app)
+        let find = element(id.quickMatchFind, in: app, matching: .button)
+        let close = macNewGameClose(in: app)
+        let nine = element(id.quickMatchBoardSize(9), in: app)
+        let rapid = element(id.quickMatchSpeed("rapid"), in: app)
+        XCTAssertEqual(close.frame.midY, find.frame.midY, accuracy: 3)
+        XCTAssertLessThan(close.frame.midX, find.frame.midX)
+        XCTAssertGreaterThan(find.frame.minY, rapid.frame.maxY)
+        XCTAssertTrue(find.isEnabled)
+        click(nine, name: "Deselect the only board size")
+        XCTAssertTrue(pollUntil(timeout: 5) { !find.isEnabled })
+        click(nine, name: "Select 9 by 9")
+        click(rapid, name: "Deselect the only speed")
+        XCTAssertTrue(pollUntil(timeout: 5) { !find.isEnabled })
+        click(rapid, name: "Select Rapid")
+        XCTAssertTrue(pollUntil(timeout: 5) { find.isEnabled && recap.label.contains("Rapid") })
+        let thirteen = element(id.quickMatchBoardSize(13), in: app)
+        let nineteen = element(id.quickMatchBoardSize(19), in: app)
+        click(thirteen, name: "Also play 13 by 13")
+        click(nineteen, name: "Compare all three board sizes")
+        let clocks = element(id.quickMatchClockValues("rapid"), in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            ["9×9", "13×13", "19×19", "Fischer", "Byo-Yomi"].allSatisfy { clocks.label.contains($0) }
+        })
+        XCTAssertLessThan(rapid.frame.maxX, clocks.frame.minX)
+        XCTAssertLessThan(clocks.frame.maxY, find.frame.minY)
+        keepWindowScreenshots("New Game at minimum window size", in: app)
+        click(nineteen, name: "Remove 19 by 19")
+        click(thirteen, name: "Return to 9 by 9")
+
+        app.typeKey(.return, modifierFlags: [])
+        let searching = element(id.quickMatchSearching, in: app)
+        element(id.quickMatchCancel, in: app, matching: .button)
+        XCTAssertFalse(rapid.isEnabled)
+        XCTAssertFalse(nine.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(searching.exists, "Return must not withdraw the search.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { !recap.exists })
+        element(id.screenHome, in: app)
+    }
+
+    func testMacHomeNewGameAndPreferredSettings() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let arguments = [
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
+        ]
+        func openAndCloseNewGame(in app: XCUIApplication, screenshot: String) {
+            element(id.homeGame(Contract.screenshotNextGameID), in: app)
+            let window = mainWindow(app)
+            // Keep a board's hover tooltip out of the screenshot after relaunch.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.64)).hover()
+            let newGame = macHomeControl("New Game", identifier: id.homeNewGame, in: app)
+            XCTAssertTrue(window.frame.contains(newGame.frame))
+            keepWindowScreenshots(screenshot, in: app)
+
+            // Catalyst can report a hosted toolbar button as unhittable.
+            // Click the control and verify the composer itself at both widths.
+            click(newGame, name: "New Game")
+            let quickMatch = element(id.quickMatchRecap, in: app)
+            click(macNewGameClose(in: app), name: "Close New Game")
+            XCTAssertTrue(pollUntil(timeout: 10) { !quickMatch.exists })
+        }
+
+        // Restoring a narrow frame while the wider Home appeared could
+        // leave three empty toolbar slots above a fully populated board list.
+        let narrow = launchMac(arguments, size: CGSize(width: 900, height: 600))
+        openAndCloseNewGame(in: narrow, screenshot: "Home – Before relaunch at 900 × 600")
+        narrow.terminate()
+
+        let app = launchMac(arguments, size: CGSize(width: 1200, height: 760))
+        openAndCloseNewGame(in: app, screenshot: "Home – Correspondence and history")
+        tap(id.homePreferredSettings, in: app)
+        let edit = macPreferredSettingMenuItem(id.homePreferredSettingsEdit, title: "Edit Preferred Settings", in: app)
+        edit.click()
+        let done = element(id.preferredSettingsDone, in: app, matching: .button)
+        func opponentButton(_ index: Int) -> XCUIElement {
+            app.buttons.matching(NSPredicate(
+                format: "identifier == %@ AND (label BEGINSWITH %@ OR title BEGINSWITH %@)",
+                id.preferredSetting(index), "Select your opponent", "Select your opponent"
+            )).firstMatch
+        }
+        let first = opponentButton(0)
+        let second = opponentButton(1)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) {
+            first.exists && second.exists && first.isHittable && second.isHittable
+        }, "Both saved setups should be usable before scrolling.")
+        XCTAssertLessThan(first.frame.maxX, second.frame.minX)
+        XCTAssertEqual(first.frame.midY, second.frame.midY, accuracy: 1)
+        XCTAssertTrue((first.value as? String)?.contains("Live 9×9") == true)
+        XCTAssertTrue((second.value as? String)?.contains("Correspondence 19×19") == true)
+        XCTAssertLessThan(max(first.frame.maxY, second.frame.maxY), done.frame.minY)
+        keepWindowScreenshots("Preferred Settings – actions above the footer", in: app)
+    }
+
+    private func macPreferredSettingMenuItem(_ identifier: String, title: String, in app: XCUIApplication,
+                                            file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@ OR value BEGINSWITH %@",
+            identifier, title, title, title
+        )).firstMatch
+        if !item.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Preferred Settings – missing \(title)"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            XCTFail("Expected \(title) in Preferred Settings.", file: file, line: line)
+        }
+        return item
+    }
+
+    private func closeMacDemo(in app: XCUIApplication) {
+        goBack(in: app)
+    }
+
+    func testMacDemoTravelsWithItsBoardAndReturnsToHome() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.themeAccessLaunchArgument, "free",
+            Contract.demoGameLaunchArgument, "frostPine",
+        ], size: CGSize(width: 1200, height: 760), screen: id.screenDemoGame)
+        let window = mainWindow(app)
+        let board = element(id.demoBoard, in: app)
+        let picker = element(id.demoTray, in: app)
+        let caption = element(id.demoCaption, in: app)
+        let submit = element(id.demoSubmit, in: app)
+        let clock = element("game.clock.black", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) {
+            clock.frame.maxX <= board.frame.minX && board.frame.maxX <= picker.frame.minX
+        })
+        XCTAssertTrue(caption.label.contains("Your theme stays Classic"))
+        XCTAssertEqual(board.value as? String, "move 10, black to play")
+        XCTAssertFalse(submit.isEnabled)
+        keepWindowScreenshots("Demo – Trial theme", in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        element("game.mac.toolbarClocks", in: app)
+        XCTAssertGreaterThanOrEqual(board.frame.width, 399)
+        XCTAssertLessThanOrEqual(board.frame.maxX, picker.frame.minX)
+        XCTAssertTrue(submit.isEnabled)
+        keepWindowScreenshots("Demo – A pending stone at minimum size", in: app)
+        click(submit, name: "Submit")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 11, white to play" })
+        click(macToolbarItem("Undo", identifier: id.demoUndo, in: window), name: "Undo")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 10, black to play" })
+        click(macToolbarItem("Clear the board", identifier: id.demoClear, in: window), name: "Clear local board")
+        XCTAssertTrue(pollUntil(timeout: 5) { board.value as? String == "move 0, black to play" })
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !board.exists })
+        element(id.screenHome, in: app)
+    }
+
+    // Catalyst includes the label in the switch's frame. Click the trailing control.
+    private func clickMacSettingsSwitch(_ toggle: XCUIElement) {
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+    }
+
+    func testMacNotificationChoicesSurviveTurningNotificationsOffAndBackOn() {
+        typealias Contract = SurroundUITestContract
+        let app = launchApp(additionalLaunchArguments: [Contract.themeAccessLaunchArgument, "supporter"])
+        element(Contract.AccessibilityID.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        let master = element("settings.mac.notifications.enabled", in: app)
+        let turn = element("settings.mac.notifications.turn", in: app)
+
+        func checkNotifications(enabled: Bool, myTurn: Bool, line: UInt = #line) {
+            XCTAssertTrue(pollUntil(timeout: 5) {
+                master.isEnabled && String(describing: master.value ?? "") == (enabled ? "1" : "0")
+                    && turn.isEnabled == enabled && String(describing: turn.value ?? "") == (myTurn ? "1" : "0")
+            }, "Expected notifications enabled = \(enabled), My turn = \(myTurn)", line: line)
+        }
+
+        checkNotifications(enabled: false, myTurn: true)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: true, myTurn: true)
+        clickMacSettingsSwitch(turn)
+        checkNotifications(enabled: true, myTurn: false)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: false, myTurn: false)
+        selectMacSettingsTab("Gameplay", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        checkNotifications(enabled: false, myTurn: false)
+        clickMacSettingsSwitch(master)
+        checkNotifications(enabled: true, myTurn: false)
+        let proof = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+        proof.name = "Mac Settings – My turn stays off"
+        proof.lifetime = .keepAlways
+        add(proof)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
+    }
+
+    func testMacDeniedNotificationPermissionLeavesTheSwitchOff() {
+        typealias Contract = SurroundUITestContract
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.themeAccessLaunchArgument, "supporter", Contract.denyMacNotifications,
+        ])
+        element(Contract.AccessibilityID.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        let master = element("settings.mac.notifications.enabled", in: app)
+        let turn = element("settings.mac.notifications.turn", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { master.isEnabled })
+        XCTAssertFalse(turn.isEnabled)
+        clickMacSettingsSwitch(master)
+        element("settings.mac.notifications.denied", in: app)
+        element("settings.mac.notifications.system", in: app)
+        XCTAssertFalse(master.isEnabled)
+        XCTAssertEqual(String(describing: master.value ?? ""), "0")
+        XCTAssertFalse(turn.isEnabled)
+        let proof = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+        proof.name = "Mac Settings – Notifications denied"
+        proof.lifetime = .keepAlways
+        add(proof)
+        selectMacSettingsTab("Gameplay", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        element("settings.mac.notifications.denied", in: app)
+        XCTAssertEqual(String(describing: master.value ?? ""), "0")
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { !settings.exists })
+    }
+
+    func testMacSettingsCanOpenADemoAfterTheLastMainWindowCloses() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        // Catalyst also lists an unnamed window containing the same
+        // accessibility elements. Count only actual scene windows.
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = scenes.containing(.any, identifier: id.screenHome)
+        XCTAssertTrue(pollUntil(timeout: 10) { home.count == 1 && home.firstMatch.title == "Home" })
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        macCommand("Window", "Home", in: app).click()
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 0 && settings.exists })
+
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 12) { demo.count == 1 && settings.exists })
+        XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists)
+        let board = element(id.demoBoard, in: app)
+        board.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let submit = element(id.demoSubmit, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.isEnabled })
+        let next = "Next Game That Needs You"
+        XCTAssertFalse(macCommand("Go", next, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertFalse(macCommand("Go", "Previous Game That Needs You", in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        app.typeKey("1", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 5) { submit.exists && submit.isEnabled })
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 8) { home.count == 1 && demo.count == 0 && settings.exists })
+        XCTAssertTrue(macCommand("Go", next, in: app).isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.homeStatesLaunchArgument], size: CGSize(width: 1180, height: 760))
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let first = scenes.containing(.any, identifier: id.gameDetail(Contract.fixtureGameID))
+        app.typeKey(.tab, modifierFlags: [.control])
+        XCTAssertTrue(first.firstMatch.exists(within: 5))
+        openMacSettings(in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+
+        app.typeKey("n", modifierFlags: [.shift, .command])
+        element(id.homeGame(Contract.fixtureGameID), in: app)
+        openMacSettings(in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        element(id.screenDemoGame, in: app)
+        let demo = scenes.containing(.any, identifier: id.demoBoard)
+        XCTAssertTrue(pollUntil(timeout: 8) { demo.count == 1 && first.count == 1 },
+                      "The demo must open alongside the original game.")
+        closeMacDemo(in: app)
+        app.typeKey("2", modifierFlags: [.command])
+        element(id.screenPublicGames, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { first.count == 1 },
+                      "The first window must still be on its original game.")
+    }
+
+    func testMacSettingsWindow() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+        ])
+        element(id.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        element("settings.mac.general", in: app)
+        func capture(_ tab: String) {
+            let image = XCTAttachment(screenshot: settings.screenshot(), quality: .original)
+            image.name = "Mac Settings – \(tab)"
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        selectMacSettingsTab("Appearance", in: app)
+        // Another ⌘, should return to the existing pane, without creating a
+        // second Settings scene or resetting the selected tab to General.
+        openMacSettings(in: app)
+        element("settings.mac.appearance", in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        capture("Appearance")
+        click(element(id.themeAllThemes, in: app), name: "All Themes")
+        let themes = element(id.screenAllThemes, in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !themes.exists })
+        element("settings.mac.appearance", in: app)
+        selectMacSettingsTab("Notifications", in: app)
+        selectMacSettingsTab("Account", in: app)
+        selectMacSettingsTab("Gameplay", in: app)
+        capture("Gameplay")
+        let coordinates = element("settings.mac.coordinates", in: app)
+        func isOn(_ control: XCUIElement) -> Bool {
+            guard let value = control.value else { return false }
+            return String(describing: value) == "1"
+        }
+        clickMacSettingsSwitch(coordinates)
+        XCTAssertTrue(pollUntil(timeout: 5) { isOn(coordinates) },
+                      "The switch must update before leaving Gameplay.")
+        click(element(id.settingsTryDemo, in: app), name: "Try It in a Demo Game")
+        element(id.screenDemoGame, in: app)
+        let board = element(id.demoBoard, in: app)
+        XCTAssertTrue(isOn(element(id.demoSetting("coordinates"), in: app)))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: id.demoSetting("haptics")).firstMatch.exists)
+        XCTAssertFalse(settings.descendants(matching: .any).matching(identifier: id.demoBoard).firstMatch.exists,
+                       "Settings hands the demo to the main window.")
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !board.exists })
+        element(id.screenHome, in: app)
+    }
+
+    func testMacLiveClockPrecedesTheLapsedThemeAndItsPurchaseOptions() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([
+            Contract.homeStatesLaunchArgument,
+            Contract.themeAccessLaunchArgument, "lapsed:frostPine",
+        ], size: CGSize(width: 1040, height: 700))
+        let live = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        let notice = element(id.themeLapseCard, in: app)
+        XCTAssertLessThanOrEqual(live.frame.maxY, notice.frame.minY)
+        keepWindowScreenshots("Home – the live clock above the expired tier", in: app)
+        click(element(id.themeLapseDetails, in: app), name: "View Frost & Pine")
+        element(id.screenThemePage, in: app)
+        element(id.themeBuy, in: app)
+        element(id.themeTryDemo, in: app)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !notice.exists && live.exists })
+    }
+
+    func testMacOwnedThemeShowsTheActualSavedChoice() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.themeAccessLaunchArgument, "owns:frostPine",
+            Contract.themeLaunchArgument, "rakedGarden",
+            Contract.themePageLaunchArgument, "frostPine",
+            Contract.catalystWindowSizeLaunchArgument, "1180x760",
+        ])
+        element(id.screenThemePage, in: app)
+        let holding = element(id.themeHolding, in: app)
+        let saved = element(id.themeSavedSelection, in: app)
+        XCTAssertTrue(holding.label.contains("Frost & Pine"))
+        XCTAssertTrue(saved.label.contains("Raked Garden") || (saved.value as? String) == "Raked Garden")
+        XCTAssertFalse(app.buttons[id.themeBuy].exists)
+        keepWindowScreenshots("Owned theme – the saved game theme can differ", in: app)
+    }
+
+    func testMacStoreMenuKeepsOneFooterAcrossPages() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([Contract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 1200, height: 760))
+        let surround = app.menuBars.menuBarItems["Surround"].firstMatch
+        surround.click()
+        XCTAssertTrue(surround.menuItems["Restore Purchases"].firstMatch.exists(within: 5))
+        let support = surround.menuItems["Support Surround…"].firstMatch
+        XCTAssertTrue(support.isEnabled)
+        support.click()
+        let page = element(id.screenSupporter, in: app)
+        let done = element(id.themeSheetDone, in: app)
+        let restore = element(id.themeRestore, in: app)
+        let manage = element(id.supporterManage, in: app)
+        XCTAssertEqual(restore.frame.midY, done.frame.midY, accuracy: 2)
+        XCTAssertEqual(manage.frame.midY, done.frame.midY, accuracy: 2)
+        let buttonPosition = done.frame
+        for tier in 1...4 { element(id.supporterTier(String(tier)), in: app) }
+        keepWindowScreenshots("Support – Included benefits and tiers", in: app)
+        click(element(id.supporterAllThemes, in: app), name: "Single themes")
+        element(id.screenAllThemes, in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !manage.exists })
+        XCTAssertEqual(done.frame.minY, buttonPosition.minY, accuracy: 1)
+        XCTAssertEqual(restore.frame.midY, done.frame.midY, accuracy: 2)
+        keepWindowScreenshots("Support – Themes one level in", in: app)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !done.exists && !page.exists })
+        surround.click()
+        let themes = surround.menuItems["Themes…"].firstMatch
+        XCTAssertTrue(themes.exists(within: 5))
+        themes.click()
+        element(id.screenAllThemes, in: app)
+        click(element(id.themeBecomeSupporter, in: app), name: "See tiers")
+        XCTAssertTrue(manage.exists(within: 5))
+        XCTAssertFalse(app.buttons[id.supporterAllThemes].exists)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 5) { !done.exists })
+    }
+
+    func testMacHomeThemeTrialReturnsToHome() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        // Start at minimum size too. Catalyst lays the toolbar out before
+        // restoring window geometry, which can lose custom toolbar items.
+        let app = launchMac([SurroundUITestContract.themeAccessLaunchArgument, "free"],
+                            size: CGSize(width: 900, height: 600))
+        let themes = macHomeControl("Themes", identifier: id.homeThemes, in: app)
+        click(themes, name: "Themes")
+        let browser = element(id.screenAllThemes, in: app)
+        // Click the previews themselves. A tile can remain visible to
+        // accessibility while ignoring pointer clicks on its artwork.
+        let studio = element(id.themeOption("surroundStudio"), in: app)
+        let classic = element(id.themeOption("standard"), in: app)
+        click(studio, name: "Surround Studio")
+        XCTAssertTrue(pollUntil(timeout: 5) { studio.isSelected })
+        click(classic, name: "Classic")
+        XCTAssertTrue(pollUntil(timeout: 5) { classic.isSelected })
+        tryFrostAndPineDemo(in: app, browser: browser)
+        XCTAssertFalse(browser.exists, "Dismissing the trial must leave the theme browser closed.")
+        XCTAssertTrue(pollUntil(timeout: 10) { self.mainWindow(app).title == "Home" })
+        // Opening a fresh sheet proves Home is usable and the browser starts
+        // on its root with the original theme still selected.
+        click(themes, name: "Reopen Themes")
+        XCTAssertTrue(browser.exists(within: 10))
+        XCTAssertTrue(element(id.themeOption("standard"), in: app).isSelected)
+        click(element(id.themeSheetDone, in: app), name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !browser.exists })
+    }
+
+    func testMacSettingsThemeTrialAndReopen() {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.themeAccessLaunchArgument, "free",
+        ])
+        element(id.screenHome, in: app)
+        let settings = openMacSettings(in: app)
+        selectMacSettingsTab("Appearance", in: app)
+        tryFrostAndPineDemo(in: app)
+
+        // Bring Settings back from behind the main window. Close the scene
+        // and request a fresh one as soon as the old window disappears.
+        openMacSettings(in: app)
+        element("settings.mac.appearance", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !settings.exists })
+        openMacSettings(in: app)
+        XCTAssertEqual(app.windows.matching(NSPredicate(format: "title == %@", "Settings")).count, 1)
+        selectMacSettingsTab("Appearance", in: app)
+        XCTAssertTrue(element(id.themeOption("standard"), in: app).isSelected)
+        XCTAssertEqual(element(id.themeOption("frostPine"), in: app).value as? String, "Locked")
+    }
+
+    @discardableResult
+    private func openMacTrialPage(in app: XCUIApplication, browser: XCUIElement?) -> XCUIElement {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let frost: XCUIElement
+        if let browser {
+            // Options also has a preview with the same identifier under the browser.
+            frost = browser.descendants(matching: .button).matching(identifier: id.themeOption("frostPine")).firstMatch
+            XCTAssertTrue(frost.exists(within: 6))
+            // Debug-only themes may fill several rows above More themes.
+            for _ in 0..<6 where !browser.frame.contains(frost.frame) || frost.frame.isEmpty {
+                browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                    .scroll(byDeltaX: 0, deltaY: -200)
+            }
+            XCTAssertTrue(browser.frame.contains(frost.frame))
+        } else {
+            frost = element(id.themeOption("frostPine"), in: app)
+        }
+        // All Themes includes the offline product price. The smaller
+        // Settings grid gives just the entitlement.
+        XCTAssertEqual(frost.value as? String, browser == nil ? "Locked" : "Locked, $2.99")
+        click(frost, name: "Frost & Pine")
+        return element(id.screenThemePage, in: app)
+    }
+
+    private func tryFrostAndPineDemo(in app: XCUIApplication, browser: XCUIElement? = nil) {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let page = openMacTrialPage(in: app, browser: browser)
+        element(id.themeSheetDone, in: app)
+        click(element(id.themeTryDemo, in: app), name: "Try Frost & Pine")
+        let demo = element(id.screenDemoGame, in: app)
+        XCTAssertFalse(page.exists, "The theme sheet closes before handing off the demo.")
+        XCTAssertEqual(element(id.demoCaption, in: app).label,
+                       "Trying Frost & Pine. Your theme stays Classic until you unlock it.")
+        XCTAssertEqual(element(id.demoTheme("frostPine"), in: app).value as? String, "Locked, Showing now")
+        closeMacDemo(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !demo.exists })
+        element(id.screenHome, in: app)
+    }
+
+    private func checkMacMenus(in app: XCUIApplication) {
+        let surround = app.menuBars.menuBarItems["Surround"].firstMatch
+        XCTAssertTrue(surround.exists(within: 10))
+        surround.click()
+        XCTAssertTrue(surround.menuItems["About Surround"].firstMatch.exists(within: 5))
+        XCTAssertTrue(surround.menuItems["Settings…"].firstMatch.exists)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        // Catalyst populates tab actions when each menu opens.
+        for (menuName, removed) in [
+            ("File", ["Duplicate", "Move…", "Rename…", "Export As…"]),
+            ("View", ["Show Tab Bar", "Show All Tabs"]),
+        ] {
+            let menu = app.menuBars.menuBarItems[menuName].firstMatch
+            XCTAssertTrue(menu.exists(within: 5))
+            menu.click()
+            XCTAssertTrue(menu.menuItems.firstMatch.exists(within: 5))
+            for name in removed {
+                XCTAssertFalse(menu.menuItems[name].firstMatch.exists, "\(menuName) still has \(name).")
+            }
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        }
+
+        let help = app.menuBars.menuBarItems["Help"].firstMatch
+        XCTAssertTrue(help.exists(within: 10))
+        help.click()
+        for name in ["Surround Help", "Keyboard Shortcuts", "Demo Game", "Contact Support", "Thanks To", "Terms of Use",
+                     "Privacy Policy", "Write a Review…", "Support OGS…"] {
+            XCTAssertTrue(help.menuItems[name].firstMatch.exists, "Help should offer \(name).")
+        }
+        // Exercise a local destination without invoking any external links.
+        help.menuItems["Thanks To"].firstMatch.click()
+        let thanks = element("help.thanks", in: app)
+        click(app.buttons["Done"].firstMatch, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !thanks.exists })
+        macCommand("Help", "Keyboard Shortcuts", in: app).click()
+        let guide = element("help.shortcuts", in: app)
+        element("help.shortcuts.coordinate", in: app)
+        element("help.shortcuts.submit", in: app)
+        element("help.shortcuts.scoring.review", in: app)
+        element("help.shortcuts.scoring.send", in: app)
+        keepWindowScreenshots("Keyboard Shortcuts", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { !guide.exists })
+    }
+    #endif
+
     func testTopLevelNavigation() throws {
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom == .phone,
@@ -1331,11 +4380,21 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.home.rawValue,
         ])
 
+        func visit(_ identifier: String) {
+            #if targetEnvironment(macCatalyst)
+            selectSidebarEntry(identifier, in: app)
+            #else
+            if identifier == SurroundUITestContract.AccessibilityID.navigationBrowser
+                || identifier == SurroundUITestContract.AccessibilityID.navigationProfile {
+                selectMainNavigation(identifier, in: app)
+            } else {
+                tap(identifier, in: app)
+            }
+            #endif
+        }
+
         #if !targetEnvironment(macCatalyst)
         let usesIPadAccountSheets = UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        let usesIPadAccountSheets = false
-        #endif
         func dismissAccountSheetReturningToMessages() {
             let done = element("account.sheet.done", in: app, matching: .button)
             tap(done, description: "Dismiss the account sheet to return to Messages", in: app)
@@ -1347,19 +4406,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             XCTAssertTrue(waitUntilHittable(messages, timeout: 10),
                           "Dismissing the account sheet must retain the selected Messages destination.")
         }
+        #endif
 
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationPublicGames, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationPublicGames)
         element(SurroundUITestContract.AccessibilityID.screenPublicGames, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationMessages, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationMessages)
         element(SurroundUITestContract.AccessibilityID.screenMessages, in: app)
 
-        selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationProfile, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationProfile)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
+        #if targetEnvironment(macCatalyst)
+        for removed in [SurroundUITestContract.AccessibilityID.navigationSettings,
+                        SurroundUITestContract.AccessibilityID.navigationAbout] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: removed).firstMatch.exists)
+        }
+        checkMacMenus(in: app)
+        element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
+        #else
         if usesIPadAccountSheets { dismissAccountSheetReturningToMessages() }
-
         selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationSettings, in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
         if usesIPadAccountSheets { dismissAccountSheetReturningToMessages() }
@@ -1377,11 +4444,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(reviewLink, description: "Write a Review", in: app)
         // The offline root discards URL actions; this must remain in the app.
         XCTAssertTrue(about.exists)
+        #endif
 
-        selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationBrowser, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationBrowser)
         element(SurroundUITestContract.AccessibilityID.screenBrowser, in: app)
 
-        tap(SurroundUITestContract.AccessibilityID.navigationHome, in: app)
+        visit(SurroundUITestContract.AccessibilityID.navigationHome)
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
     }
 
@@ -1448,7 +4516,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     func testQuickMatchMultiselectionAndAdvancedPreferences() {
-        let app = launchApp()
+        let app = launchApp(orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         tap(
             SurroundUITestContract.AccessibilityID.homeNewGame,
             in: app,
@@ -1731,6 +4799,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.AccessibilityID.quickMatchRecap,
             in: app
         )
+
+        #if !targetEnvironment(macCatalyst)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let id = SurroundUITestContract.AccessibilityID.self
+            let viewport = element(id.quickMatchScroll, in: app, matching: .scrollView)
+            if viewport.frame.width >= 760 {
+                let board = element(id.quickMatchBoardSize(13), in: app)
+                let speed = element(id.quickMatchSpeedTab("correspondence"), in: app, matching: .button)
+                XCTAssertTrue(board.isHittable && speed.isHittable,
+                              "On a wide landscape phone, board size and game speed should both be reachable before scrolling.")
+                keepScreenshot("Quick Match – landscape board and speed choices", in: app)
+            }
+        }
+        #endif
 
         tap(
             SurroundUITestContract.AccessibilityID.quickMatchBoardSize(13),
@@ -2090,7 +5172,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
     private func openFixtureGameFromHome(in app: XCUIApplication) {
         let gameID = SurroundUITestContract.fixtureGameID
+        #if targetEnvironment(macCatalyst)
+        let game = element(SurroundUITestContract.AccessibilityID.homeGame(gameID), in: app, matching: .button)
+        click(game, name: "Open game")
+        #else
         tap(SurroundUITestContract.AccessibilityID.homeGamePlayerInfo(gameID), in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
         element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
     }
@@ -2099,6 +5186,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         if chatInputHasKeyboardFocus(in: app) {
             dismissSoftwareKeyboardIfNeeded(in: app)
         }
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app)
+        #else
         // The in-game control's base form shares the label iOS 18 gives Back.
         let backs = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
@@ -2113,6 +5203,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                        "Expected the game's visible Back control.")
         guard let back else { return }
         tap(back, description: "Return to Home", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
         element(SurroundUITestContract.AccessibilityID.homeGamePlayerInfo(
             SurroundUITestContract.fixtureGameID
@@ -2127,9 +5218,12 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = launchApp()
         let chat = app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog]
         openFixtureGameFromHome(in: app)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(chat.exists(within: 10), "Chat starts open on the Mac.")
+        #else
         XCTAssertFalse(chat.exists, "Chat starts closed without a saved choice.")
-
         openGameChat(in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameChatLog, in: app)
         returnHomeFromFixtureGame(in: app)
         openFixtureGameFromHome(in: app)
@@ -2239,20 +5333,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.liveGameBannerNavigationLaunchArgument,
         ], orientation: .portrait)
         let gameIDs = SurroundUITestContract.liveBannerCorrespondenceGameIDs
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        let firstGame = macHomeRowButton(SurroundUITestContract.AccessibilityID.homeGame(gameIDs[0]), in: app)
+        click(firstGame, name: "Open the first correspondence game")
+        #else
         let firstGame = elementAfterScrolling(SurroundUITestContract.AccessibilityID.homeGame(gameIDs[0]), in: app)
         scrollIntoTappableArea(firstGame, in: app)
         tap(firstGame, description: "Open the first correspondence game", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameIDs[0]), in: app)
         let carousel = app.descendants(matching: .any)
             .matching(identifier: SurroundUITestContract.AccessibilityID.gameActiveGamesCarousel).firstMatch
         XCTAssertFalse(carousel.exists, "Game thumbnails must not occupy the game screen by default.")
 
-        // The control here is the chip for the live game on your move, whose
-        // tap would switch to it: a touch and hold opens the popover.
         func openActiveGames() {
-            let identifier = SurroundUITestContract.AccessibilityID
-                .gameActiveGamesButton
-            #if !targetEnvironment(macCatalyst)
+            let identifier = SurroundUITestContract.AccessibilityID.gameActiveGamesButton
+            #if targetEnvironment(macCatalyst)
+            // Catalyst can expose the native item by its live game's label alone.
+            let control = macToolbarItem("OrbitFox, your move", identifier: identifier, in: mainWindow(app))
+            click(control, name: "Active games")
+            #else
             if UIDevice.current.userInterfaceIdiom == .pad {
                 XCTAssertFalse(
                     app.toolbars.buttons.matching(identifier: identifier)
@@ -2286,8 +5387,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     )
                 }
             }
-            #endif
+            // On touch screens a tap switches games and a hold opens the list.
             openGameControlPopover(in: app)
+            #endif
         }
 
         openActiveGames()
@@ -3074,6 +6176,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
 
         func backToHome() {
+            #if targetEnvironment(macCatalyst)
+            goBack(in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { self.mainWindow(app).title == "Home" })
+            #else
             // iOS 18 exposes the destination title; newer UIKit uses BackButton.
             // Trailing toolbar controls can overflow, so match Back directly,
             // never the in-game control's base form, which shares the label.
@@ -3089,6 +6195,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             // Identify Home by its navigation bar and screen, even when its
             // New game button is scrolled offscreen after returning from history.
             XCTAssertTrue(app.navigationBars["Active games"].exists(within: 10))
+            #endif
             element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
             XCTAssertFalse(app.descendants(matching: .any)
                 .matching(identifier: SurroundUITestContract.AccessibilityID.screenGameHistory)
@@ -3452,19 +6559,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
-    /// A Home-to-Home link reuses Game Detail and its Analyze bar. The
-    /// confirmation must not follow the bar to the next game's main line.
+    /// A Home link can reuse Game Detail or open another window to keep
+    /// the study. The confirmation belongs only to the original branch.
     func testALinkReplacingHomesGameClosesDeleteBranch() throws {
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("This journey hands a link to the running app through iOS.")
         #else
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.widgetDeepLinkRoutingLaunchArgument,
+            SurroundUITestContract.sceneActivationLaunchArgument,
         ])
         let id = SurroundUITestContract.AccessibilityID.self
+        let source = try sessionToPreserve(in: app)
         openFixtureGameFromHome(in: app)
         setGameAnalyzing(true, in: app)
         let board = element(id.gameBoard, in: app)
+        waitForBoardToSettle(board)
         // A19 is empty in the first game.
         board.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.025)).tap()
         XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.hasPrefix("variation:") == true })
@@ -3474,13 +6584,24 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         let linked = SurroundUITestContract.widgetRoutingSecondGameID
         XCUIDevice.shared.system.open(URL(string: "surround://home/\(linked)")!)
-        XCTAssertTrue(pollUntil(timeout: 10) { !confirmation.exists },
-                      "Changing games closes the previous branch's confirmation.")
-        element(id.gameDetail(linked), in: app)
-        element(id.gameAnalyzeControlBar, in: app)
-        tap(id.gameAnalyzeActionsMenu, in: app)
-        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app).isEnabled,
-                       "The new game's current move cannot be deleted.")
+        try checkLinkedGame(linked, over: confirmation, preserving: source, in: app) { receiver in
+            let elements = receiver.descendants(matching: .any)
+            XCTAssertFalse(elements.matching(identifier: id.gameAnalyzeConfirmDelete).firstMatch.exists,
+                           "The original confirmation must never cover the linked game.")
+            if source != nil {
+                // A separate window starts in Play. A replacement keeps Analyze.
+                tap(gameAnalyzeControl(in: app, window: receiver), description: "Analyze the linked game", in: app)
+            }
+            let bar = elements.matching(identifier: id.gameAnalyzeControlBar).firstMatch
+            XCTAssertTrue(bar.exists(within: 10))
+            tap(elements.matching(identifier: id.gameAnalyzeActionsMenu).firstMatch,
+                description: "Analysis actions in the linked game", in: app)
+            let delete = analyzeMenuItem(id.gameAnalyzeDeleteBranch, catalystTitle: "Delete branch", in: app)
+            XCTAssertFalse(delete.isEnabled, "The new game's current move cannot be deleted.")
+            if source != nil {
+                dismissAnalyzeActionsMenu(containing: delete, in: app, restoring: [id.gameAnalyzeControlBar])
+            }
+        }
         #endif
     }
 
@@ -4175,6 +7296,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,
                 in: app
             )
+            #if targetEnvironment(macCatalyst)
+            XCTAssertTrue(chatLog.exists, "Opening Analysis keeps Chat visible.")
+            assertNotSelected(moveID, in: app)
+            let board = element(SurroundUITestContract.AccessibilityID.gameBoard, in: app)
+            let analyzedPosition = board.value as? String
+            XCTAssertNotNil(analyzedPosition)
+            keepWindowScreenshots("Game – Analysis with a conversation", in: app)
+            tapChatItem(moveID, in: app, matching: .button)
+            assertSelected(moveID, in: app)
+            XCTAssertNotEqual(board.value as? String, analyzedPosition)
+            XCTAssertTrue(analyzeControlBar.exists, "A preview keeps Analysis open.")
+            keepWindowScreenshots("Game – Preview a move from Chat", in: app)
+            click(element("game.chat.preview.return", in: app), name: "Return to Analysis")
+            assertNotSelected(moveID, in: app)
+            XCTAssertEqual(board.value as? String, analyzedPosition, "Dismissing the preview restores Analysis.")
+            #else
             XCTAssertFalse(app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog].exists,
                            "Analyze replaces the selected Chat preview")
 
@@ -4189,6 +7326,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 .completed,
                 "Selecting a chat preview should exit Analyze mode"
             )
+            #endif
         }
     }
 
@@ -4333,11 +7471,16 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         assertSelected(lineID, in: app)
         let plainChatLineBoardValue = draft.mainBoard.value as? String
         XCTAssertNotNil(plainChatLineBoardValue)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(plainChatLineBoardValue, draft.sharedSourceBoardValue,
+                       "A plain chat line has no position to override Analysis.")
+        #else
         XCTAssertEqual(
             plainChatLineBoardValue,
             "position:101:cq",
             "Expected a plain chat line to render the current-game fallback board."
         )
+        #endif
         assertVariationSharingDraftIsIntact(draft)
 
         tapChatItem(lineID, in: app, matching: .button)
@@ -4345,7 +7488,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(
             draft.mainBoard.value as? String,
             plainChatLineBoardValue,
-            "Expected plain-line deselection to preserve the fallback board."
+            "Deselecting a plain line must leave the board unchanged."
         )
         assertVariationSharingDraftIsIntact(draft)
 
@@ -4361,6 +7504,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         tapChatItem(moveID, in: app, matching: .button)
         assertNotSelected(moveID, in: app)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(draft.mainBoard.value as? String, draft.sharedSourceBoardValue,
+                       "Dismissing the chat preview must restore the Analysis position.")
+        #endif
         assertVariationSharingDraftIsIntact(draft)
     }
 
@@ -4369,13 +7516,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     ) {
         let app = draft.app
 
-        // Sharing opens Chat in place of Analyze. Returning to Analyze hides
-        // the composer; the draft must survive navigating there and back.
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+        assertVariationSharingDraftIsIntact(draft)
+        #else
+        // Returning to Analyze hides the composer on iPhone and iPad.
         setGameAnalyzing(true, in: app)
         XCTAssertFalse(
             app.textFields[SurroundUITestContract.AccessibilityID.gameChatInput].exists,
             "Expected Analyze to replace the sharing composer."
         )
+        #endif
         // tapAnalysisPosition verifies the exact Button's stable selection.
         tapAnalysisPosition(draft.selectedAnalysisPosition, in: app)
         let selectedAnalyzeBoardValue = draft.mainBoard.value as? String
@@ -4404,6 +7555,13 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let app = draft.app
 
         assertVariationSharingDraftIsIntact(draft)
+        #if !targetEnvironment(macCatalyst)
+        // In compact Chat, Show/Hide main board takes the place of Zen.
+        // Leave the draft intact while entering Zen from the live board.
+        let compactChat = app.buttons[SurroundUITestContract.AccessibilityID.gameChatBoardHide].exists
+            || app.buttons[SurroundUITestContract.AccessibilityID.gameChatBoardShow].exists
+        if compactChat { setGameChatVisible(false, in: app) }
+        #endif
         activateZenControl(
             SurroundUITestContract.AccessibilityID.gameZenEnter,
             in: app
@@ -4414,6 +7572,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app
         )
         #if !targetEnvironment(macCatalyst)
+        if compactChat { openGameChat(in: app) }
         _ = focusSharedVariationInput(in: app)
         let restoredPreview = draft.sharingPreview.frame
         let hierarchy = XCTAttachment(string: app.debugDescription)
@@ -4435,6 +7594,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(draft.sharingTitle.label, "Sharing variation")
         XCTAssertEqual(restoredPreview.width, 120, accuracy: 4)
         XCTAssertEqual(restoredPreview.height, 120, accuracy: 4)
+        // Focusing the restored composer covers the compact bottom bar.
+        // Expose Analysis again only after checking the focused preview.
+        if compactChat { dismissSoftwareKeyboardIfNeeded(in: app) }
         #else
         element(
             SurroundUITestContract.AccessibilityID.gameZenEnter,
@@ -4454,8 +7616,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     ) {
         let app = draft.app
 
-        // Sharing opened Chat in place of Analyze; return to pick another branch.
-        // Leaving Zen focused the composer again, and leaving Chat ends that.
+        // Return to Analyze if sharing replaced it with Chat.
         setGameAnalyzing(true, in: app)
         // The Analyze part left the shared branch selected, and Zen keeps it.
         assertSelected(draft.selectedAnalysisPosition, in: app)
@@ -4537,43 +7698,40 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    private var homeConditionalLaunchArguments: [String] {
+        [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.home.rawValue,
+        ]
+    }
+
     func testHomeBoardsStayAlignedWithConditionalMoveButtons() throws {
         try XCTSkipIf(
             UIDevice.current.userInterfaceIdiom == .phone,
             "Full Home game cards require the regular-width iPad or Mac layout."
         )
-
-        var launchArguments = [
-            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
-            SurroundUITestContract.compatibilitySceneLaunchArgument,
-            SurroundUITestContract.CompatibilityScene.home.rawValue,
-            SurroundUITestContract.homeBoardAlignmentLaunchArgument,
-        ]
+        var arguments = homeConditionalLaunchArguments + [SurroundUITestContract.homeBoardAlignmentLaunchArgument]
         #if targetEnvironment(macCatalyst)
-        launchArguments += [
-            SurroundUITestContract.catalystWindowSizeLaunchArgument,
-            "1440x760",
-        ]
-        let idiom = "catalyst"
-        #else
-        let idiom = "ipad"
+        // Request room for both rows. macOS can limit the height to the visible desktop.
+        arguments += [SurroundUITestContract.catalystWindowSizeLaunchArgument, "1440x840"]
         #endif
-        let app = launchApp(
-            additionalLaunchArguments: launchArguments,
-            orientation: .landscapeRight
-        )
+        let app = launchApp(additionalLaunchArguments: arguments, orientation: .landscapeRight)
 
         let topPlanGameID = SurroundUITestContract.screenshotPrimaryGameID
         let bottomPlanGameID =
             SurroundUITestContract.homeHistoryRetryFixtureGameID
         let noPlanGameID =
             SurroundUITestContract.conditionalMovesFixtureGameID
-        let topBoard = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID.homeGame(topPlanGameID),
-            in: app,
-            matching: .button
-        )
+        let topBoardID = SurroundUITestContract.AccessibilityID.homeGame(topPlanGameID)
+        #if targetEnvironment(macCatalyst)
+        // Wait for sizing to finish before checking the actual board and button frames.
+        element(SurroundUITestContract.AccessibilityID.catalystWindowGeometry, in: app)
+        let topBoard = element(topBoardID, in: app, matching: .button)
+        #else
+        let topBoard = elementAfterScrolling(topBoardID, in: app, matching: .button)
         scrollIntoTappableArea(topBoard, in: app)
+        #endif
         let bottomBoard = element(
             SurroundUITestContract.AccessibilityID.homeGame(bottomPlanGameID),
             in: app,
@@ -4600,16 +7758,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let topBoardFrame = topBoard.frame
         let bottomBoardFrame = bottomBoard.frame
         let noPlanBoardFrame = noPlanBoard.frame
+        #if targetEnvironment(macCatalyst)
+        // This fixture fits in the Mac window. XCTest can report visible
+        // boards as unhittable and cannot swipe the whole application.
+        let windowFrame = mainWindow(app).frame
+        for frame in [topBoardFrame, bottomBoardFrame, noPlanBoardFrame, topPlanButton.frame, bottomPlanButton.frame] {
+            XCTAssertTrue(windowFrame.contains(frame), "Expected \(frame) inside the Home window \(windowFrame).")
+        }
+        #endif
         XCTAssertLessThan(
             topBoardFrame.maxX,
             bottomBoardFrame.minX,
             "The two planned games must occupy neighboring grid columns."
         )
+        #if targetEnvironment(macCatalyst)
+        XCTAssertGreaterThanOrEqual(topBoardFrame.width, 266, "Large boards keep detailed stones.")
+        #else
         XCTAssertGreaterThan(
             topBoardFrame.width,
             250,
             "The alignment regression must exercise full-size game cards."
         )
+        #endif
         XCTAssertEqual(topBoardFrame.minY, bottomBoardFrame.minY, accuracy: 1)
         XCTAssertEqual(topBoardFrame.maxY, bottomBoardFrame.maxY, accuracy: 1)
         XCTAssertEqual(
@@ -4657,25 +7827,28 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                 "The no-plan game must wrap below the planned games."
             )
         }
-        // Large tiles put the user's clock below the board whichever color
-        // they play, and the plan button rides in that chip.
+        // Planned moves sit below the board whichever color the user plays.
         XCTAssertGreaterThan(
             topPlanButton.frame.midY,
             topBoardFrame.maxY,
-            "The Black user's conditional-plan button must sit in their chip below the board."
+            "The Black user's conditional-plan button must sit below the board."
         )
         XCTAssertGreaterThan(
             bottomPlanButton.frame.midY,
             bottomBoardFrame.maxY,
-            "The White user's conditional-plan button must sit in their chip below the board."
+            "The White user's conditional-plan button must sit below the board."
         )
         XCTAssertEqual(
             topPlanButton.frame.midY,
             bottomPlanButton.frame.midY,
             accuracy: 1,
-            "Neighboring tiles keep their chips level."
+            "Neighboring tiles keep their plan buttons level."
         )
-        keepScreenshot("home-board-alignment-\(idiom)", in: app)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – planned moves at 1440 × 840", in: app)
+        #else
+        keepScreenshot("home-board-alignment-ipad", in: app)
+        #endif
 
         XCTAssertFalse(
             app.descendants(matching: .button)
@@ -4688,8 +7861,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
     }
 
-    /// New game's star opens the saved setups: each one starts a challenge
-    /// with the same actions as its card, and the last item opens the editor.
+    /// New game's menu opens saved setups. Each one starts a challenge with
+    /// the same actions as its card, and the last item opens the editor.
     func testPreferredSettingsMenuStartsFromSavedSetups() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -4697,20 +7870,36 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.home.rawValue,
         ])
         func menuItem(_ identifier: String, label: String) -> XCUIElement {
-            app.buttons.matching(NSPredicate(
+            #if targetEnvironment(macCatalyst)
+            return macPreferredSettingMenuItem(identifier, title: label, in: app)
+            #else
+            return app.buttons.matching(NSPredicate(
                 format: "identifier == %@ OR label BEGINSWITH %@", identifier, label
             )).firstMatch
+            #endif
         }
 
         tap(SurroundUITestContract.AccessibilityID.homePreferredSettings, in: app)
         let setup = menuItem(SurroundUITestContract.AccessibilityID.homePreferredSetting(0), label: "9×9")
         XCTAssertTrue(setup.exists(within: 10), "The menu lists the saved setups.")
+        #if targetEnvironment(macCatalyst)
+        setup.hover()
+        XCTAssertTrue(app.menuItems["Create open challenge"].firstMatch.exists(within: 10))
+        let chooseOpponent = app.menuItems["Select your opponent…"].firstMatch
+        XCTAssertTrue(chooseOpponent.exists(within: 10))
+        chooseOpponent.click()
+        #else
         tap(setup, description: "Open the first saved setup", in: app)
         XCTAssertTrue(app.buttons["Create open challenge"].firstMatch.exists(within: 10))
         let chooseOpponent = app.buttons["Select your opponent…"].firstMatch
         XCTAssertTrue(chooseOpponent.exists(within: 10))
         tap(chooseOpponent, description: "Choose an opponent for the saved setup", in: app)
+        #endif
         let picker = element(SurroundUITestContract.AccessibilityID.screenOpponentPicker, in: app)
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – preferred settings opponent picker", in: app)
+        goBack(in: app)
+        #else
         keepScreenshot("home-preferred-settings-picker", in: app)
         let pickerNavigationBar = app.navigationBars["Select your opponent"].firstMatch
         XCTAssertTrue(pickerNavigationBar.exists(within: 10))
@@ -4721,18 +7910,27 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "BackButton", "Active games", "Back"
         )).firstMatch
         tap(back, description: "Return to Home without choosing", in: app)
+        #endif
         let pickerDismissed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: picker
         )
         XCTAssertEqual(waitWithFinalCheck(for: [pickerDismissed], timeout: 10), .completed,
                        "Back must leave the opponent picker without selecting a player.")
+        #if targetEnvironment(macCatalyst)
+        _ = macHomeControl("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+        #else
         element(SurroundUITestContract.AccessibilityID.homeNewGame, in: app, matching: .button)
+        #endif
 
         tap(SurroundUITestContract.AccessibilityID.homePreferredSettings, in: app)
         let edit = menuItem(SurroundUITestContract.AccessibilityID.homePreferredSettingsEdit,
                             label: "Edit Preferred Settings")
         XCTAssertTrue(edit.exists(within: 10))
+        #if targetEnvironment(macCatalyst)
+        edit.click()
+        #else
         tap(edit, description: "Open the Preferred Settings editor", in: app)
+        #endif
         element(SurroundUITestContract.AccessibilityID.screenPreferredSettings, in: app)
         element(SurroundUITestContract.AccessibilityID.preferredSetting(0), in: app)
     }
@@ -4775,15 +7973,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
     }
 
-    /// Home's layout rule (canvas "Home Redesign", Direction C): the phone's
-    /// Compact rows keep 120 pt boards in one grouped list; a wide iPad puts
-    /// Large tiles side by side and never shrinks a board below 266 pt.
+    /// Phones keep 120 pt boards in one grouped list. Wide layouts put
+    /// tiles side by side with a 266 pt minimum on iPad and Mac.
     func testHomeLayoutKeepsBoardSizesAcrossWidths() {
-        #if targetEnvironment(macCatalyst)
-        let isPhone = false
-        #else
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        #endif
         let app = launchApp(
             additionalLaunchArguments: [
                 SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -4817,12 +8010,17 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                            "A wide Home bands a section's tiles side by side.")
             XCTAssertNotEqual(first.frame.minX, second.frame.minX, accuracy: 1)
         }
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots("Home – correspondence board sizes", in: app)
+        #else
         keepScreenshot("home-layout-\(isPhone ? "iphone" : "ipad")", in: app)
+        #endif
     }
 
     func testConditionalVariationsOpenAndJumpToAnalyze() {
         #if targetEnvironment(macCatalyst)
-        let orientation = UIDeviceOrientation.landscapeRight
+        // Leave the Analysis menu clear of the Dock. Home can scroll to the plan.
+        let app = launchMac(homeConditionalLaunchArguments, size: CGSize(width: 1200, height: 680))
         let idiom = "catalyst"
         let expectedVariationBoardSize: CGFloat = 200
         #else
@@ -4831,27 +8029,30 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             ? .portrait : .landscapeRight
         let idiom = isPhone ? "iphone" : "ipad"
         let expectedVariationBoardSize: CGFloat = isPhone ? 160 : 200
+        let app = launchApp(additionalLaunchArguments: homeConditionalLaunchArguments, orientation: orientation)
         #endif
         let gameID = SurroundUITestContract.conditionalMovesFixtureGameID
-        let app = launchApp(
-            additionalLaunchArguments: [
-                SurroundUITestContract.compatibilityScreenshotLaunchArgument,
-                SurroundUITestContract.compatibilitySceneLaunchArgument,
-                SurroundUITestContract.CompatibilityScene.home.rawValue,
-            ],
-            orientation: orientation
-        )
 
-        let homeButton = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID
-                .homeConditionalButton(gameID),
-            in: app,
-            matching: .button
-        )
-        XCTAssertEqual(homeButton.label, "Conditional moves")
+        func press(_ button: XCUIElement, _ name: String, line: UInt = #line) {
+            #if targetEnvironment(macCatalyst)
+            click(button, name: name, line: line)
+            #else
+            tap(button, description: name, in: app, line: line)
+            #endif
+        }
+
+        let id = SurroundUITestContract.AccessibilityID.self
+        #if targetEnvironment(macCatalyst)
+        let window = mainWindow(app)
+        let homeButton = macHomeRowButton(id.homeConditionalButton(gameID), in: app)
+        let homeDismissalPoint = window.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.1))
+        #else
+        let homeButton = elementAfterScrolling(id.homeConditionalButton(gameID), in: app, matching: .button)
         scrollIntoTappableArea(homeButton, in: app)
         let homeDismissalPoint = popoverDismissalPoint(in: app, navigationTitle: "Active games")
-        tap(homeButton, description: "Home Conditional button", in: app)
+        #endif
+        XCTAssertEqual(homeButton.label, "Conditional moves")
+        press(homeButton, "Home Conditional button")
         XCTAssertFalse(
             app.descendants(matching: .any)
                 .matching(
@@ -4902,29 +8103,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             restoring: [SurroundUITestContract.AccessibilityID.screenHome]
         )
 
-        let gameButton = elementAfterScrolling(
-            SurroundUITestContract.AccessibilityID.homeGame(gameID),
-            in: app,
-            matching: .button
-        )
+        #if targetEnvironment(macCatalyst)
+        let gameButton = element(id.homeGame(gameID), in: app, matching: .button)
+        #else
+        let gameButton = elementAfterScrolling(id.homeGame(gameID), in: app, matching: .button)
         scrollIntoTappableArea(gameButton, in: app)
-        tap(gameButton, description: "conditional fixture board", in: app)
-        element(
-            SurroundUITestContract.AccessibilityID.gameDetail(gameID),
-            in: app
-        )
+        #endif
+        press(gameButton, "conditional fixture board")
+        element(id.gameDetail(gameID), in: app)
 
-        let detailButton = element(
-            SurroundUITestContract.AccessibilityID.gameConditionalButton,
-            in: app,
-            matching: .button
-        )
+        #if targetEnvironment(macCatalyst)
+        let detailButton = macToolbarItem("Conditional moves", identifier: id.gameConditionalButton, in: window)
+        #else
+        let detailButton = element(id.gameConditionalButton, in: app, matching: .button)
+        #endif
         XCTAssertEqual(detailButton.label, "Conditional moves")
-        tap(
-            detailButton,
-            description: "Game Detail Conditional moves button",
-            in: app
-        )
+        press(detailButton, "Game Detail Conditional moves button")
         element(
             SurroundUITestContract.AccessibilityID.gameConditionalPopover,
             in: app
@@ -4937,13 +8131,8 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(detailPopoverTitle.label, "Conditional moves plan")
         let selectedPath = SurroundUITestContract
             .conditionalMovesFixturePaths[1]
-        tap(
-            SurroundUITestContract.AccessibilityID.gameConditionalVariation(
-                SurroundUITestContract.conditionalMovesFixtureBranchIDs[1]
-            ),
-            in: app,
-            matching: .button
-        )
+        let variationID = id.gameConditionalVariation(SurroundUITestContract.conditionalMovesFixtureBranchIDs[1])
+        press(element(variationID, in: app, matching: .button), "Analyze the second conditional variation")
 
         element(
             SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,
@@ -5122,6 +8311,20 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             "Expected the server echo to restore the selected conditional variation."
         )
 
+        #if targetEnvironment(macCatalyst)
+        // The Mac's 250 pt Analysis pane uses the narrow bar. Add and
+        // Remove stay in More, including after the first successful Add.
+        XCTAssertFalse(quickAddConditional.exists)
+        XCTAssertFalse(quickRemoveConditional.exists)
+        tap(id.gameAnalyzeActionsMenu, in: app)
+        let restoredRemove = analyzeMenuItem(id.gameAnalyzeRemoveConditional,
+                                             catalystTitle: "Remove from conditional moves", in: app)
+        XCTAssertTrue(restoredRemove.isEnabled)
+        XCTAssertFalse(analyzeMenuItem(id.gameAnalyzeAddConditional,
+                                       catalystTitle: "Add to conditional moves", in: app).isEnabled)
+        dismissAnalyzeActionsMenu(containing: restoredRemove, in: app,
+                                  restoring: [id.gameDetail(gameID), id.gameAnalyzeTreeScroll])
+        #else
         let quickRemoveAfterAdd = element(
             SurroundUITestContract.AccessibilityID
                 .gameAnalyzeQuickRemoveConditional,
@@ -5203,6 +8406,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app,
             matching: .button
         )
+        #endif
         keepScreenshot("conditional-analyze-detail-\(idiom)", in: app)
 
         tap(
@@ -5217,14 +8421,14 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         let conditionalDeleteWarning =
             "This removes the selected move and every move after it in this branch. "
             + "Conditional-move variations in this branch will also be removed."
-        let conditionalDeleteWarningText = app.staticTexts
-            .matching(
-                NSPredicate(
-                    format: "label == %@",
-                    conditionalDeleteWarning
-                )
-            )
+        #if targetEnvironment(macCatalyst)
+        let conditionalDeleteWarningText = app.sheets.staticTexts
+            .matching(NSPredicate(format: "value == %@ OR label == %@", conditionalDeleteWarning, conditionalDeleteWarning))
             .firstMatch
+        #else
+        let conditionalDeleteWarningText = app.staticTexts
+            .matching(NSPredicate(format: "label == %@", conditionalDeleteWarning)).firstMatch
+        #endif
         XCTAssertTrue(
             conditionalDeleteWarningText.exists(within: 10),
             "Expected Delete branch to warn about registered conditional variations."
@@ -5304,6 +8508,11 @@ final class SurroundUITests: SurroundJourneyUITestCase {
 
         tapAnalysisPosition(selectedIdentifier, in: app)
         assertSelected(selectedIdentifier, in: app)
+        let selectedMove = element(selectedIdentifier, in: app, matching: .button)
+        XCTAssertEqual(selectedMove.label, "Move 46")
+        let details = String(describing: selectedMove.value)
+        XCTAssertTrue(details.contains("White at F17"), details)
+        XCTAssertTrue(details.contains("Variation"), details)
 
         tap(
             SurroundUITestContract.AccessibilityID.gameAnalyzePreviousBranch,
@@ -5465,16 +8674,22 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             focusMode: .requireExistingFocus
         )
 
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists,
-            "Sharing opens Chat as the only panel")
+        assertAnalysisWhileSharing(in: app)
         dismissSoftwareKeyboardIfNeeded(in: app)
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists,
-            "Dismissing the keyboard keeps Chat selected")
+        assertAnalysisWhileSharing(in: app)
         XCTAssertEqual(variationNameInput.value as? String, "Focused variation")
         setGameAnalyzing(true, in: app)
         assertSelected(selectedIdentifier, in: app)
+    }
+
+    private func assertAnalysisWhileSharing(in app: XCUIApplication, line: UInt = #line) {
+        let controls = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(controls.exists, "Analysis stays open beside Chat.", line: line)
+        #else
+        XCTAssertFalse(controls.exists, "Sharing opens Chat as the only panel.", line: line)
+        #endif
     }
 
     func testShareVariationUsesSelectedChannelAndStaysInChatAfterSending() {
@@ -5544,6 +8759,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
             in: app,
             matching: .button
         )
+        XCTAssertEqual(send.label, "Share variation in chat")
         XCTAssertTrue(send.isEnabled, "Blank variation names should auto-number.")
         send.tap()
 
@@ -5580,11 +8796,9 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         )
         XCTAssertTrue(app.scrollViews[SurroundUITestContract.AccessibilityID.gameChatLog].exists,
                       "Sending the variation must keep Chat open.")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
-            SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar).firstMatch.exists)
+        assertAnalysisWhileSharing(in: app)
         dismissSoftwareKeyboardIfNeeded(in: app)
-        // Every device shows one requested panel. Returning to Analyze
-        // must reveal the same branch that was just shared.
+        // The branch that was just shared must still be selected.
         setGameAnalyzing(true, in: app)
         element(
             SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar,
@@ -5829,15 +9043,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
                     }, "The window must adopt \(orientation.name) before checking board taps.")
                     #endif
                     XCTAssertTrue(waitForValue(baseline, in: board, timeout: 10))
-                    var previousFrame: CGRect?
-                    var stableFrames = 0
-                    XCTAssertTrue(pollUntil(timeout: 10) {
-                        let frame = board.frame
-                        guard frame.width > 1 && frame.height > 1 else { return false }
-                        stableFrames = frame == previousFrame ? stableFrames + 1 : 1
-                        previousFrame = frame
-                        return stableFrames >= 3
-                    }, "The board must settle before checking its inset playing face.")
+                    waitForBoardToSettle(board)
 
                     // A19, K10 and T1 are empty at move 46 in copperKoiOpening.
                     // Probe inside the first/last cells of the inset face.
@@ -6443,6 +9649,87 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    #if !targetEnvironment(macCatalyst)
+    private func openDedicatedGameForKeyboard() throws -> (XCUIApplication, String) {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
+        ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
+        let game = Contract.fixtureGameID
+        let row = element(id.homeGame(game), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
+                                          title: "Open in New Window", in: app)
+        tap(open, description: "Open a dedicated game", in: app)
+        let session = try waitForNewScene(beside: source, in: app, focusGameWindow: true)
+        element(id.gameDetail(game), in: app)
+        return (app, session)
+    }
+
+    func testIPadDedicatedBoardYieldsArrowKeysToTheLinkEditor() throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let (app, session) = try openDedicatedGameForKeyboard()
+        let board = element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("move 184,") == true })
+
+        let frame = board.frame
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 8))
+        XCTAssertTrue((frame.minX...frame.maxX).contains(field.frame.midX),
+                      "The editor must be in the same Split View pane as the board")
+        field.typeText("ab")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("c")
+        app.typeKey(.leftArrow, modifierFlags: [.command])
+        app.typeText("d")
+        app.typeKey(.rightArrow, modifierFlags: [.command])
+        app.typeText("e")
+        XCTAssertEqual(field.value as? String, "dacbe")
+        keepScreenshot("Dedicated board yields arrows to the game link", in: app)
+
+        tap(app.buttons["Cancel"].firstMatch, description: "Close the link editor", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        XCTAssertTrue((board.value as? String)?.contains("move 184,") == true)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("move 185,") == true })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists })
+    }
+
+    func testIPadBackFromRulesKeepsTheDetachedChallenge() throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let (app, session) = try openDedicatedGameForKeyboard()
+        tap(id.profileBannerAvatarEntry(797_416), in: app, matching: .button)
+        element(id.profileLoaded, in: app)
+        tap(id.profileChallenge, in: app)
+
+        let form = element(id.screenCustomGame, in: app, matching: .scrollView)
+        let rules = app.buttons["Advanced rules settings"].firstMatch
+        XCTAssertTrue(rules.exists(within: 8))
+        for _ in 0..<4 where !rules.isHittable { form.swipeUp() }
+        tap(rules, description: "Open advanced rules in the challenge", in: app)
+        let bar = app.navigationBars["Advanced rules settings"].firstMatch
+        XCTAssertTrue(bar.exists(within: 8))
+        tap(app.buttons["AGA"].firstMatch, description: "Choose AGA rules", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        let selected = form.buttons.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "AGA", "AGA "
+        )).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 8) { !bar.exists && form.exists && selected.exists },
+                      "Back should close just the picker and keep the edited challenge")
+        keepScreenshot("Detached challenge after keyboard Back", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists })
+    }
+    #endif
+
     /// A link to a game of yours leaves the game you watch in Public games
     /// open in its tab, and Back from each leads to its own list.
     func testTheGameInAnotherTabStaysOpenAfterALink() throws {
@@ -6491,4 +9778,41 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Settings is a different scene. Both views must change while it is still open.
+    func testMacRankSettingUpdatesHomeAndAnOpenGame() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([], size: CGSize(width: 1200, height: 760), language: "en")
+
+        func checkRanks(on player: XCUIElement, in view: String, line: UInt = #line) {
+            func text() -> String {
+                guard player.exists else { return "" }
+                return [player.label, player.title, player.value as? String ?? ""].joined(separator: " ")
+            }
+            let ranked = "OrbitFox [4k]"
+            XCTAssertTrue(pollUntil(timeout: 5) { text().contains(ranked) }, text(), line: line)
+            for hidden in [true, false] {
+                let settings = openMacSettings(in: app)
+                selectMacSettingsTab("Appearance", in: app)
+                clickMacSettingsSwitch(element("settings.mac.hideRatings", in: app))
+                XCTAssertTrue(pollUntil(timeout: 6) {
+                    let current = text()
+                    return hidden ? current.contains("OrbitFox") && !current.contains("4k") : current.contains(ranked)
+                }, text(), line: line)
+                app.typeKey("w", modifierFlags: [.command])
+                XCTAssertTrue(pollUntil(timeout: 8) { !settings.exists }, line: line)
+                keepWindowScreenshots(view + (hidden ? " with ranks hidden" : " with ranks shown"), in: app)
+            }
+        }
+
+        let home = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        checkRanks(on: home, in: "Home")
+        click(home, name: "Open the game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let player = element(id.profileBannerAvatarEntry(797_416), in: app, matching: .button)
+        checkRanks(on: player, in: "Game")
+    }
+    #endif
 }

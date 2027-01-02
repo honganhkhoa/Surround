@@ -118,6 +118,100 @@ final class ChallengeBehaviorTests: XCTestCase {
         XCTAssertFalse(challenge.isUserEligible(user: ratedUser(id: 7, rank: 15)))
     }
 
+    func testOpenChallengeButtonsIdentifyTheHostAndTheTermsEvenOutOfRowContext() throws {
+        var challenge = OGSChallengeTemplate(game: .init(
+            width: 19, height: 13, ranked: false, komi: 4.5, handicap: 2, disableAnalysis: true,
+            name: "Saturday group", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 172_800).timeControlObject,
+            rengo: true
+        ))
+        challenge.game.timeControl.pauseOnWeekends = true
+        let host = ratedUser(id: 42, rank: 25)
+        challenge.challenger = host
+        let summary = challenge.actionSummary(hidesRank: false)
+        XCTAssertTrue(summary.hasPrefix(host.usernameAndRank(hidesRank: false)))
+        XCTAssertEqual(challenge.actionSummary(hidesRank: true),
+                       summary.replacingOccurrences(of: host.usernameAndRank(hidesRank: false), with: host.username))
+        for term in [
+            "Saturday group", "19×13", String(localized: "Unranked"), challenge.game.rules.fullName,
+            challenge.game.timeControl.systemName, challenge.game.timeControl.shortDescription,
+            String(localized: "Pause on weekend"), String(localized: "Analysis disabled"),
+            challenge.handicapTerm.text, try XCTUnwrap(challenge.komiTerm).text,
+        ] {
+            XCTAssertTrue(summary.contains(term), "\(term) in \(summary)")
+        }
+
+        challenge.game.handicap = -1
+        XCTAssertTrue(challenge.actionSummary(hidesRank: false).contains(challenge.handicapTerm.text))
+        XCTAssertFalse(challenge.actionSummary(hidesRank: false).contains(String(localized: "Komi: ")))
+
+        challenge.challenger = ratedUser(id: 43, rank: 25)
+        challenge.game.rengo = false
+        challenge.game.ranked = true
+        challenge.game.handicap = 0
+        challenge.game.komi = nil
+        challenge.game.disableAnalysis = false
+        challenge.game.timeControl = TimeControlSystem.Absolute(totalTime: 300).timeControlObject
+        let updated = challenge.actionSummary(hidesRank: false)
+        XCTAssertTrue(updated.contains("player-43"))
+        XCTAssertTrue(updated.contains(String(localized: "Ranked")))
+        for term in [
+            "player-42", "Saturday group", String(localized: "Analysis disabled"), String(localized: "Pause on weekend"),
+            String(localized: "Handicap: "), String(localized: "Komi: "),
+        ] {
+            XCTAssertFalse(updated.contains(term), "\(term) in \(updated)")
+        }
+    }
+
+    func testChallengeTermsKeepSpacingAndFormatKomiLikeTheEditor() throws {
+        XCTAssertEqual(ChallengeTerm("Komi:", "4,5").text, "Komi: 4,5")
+        XCTAssertEqual(ChallengeTerm("Komi: ", "4.5").text, "Komi: 4.5")
+        XCTAssertEqual(ChallengeTerm("コミ：", "4.5").text, "コミ：4.5")
+        var setup = OGSChallengeTemplate(game: .init(
+            width: 13, height: 13, ranked: false, handicap: 0, disableAnalysis: false,
+            name: "Study", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 60).timeControlObject
+        ))
+        for value in [-0.5, 0, 4.5, 7] {
+            setup.game.komi = value
+            let term = try XCTUnwrap(setup.komiTerm)
+            XCTAssertEqual(term.value, value.formatted(.number.precision(.fractionLength(1))))
+            XCTAssertTrue(setup.actionSummary(hidesRank: false).contains(term.text))
+        }
+        setup.game.komi = nil
+        XCTAssertNil(setup.komiTerm)
+        XCTAssertFalse(setup.actionSummary(hidesRank: false).contains(String(localized: "Komi: ")))
+    }
+
+    func testInvitationActionsIdentifyTheOtherPlayerAndTheLocalColor() {
+        let host = ratedUser(id: 42, rank: 23)
+        let guest = ratedUser(id: 43, rank: 27)
+        var invitation = OGSChallengeTemplate(game: .init(
+            width: 13, height: 13, ranked: false, isPrivate: true, handicap: 0,
+            disableAnalysis: false, name: "Practice", rules: .japanese,
+            timeControl: TimeControlSystem.Simple(perMove: 60).timeControlObject
+        ))
+        invitation.challenger = host
+        invitation.challenged = guest
+        let black = String(localized: "You play as Black")
+        let white = String(localized: "You play as White")
+        for color: StoneColor? in [.black, .white, nil] {
+            invitation.challengerColor = color
+            for viewer in [host, guest] {
+                let label = invitation.actionSummary(for: viewer.id, hidesRank: false)
+                let sent = viewer.id == host.id
+                XCTAssertTrue(label.hasPrefix((sent ? guest : host).usernameAndRank(hidesRank: false)))
+                XCTAssertFalse(label.contains(viewer.username))
+                XCTAssertTrue(label.contains("Practice"))
+                XCTAssertTrue(label.contains(String(localized: "Private")))
+                XCTAssertTrue(label.contains("13×13"))
+                let mine = sent ? color : color?.opponentColor()
+                XCTAssertEqual(label.contains(black), mine == .black)
+                XCTAssertEqual(label.contains(white), mine == .white)
+            }
+        }
+    }
+
     func testRengoReadinessRequiresBothColorsAndAtLeastThreePlayers() {
         var detail = OGSChallengeTemplate.GameDetail(
             width: 19,
@@ -136,6 +230,19 @@ final class ChallengeBehaviorTests: XCTestCase {
         XCTAssertFalse(detail.rengoReadyToStart)
 
         detail.rengoBlackTeam = [1, 3]
+        XCTAssertTrue(detail.rengoReadyToStart)
+
+        for invalid in [[1, 1], [1, 2], [0, 1], [-1, 1]] {
+            detail.rengoBlackTeam = invalid
+            XCTAssertFalse(detail.rengoReadyToStart, "\(invalid)")
+        }
+        detail.rengoBlackTeam = [1, 3]
+        detail.rengoParticipants = [1, 2, 4]
+        XCTAssertFalse(detail.rengoReadyToStart)
+        detail.rengoParticipants = [1, 2, 3, 4]
+        detail.rengoNominees = [3]
+        XCTAssertFalse(detail.rengoReadyToStart)
+        detail.rengoNominees = [4]
         XCTAssertTrue(detail.rengoReadyToStart)
 
         detail.rengoWhiteTeam = []

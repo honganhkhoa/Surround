@@ -64,6 +64,7 @@ struct SearchBar: UIViewRepresentable {
 }
 
 struct UserSelectionView: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject private var navigation: StackRouter
     
@@ -95,11 +96,11 @@ struct UserSelectionView: View {
                     }
                     VStack(alignment: .leading) {
                         Text(verbatim: user.username).bold()
-                        if !Setting(.hidesRank).wrappedValue {
+                        if !hidesRank {
                             Text(verbatim: "[\(user.formattedRank)]").font(.subheadline)
                         }
                     }
-                    .foregroundColor(user.uiColor)
+                    .foregroundColor(user.nameLabelColor)
                     Spacer()
                     if user.id == selectedUser?.id {
                         Image(systemName: "checkmark")

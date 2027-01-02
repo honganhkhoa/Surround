@@ -12,6 +12,7 @@ import Combine
 /// ringed. It has no heading of its own: in the in-game control's popover it
 /// sits above Activity's sections, whose Live games already says what it is.
 struct ActiveGamesCarousel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var currentGame: Binding<Game?>
     @Namespace var selectingGame
     var activeGames: [Game]
@@ -35,7 +36,7 @@ struct ActiveGamesCarousel: View {
             selectionRingPadding: selectionRingPadding,
             selectionNamespace: selectingGame
         ) {
-            withAnimation {
+            withAnimation(reduceMotion ? nil : .default) {
                 discardNextScrollTarget = true
                 if let switchGame {
                     switchGame(game)
@@ -67,7 +68,7 @@ struct ActiveGamesCarousel: View {
                             discardNextScrollTarget = false
                         } else {
                             DispatchQueue.main.async {
-                                withAnimation {
+                                withAnimation(reduceMotion ? nil : .default) {
                                     scrollView.scrollTo(target)
                                 }
                             }
@@ -98,7 +99,7 @@ private struct ActiveGamePopoverEntry: View {
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surroundTheme) private var theme
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let isSelected: Bool
     let cellSize: CGFloat
@@ -107,7 +108,7 @@ private struct ActiveGamePopoverEntry: View {
     let onSelect: () -> Void
 
     private func playerLabel(_ player: OGSUser) -> String {
-        player.usernameAndRank(hidesRank: preferences[.hidesRank] ?? false)
+        player.usernameAndRank(hidesRank: hidesRank)
     }
 
     private var matchupLabel: String? {

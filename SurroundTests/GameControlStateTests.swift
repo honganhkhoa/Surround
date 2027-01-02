@@ -40,12 +40,14 @@ final class GameControlStateTests: XCTestCase {
         var latency = 0.0
         var moves: [Any?] = []
         var moveCallbacks: [OGSWebsocketResultCallback] = []
+        var onGameConnect: (() -> Void)?
 
         func connect() {}
         func close() {}
         func reconnectIfNeeded() {}
         func closeThenReconnect() {}
         func emit(command: String, data: Any?, resultCallback: OGSWebsocketResultCallback?) {
+            if command == "game/connect" { onGameConnect?() }
             guard command == "game/move" else { return }
             moves.append(data)
             if let resultCallback { moveCallbacks.append(resultCallback) }
@@ -107,6 +109,340 @@ final class GameControlStateTests: XCTestCase {
     private let firstGame = GameID.OGS(1)
     private let secondGame = GameID.OGS(2)
     private let accountID = 100
+
+    func testGameCommandsRequireAPendingStoneAndRespectTheDisplayedBoard() {
+        func actions(_ move: Move? = nil, playing: Bool = true, turn: Bool = true, handicap: Bool = false,
+                     cancelledInstead: Bool = false, undo: Bool = false, scoring: Bool = false,
+                     connected: Bool = true, blocked: Bool = false, preview: Bool = false,
+                     estimate: Bool = true) -> Set<GamePlayAction> {
+            GamePlayAvailability(isPlaying: playing, turn: turn, inPlay: !scoring,
+                                 handicapPlacement: handicap, canCancel: cancelledInstead,
+                                 canUndo: playing && !cancelledInstead, hasUndoRequest: undo,
+                                 needsScoreAcceptance: scoring, allowsEstimate: estimate,
+                                 connected: connected, blocked: blocked, preview: preview, pending: move).actions
+        }
+        let stone = Move.placeStone(1, 2)
+        XCTAssertEqual(actions(), [.enterCoordinate, .pass, .undo, .resign, .estimate])
+        for unavailable in [actions(undo: true), actions(preview: true), actions(connected: false),
+                            actions(blocked: true), actions(turn: false), actions(playing: false)] {
+            XCTAssertFalse(unavailable.contains(.enterCoordinate))
+        }
+        XCTAssertEqual(actions(stone), [.submit, .clear, .resign, .estimate])
+        XCTAssertEqual(actions(.pass), [.resign, .estimate], "Return can never submit a pass")
+        XCTAssertEqual(actions(stone, connected: false), [.clear, .estimate])
+        XCTAssertEqual(actions(stone, undo: true), [.clear, .resign, .estimate])
+        XCTAssertEqual(actions(stone, turn: false), [.clear, .resign, .estimate])
+        XCTAssertEqual(actions(stone, preview: true), [])
+        XCTAssertEqual(actions(stone, blocked: true), [])
+        XCTAssertEqual(actions(playing: false), [.estimate])
+        XCTAssertEqual(actions(handicap: true, cancelledInstead: true), [.enterCoordinate, .cancel, .estimate])
+        XCTAssertEqual(actions(scoring: true), [.enterCoordinate, .resign, .acceptScore])
+        XCTAssertTrue(actions(turn: false, scoring: true).contains(.enterCoordinate))
+        for unavailable in [actions(stone, scoring: true), actions(playing: false, scoring: true),
+                            actions(scoring: true, blocked: true), actions(scoring: true, preview: true)] {
+            XCTAssertFalse(unavailable.contains(.enterCoordinate))
+        }
+        XCTAssertEqual(actions(scoring: true, connected: false), [])
+        XCTAssertFalse(actions(estimate: false).contains(.estimate))
+    }
+
+    @MainActor
+    func testTypedCoordinatesOnlyPreviewForTheOpeningAccountAndPosition() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let user = try XCTUnwrap(service.user?.id)
+        let original = game.currentPosition
+        let request = GameCoordinateRequest(game: game, accountID: user)
+        let state = GameControlState()
+        state.updateContext(gameID: game.ID, accountID: user)
+        state.coordinateRequest = request
+        XCTAssertTrue(request.matches(game, account: user))
+        XCTAssertFalse(request.matches(game, account: user + 1))
+        let selection = try XCTUnwrap(request.board.candidate("D4"))
+        XCTAssertEqual(selection.move, .placeStone(5, 3))
+        XCTAssertTrue(selection.position.previousPosition === original)
+        state.typedStone = selection.position
+        XCTAssertFalse(state.canAutoSubmit(selection.position))
+        XCTAssertFalse(state.canAutoSubmit(nil))
+        let chosenByClick = try XCTUnwrap(request.board.candidate("D4"))
+        XCTAssertTrue(state.canAutoSubmit(chosenByClick.position))
+        XCTAssertTrue(game.currentPosition === original)
+        XCTAssertNil(request.board.candidate("pass"))
+        XCTAssertNil(request.board.candidate("I1"))
+        game.currentPosition = selection.position
+        XCTAssertFalse(request.matches(game, account: user))
+        let occupied = GameCoordinateRequest(game: game, accountID: user)
+        XCTAssertNil(occupied.board.candidate("d4"))
+        state.updateContext(gameID: game.ID, accountID: nil)
+        XCTAssertNil(state.coordinateRequest)
+        XCTAssertTrue(socket.moves.isEmpty)
+    }
+
+    @MainActor
+    func testOtherWindowsSeeAnalysisStepsChangeWithoutALiveMove() throws {
+        let (game, _, _) = try liveMoveFixture()
+        let live = game.currentPosition
+        let tree = game.moveTree
+        let key = ObjectIdentifier(live)
+        XCTAssertNil(tree.nextPositionsByPosition[key]?.first)
+        var treeChanges = 0, gameChanges = 0
+        let a = tree.objectWillChange.sink { treeChanges += 1 }
+        let b = game.objectWillChange.sink { gameChanges += 1 }
+        defer { a.cancel(); b.cancel() }
+        let next = try game.makeMove(move: .placeStone(5, 3), fromAnalyticsPosition: live)
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertTrue(tree.nextPositionsByPosition[key]?.first === next)
+        XCTAssertTrue(next.previousPosition === live)
+        XCTAssertEqual(treeChanges, 1)
+        XCTAssertEqual(gameChanges, 0)
+        let second = try game.position(after: .placeStone(5, 4), from: next)
+        XCTAssertNotNil(tree.registerAnalysisLine([second], from: next))
+        XCTAssertEqual(treeChanges, 2)
+
+        XCTAssertNotNil(tree.removeBranch(startingAt: next))
+        XCTAssertNil(tree.nextPositionsByPosition[key]?.first)
+        XCTAssertEqual(treeChanges, 3)
+        XCTAssertEqual(gameChanges, 0)
+    }
+
+    @MainActor
+    func testAnalysisCoordinatesOnlyExtendTheSelectedLocalBranch() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let live = game.currentPosition
+        var events = 0
+        let observer = game.moveApplied.sink { _ in events += 1 }
+        defer { observer.cancel() }
+
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: account, selected: live))
+        XCTAssertTrue(request.board.isAnalysis)
+        XCTAssertFalse(request.board.matches(game), "A local request cannot become a live submission.")
+        XCTAssertNil(request.add("I1", in: game, account: account, selected: live))
+        XCTAssertNil(request.add("pass", in: game, account: account, selected: live))
+        XCTAssertNil(request.add("D4", in: game, account: account + 1, selected: live))
+        XCTAssertNil(request.add("D4", in: game, account: account, selected: nil))
+        XCTAssertTrue(game.moveTree.nextPositionsByPosition[ObjectIdentifier(live), default: []].isEmpty)
+
+        let first = try XCTUnwrap(request.add("d4", in: game, account: account, selected: live))
+        XCTAssertTrue(first.previousPosition === live)
+        XCTAssertEqual(first.lastMove, .placeStone(5, 3))
+        XCTAssertNil(request.add("E4", in: game, account: account, selected: first))
+        let reply = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: account, selected: first))
+        XCTAssertNil(reply.add("D4", in: game, account: account, selected: first))
+        let second = try XCTUnwrap(reply.add("e4", in: game, account: account, selected: first))
+        XCTAssertEqual(game.moveTree.variation(to: second)?.moves, [.placeStone(5, 3), .placeStone(5, 4)])
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertEqual(events, 0)
+        XCTAssertTrue(socket.moves.isEmpty)
+
+        XCTAssertNotNil(game.moveTree.removeBranch(startingAt: first))
+        XCTAssertNil(reply.add("F4", in: game, account: account, selected: first))
+        XCTAssertNil(AnalysisCoordinateRequest(game: game, account: account, selected: first))
+    }
+
+    @MainActor
+    func testAnalysisCoordinatesMarkOccupiedPointsAndEraseWithoutAddingMoves() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let user = try XCTUnwrap(service.user?.id)
+        let board = try game.makeMove(move: .placeStone(5, 3))
+        let d4 = BoardPoint(row: 5, column: 3)
+        let c4 = BoardPoint(row: 5, column: 2)
+        var tools = AnalysisBoardTools(tool: .letters)
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: game, account: user,
+                                                             selected: board, tools: tools))
+        XCTAssertNil(request.board.candidate("C4"))
+        XCTAssertNil(request.add("C4", in: game, account: user, selected: board, tools: tools))
+        XCTAssertNil(request.board.updatedMarks("I1"))
+        XCTAssertTrue(request.matches(game, account: user, selected: board, tools: tools))
+        tools.tool = .square
+        XCTAssertFalse(request.matches(game, account: user, selected: board, tools: tools))
+        tools.tool = .letters
+        tools.markups = try XCTUnwrap(request.board.updatedMarks("D4"))
+        XCTAssertEqual(tools.markups[d4]?.label, "A")
+        XCTAssertFalse(request.matches(game, account: user, selected: board, tools: tools))
+        XCTAssertEqual(tools.editing(d4), [:], "Selecting the same tool clears its mark.")
+        tools.markups = try XCTUnwrap(tools.editing(c4))
+        XCTAssertEqual(tools.markups[c4]?.label, "B")
+        tools.tool = .triangle
+        tools.markups = try XCTUnwrap(tools.editing(d4))
+        XCTAssertEqual(tools.markups[d4], BoardMarkup(shapes: [.triangle]))
+        let row = try XCTUnwrap(BoardRowReading(rowNumber: 4, on: board, markups: tools.markups))
+        XCTAssertEqual(row.black, "D4")
+        XCTAssertEqual(row.marks.map(\.coordinate), ["C4", "D4"])
+        XCTAssertEqual(row.marks.map(\.markup), [BoardMarkup(label: "B"), BoardMarkup(shapes: [.triangle])])
+        XCTAssertTrue(BoardRowReading(rowNumber: 3, on: board, markups: tools.markups)?.marks.isEmpty == true)
+        tools.tool = .eraser
+        XCTAssertNil(tools.editing(BoardPoint(row: 0, column: 0)))
+        XCTAssertEqual(tools.editing(d4), [c4: BoardMarkup(label: "B")])
+        XCTAssertTrue(game.currentPosition === board)
+        XCTAssertTrue(game.moveTree.nextPositionsByPosition[ObjectIdentifier(board), default: []].isEmpty)
+        XCTAssertTrue(socket.moves.isEmpty)
+    }
+
+    @MainActor
+    func testAnalysisCoordinatesRejectPlaybackAndAnotherWindowsCopyOfTheGame() throws {
+        var payload = try liveGamePayload()
+        payload["disable_analysis"] = true
+        let (game, service, _) = try openWindow(on: payload)
+        XCTAssertFalse(game.analysisAvailable)
+        XCTAssertNil(AnalysisCoordinateRequest(game: game, account: service.user?.id, selected: game.currentPosition))
+
+        let (other, otherService, _) = try liveMoveFixture()
+        let account = try XCTUnwrap(otherService.user?.id)
+        let sameID = Game(ogsGame: try XCTUnwrap(other.gameData))
+        let position = other.currentPosition
+        let request = try XCTUnwrap(AnalysisCoordinateRequest(game: other, account: account, selected: position))
+        XCTAssertEqual(sameID.ID, other.ID)
+        XCTAssertNil(request.add("A1", in: sameID, account: account, selected: position))
+        XCTAssertNil(request.add("A1", in: other, account: account, selected: sameID.currentPosition))
+        other.moveTree = MoveTree(position: position)
+        XCTAssertNil(request.add("A1", in: other, account: account, selected: position))
+        let replacement = try XCTUnwrap(AnalysisCoordinateRequest(game: other, account: account, selected: position))
+        position.nextToMove = .white
+        XCTAssertNil(replacement.add("A1", in: other, account: account, selected: position))
+    }
+
+    @MainActor
+    func testTypedAndPointerHandicapPlacementsKeepBlackOnMoveUntilTheLastStone() throws {
+        var payload = try liveGamePayload()
+        payload["handicap"] = 3
+        payload["free_handicap_placement"] = true
+        let (game, _, socket) = try openWindow(on: payload)
+        for (i, name) in ["D4", "D6", "F4"].enumerated() {
+            let original = game.currentPosition
+            let request = BoardCoordinateRequest(game: game)
+            XCTAssertEqual(request.placementRule == .freeHandicap, i < 2)
+            let typed = try XCTUnwrap(request.candidate(name))
+            let point = try XCTUnwrap(BoardPoint(coordinate: name, width: original.width, height: original.height))
+            let clicked = try XCTUnwrap(point.placement(on: original, rule: game.placementRule(from: original)))
+            let next: StoneColor = i < 2 ? .black : .white
+            for preview in [typed.position, clicked] {
+                XCTAssertEqual(preview.nextToMove, next)
+                XCTAssertEqual(preview[point.row, point.column], .hasStone(.black))
+                XCTAssertTrue(preview.previousPosition === original)
+            }
+            XCTAssertTrue(game.currentPosition === original)
+            let applied = try game.makeMove(move: typed.move)
+            XCTAssertEqual(applied.nextToMove, next)
+            XCTAssertNil(BoardCoordinateRequest(game: game).candidate(name))
+            XCTAssertFalse(request.matches(game))
+        }
+        XCTAssertTrue(socket.moves.isEmpty)
+    }
+
+    func testScoringCoordinatesAndBoardReadingAgreeOnDeadStonesAndNeutralPoints() throws {
+        let board = BoardPosition(width: 10, height: 2)
+        board[1, 0] = .hasStone(.black)
+        board[1, 1] = .hasStone(.black)
+        board[1, 3] = .hasStone(.white)
+        board[1, 9] = .hasStone(.white)
+        let marks: Set<[Int]> = [[1, 3], [1, 2], [0, 9]]
+        board.removedStones = marks
+        let row = try XCTUnwrap(BoardRowReading(rowNumber: 1, on: board))
+        XCTAssertEqual(row.black, "A1, B1")
+        XCTAssertEqual(row.white, "D1, K1")
+        XCTAssertEqual(row.dead, "D1")
+        XCTAssertEqual(row.neutral, "C1")
+        XCTAssertEqual(BoardRowReading(rowNumber: 2, on: board)?.neutral, "K2")
+        XCTAssertNil(BoardRowReading(rowNumber: 0, on: board))
+        XCTAssertNil(BoardRowReading(rowNumber: 3, on: board))
+
+        func select(_ name: String, _ scope: StoneRemovalOption = .toggleGroup) -> ScoringSelection? {
+            ScoringSelection(coordinate: name, option: scope, on: board)
+        }
+        let black = try XCTUnwrap(select(" b1 "))
+        XCTAssertEqual(black.points, [[1, 0], [1, 1]])
+        XCTAssertEqual(black.coordinates(on: board), row.black)
+        XCTAssertEqual(black.state, .hasStone(.black))
+        XCTAssertFalse(black.restoring)
+        XCTAssertEqual(select("B1", .toggleSinglePoint)?.points, [[1, 1]])
+        let white = try XCTUnwrap(select("D1"))
+        XCTAssertEqual(white.points, [[1, 3]], "Leave the live white stone at K1 alone")
+        XCTAssertEqual(white.state, .hasStone(.white))
+        XCTAssertTrue(white.restoring)
+        let neutral = try XCTUnwrap(select("K2"))
+        XCTAssertEqual(neutral.state, .empty)
+        XCTAssertTrue(neutral.restoring)
+        XCTAssertEqual(neutral.coordinates(on: board), "K2, C1")
+        XCTAssertFalse(try XCTUnwrap(select("A2")).restoring)
+        for invalid in ["I1", "L2", "A0", "A3", "pass", "A1, B1"] {
+            XCTAssertNil(select(invalid))
+        }
+        XCTAssertEqual(board.removedStones, marks)
+    }
+
+    @MainActor
+    func testReviewingScoringByCoordinateNeverPlaysAndRejectsAStaleProposal() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let original = game.currentPosition
+        let marks: Set<[Int]> = [[1, 2]]
+        original.removedStones = marks
+        let request = GameCoordinateRequest(game: game, accountID: account)
+        XCTAssertTrue(request.isScoring)
+        XCTAssertFalse(game.isUserTurn, "Scoring is available to both players")
+        XCTAssertTrue(request.matches(game, account: account))
+        XCTAssertNil(request.board.candidate("A1"))
+        let selection = try XCTUnwrap(ScoringSelection(coordinate: "A1", option: .toggleSinglePoint, on: original))
+        XCTAssertEqual(request.reviewedPoints(selection, in: game, account: account), [[original.height - 1, 0]])
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account + 1))
+        original.removedStones = []
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account))
+        original.removedStones = marks
+        XCTAssertNil(request.reviewedPoints(selection, in: game, account: account), "A new proposal needs a new review")
+        let reopened = GameCoordinateRequest(game: game, accountID: account)
+        game.gamePhase = .play
+        XCTAssertNil(reopened.reviewedPoints(selection, in: game, account: account))
+        XCTAssertFalse(socket.commands.contains { $0 == "game/move" || $0.contains("/removed_stones/") })
+    }
+
+    @MainActor
+    func testSendingReviewedPointsEndsTheOtherWindowsReviewWithoutAcceptingTheScore() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let account = try XCTUnwrap(service.user?.id)
+        let board = game.currentPosition
+        let point = [board.height - 1, 0]
+        board.removedStones = [point]
+        let other = GameControlState(), sender = GameControlState()
+        other.observeScoring(for: game, using: service)
+        other.coordinateRequest = GameCoordinateRequest(game: game, accountID: account)
+        let review = GameCoordinateRequest(game: game, accountID: account)
+        let selection = try XCTUnwrap(ScoringSelection(coordinate: "A1", option: .toggleSinglePoint, on: board))
+        let approved = try XCTUnwrap(review.reviewedPoints(selection, in: game, account: account))
+        XCTAssertTrue(selection.restoring)
+        XCTAssertNotNil(other.coordinateRequest)
+        XCTAssertTrue(socket.removedStonePayloads.isEmpty)
+        let initial = socket.commands.count
+        sender.toggleRemovedStones(approved, game: game, using: service) {}
+        XCTAssertNil(other.coordinateRequest)
+        XCTAssertEqual(Array(socket.commands.dropFirst(initial)), ["game/removed_stones/set"])
+        let payload = try XCTUnwrap(socket.removedStonePayloads.first)
+        XCTAssertEqual(payload["removed"] as? Int, 0)
+        XCTAssertEqual(payload["stones"] as? String, BoardPosition.positionString(fromPoints: [point]))
+        XCTAssertEqual(board.removedStones, [point], "Wait for OGS before changing the proposal")
+    }
+
+    @MainActor
+    func testScoringConfirmationIsBoundToTheProposalAndPhase() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let points: Set<[Int]> = [[1, 2]]
+        game.currentPosition.removedStones = points
+        game.removedStonesAccepted = [:]
+        let action = GameControlConfirmation.Kind.acceptScore(
+            position: ObjectIdentifier(game.currentPosition), stones: points
+        )
+        let state = GameControlState()
+        state.confirm(action, gameID: game.ID, accountID: service.user?.id)
+        XCTAssertTrue(action.applies(to: game))
+        game.currentPosition.removedStones = [[2, 3]]
+        XCTAssertFalse(action.applies(to: game))
+        game.currentPosition.removedStones = points
+        game.removedStonesAccepted[try XCTUnwrap(game.userStoneColor)] = points
+        XCTAssertFalse(action.applies(to: game))
+        game.removedStonesAccepted = [:]
+        game.gamePhase = .play
+        XCTAssertFalse(action.applies(to: game))
+        XCTAssertFalse(socket.commands.contains("game/removed_stones/accept"))
+    }
 
     @MainActor
     func testDelayedEstimateCannotReturnAfterAMoveAndUndoToTheSamePosition() throws {
@@ -862,6 +1198,97 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testOtherWindowWaitsForTheScoringEditAndDropsItsOldConfirmation() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        game.currentPosition.removedStones = []
+        game.removedStonesAccepted = [:]
+        let first = GameControlState(), second = GameControlState()
+        second.observeScoring(for: game, using: service)
+        second.confirm(.acceptScore(position: ObjectIdentifier(game.currentPosition), stones: []),
+                       gameID: game.ID, accountID: service.user?.id)
+        XCTAssertNotNil(second.confirmation)
+        let points: Set<[Int]> = [[1, 2]]
+        var confirmations = 0
+        first.toggleRemovedStones(points, game: game, using: service) { confirmations += 1 }
+        XCTAssertTrue(first.isBusy)
+        XCTAssertTrue(second.isBusy)
+        XCTAssertNil(second.confirmation)
+        let sent = socket.commands
+        XCTAssertEqual(sent.last, "game/removed_stones/set")
+        second.acceptRemovedStones(game: game, using: service)
+        second.resumeGameFromStoneRemoval(game: game, using: service)
+        second.toggleRemovedStones([[2, 3]], game: game, using: service) { XCTFail("Second edit") }
+        XCTAssertEqual(socket.commands, sent)
+
+        socket.serverEventCallback?("game/27053412/removed_stones", [
+            "all_removed": BoardPosition.positionString(fromPoints: points)
+        ])
+        drainMainQueue()
+        XCTAssertEqual(confirmations, 1)
+        XCTAssertFalse(first.blocksGameActions)
+        XCTAssertFalse(second.blocksGameActions)
+        second.acceptRemovedStones(game: game, using: service)
+        XCTAssertTrue(first.blocksGameActions)
+        XCTAssertEqual(socket.commands, sent + ["game/removed_stones/accept"])
+    }
+
+    @MainActor
+    func testScoringRecoverySurvivesTheSendingWindowAndOnlyRefreshesOnce() throws {
+        let (game, service, socket, raw) = try scoringFixture()
+        game.currentPosition.removedStones = []
+        let timeout = PassthroughSubject<Void, Never>()
+        var sender: GameControlState? = GameControlState(scoringDeadline: { timeout.eraseToAnyPublisher() })
+        let other = GameControlState(), reopened = GameControlState()
+        other.observeScoring(for: game, using: service)
+        sender?.toggleRemovedStones([[1, 2]], game: game, using: service) { XCTFail("No echo") }
+        let hasClosed = { [weak sender] in sender == nil }
+        sender = nil
+        XCTAssertTrue(hasClosed())
+        XCTAssertTrue(other.isBusy)
+        timeout.send(())
+        drainMainQueue()
+        XCTAssertTrue(other.requiresScoringRefresh)
+        reopened.observeScoring(for: game, using: service)
+        XCTAssertEqual(reopened.scoringNotice, .unconfirmed)
+        let sent = socket.commands
+        reopened.refreshScoringState()
+        other.refreshScoringState()
+        XCTAssertEqual(other.scoringNotice, .refreshing)
+        XCTAssertEqual(socket.commands, sent + ["game/disconnect", "game/connect"])
+        socket.serverEventCallback?("game/27053412/gamedata", raw)
+        drainMainQueue()
+        XCTAssertEqual(reopened.scoringNotice, .refreshed)
+        XCTAssertFalse(other.blocksGameActions)
+        XCTAssertEqual(socket.removedStonePayloads.count, 1)
+    }
+
+    @MainActor
+    func testScoringIsIndependentAcrossGamesAndServicesAndCannotClearANewerSelection() throws {
+        let (game, service, socket, _) = try scoringFixture()
+        let (otherGame, otherService, _, _) = try scoringFixture()
+        let first = GameControlState(), second = GameControlState(), separate = GameControlState()
+        game.currentPosition.removedStones = []
+        first.toggleRemovedStones([[1, 2]], game: game, using: service) {
+            XCTFail("The original page has left this game.")
+        }
+        second.observeScoring(for: game, using: service)
+        XCTAssertTrue(second.isBusy)
+        separate.observeScoring(for: otherGame, using: otherService)
+        XCTAssertFalse(separate.isBusy, "The same game ID in a different service is independent.")
+        let another = Game(width: 9, height: 9, blackName: "black", whiteName: "white", gameId: secondGame)
+        first.observeScoring(for: another, using: service)
+        XCTAssertFalse(first.blocksGameActions)
+        first.observeScoring(for: game, using: service)
+        XCTAssertTrue(first.isBusy, "Reopening while the other window is present must see the existing wait.")
+        socket.serverEventCallback?("game/27053412/removed_stones", [
+            "all_removed": BoardPosition.positionString(fromPoints: [[1, 2]])
+        ])
+        drainMainQueue()
+        XCTAssertFalse(first.blocksGameActions)
+        XCTAssertFalse(second.blocksGameActions)
+    }
+
+    @MainActor
     func testToggleWaitsForRequestedStonesAndSettlesWhenScoringEnds() throws {
         let (game, service, socket, _) = try scoringFixture()
         game.currentPosition.removedStones = []
@@ -1178,6 +1605,154 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testTwoWindowsShareOneSubmissionUntilTheMoveArrives() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let gameID = try XCTUnwrap(game.ogsID)
+        let sounds = SoundCounter()
+        let observations = observeStoneSounds(of: game, counter: sounds) + observeStoneSounds(of: game, counter: sounds)
+        defer { observations.forEach { $0.cancel() } }
+        let haptics = HapticsRecorder()
+        let first = GameControlState(haptics: haptics)
+        let second = GameControlState(haptics: haptics)
+
+        XCTAssertTrue(first.submitMove(.placeStone(1, 2), game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(second.submitMove(.placeStone(3, 4), game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertFalse(second.isBusy)
+        XCTAssertEqual(haptics.events, ["commit"])
+
+        first.updateContext(gameID: .OGS(999), accountID: service.user?.id)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, nil)
+        drainMainQueue()
+        XCTAssertTrue(service.hasPendingMove(in: game), "The acknowledgement precedes the board")
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 1)
+        socket.deliver("game/\(gameID)/move", ["move_number": 1, "move": [2, 1, 1_000]] as [String: Any])
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertFalse(GameControlConfirmation.Kind.pass.applies(to: game), "The clock still says Black")
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 1)
+        XCTAssertEqual(sounds.plays, 1, "Both windows heard one placement and its silent echo")
+        socket.deliver("game/\(gameID)/move", ["move_number": 2, "move": [3, 4, 1_100]] as [String: Any])
+        XCTAssertEqual(sounds.plays, 2, "The opponent's reply also plays once")
+    }
+
+    @MainActor
+    func testSocketReconnectCannotSendASecondMoveBeforeItsSnapshot() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload)
+        let id = try XCTUnwrap(game.ogsID)
+        let answer = service.submitMove(move: .pass, forGame: game)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.opened = false
+        socket.deliver("surround/socketClosed", nil)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["connection": "closed"])
+        socket.opened = true
+        socket.deliver("surround/socketOpened", nil)
+        var rejected = false
+        let duplicate = service.submitMove(move: .placeStone(3, 4), forGame: game)
+            .sink(receiveCompletion: { if case .failure = $0 { rejected = true } },
+                  receiveValue: { XCTFail("A second move went out on a stale board") })
+        XCTAssertTrue(rejected)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.deliver("game/\(id)/gamedata", payload)
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertEqual(socket.moves.count, 1)
+        withExtendedLifetime((answer, duplicate)) {}
+    }
+
+    @MainActor
+    func testMoveRefusalReleasesJustThatGameForAnotherWindow() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        var data = try XCTUnwrap(game.gameData)
+        data.gameId += 1
+        let other = Game(ogsGame: data)
+        other.ogs = service
+        service.connect(to: other, owner: .explicit(UUID()))
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertTrue(second.submitMove(.pass, game: other, using: service, reviewCoordinator: nil) {})
+        let third = GameControlState()
+        XCTAssertFalse(third.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["error": "refused"])
+        drainMainQueue()
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertTrue(service.hasPendingMove(in: other))
+        XCTAssertTrue(third.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 3)
+        for answer in socket.moveCallbacks.dropFirst() { answer(nil, ["not_sent": "disconnected"]) }
+        drainMainQueue()
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertFalse(service.hasPendingMove(in: other))
+    }
+
+    @MainActor
+    func testEarlierMoveAnswerDoesNotUnlockTheNextTurn() throws {
+        let (game, service, socket) = try liveMoveFixture()
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        let answer = try XCTUnwrap(socket.moveCallbacks.first)
+        socket.deliver("game/\(id)/move", ["move_number": 1, "move": [-1, -1, 1_000]] as [String: Any])
+        socket.deliver("game/\(id)/move", ["move_number": 2, "move": [4, 4, 1_100]] as [String: Any])
+        XCTAssertTrue(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        answer(nil, ["connection": "closed"])
+        drainMainQueue()
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.last)(nil, ["error": "refused"])
+    }
+
+    @MainActor
+    func testMissingMoveEchoRequestsABoardAndNeverResubmits() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload, recoveryTimeout: 0.05)
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let reconnect = expectation(description: "Targeted game refresh after the acknowledgement")
+        socket.onGameConnect = { reconnect.fulfill() }
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, nil)
+        socket.deliver("game/\(id)/gamedata", payload)
+        drainMainQueue()
+        XCTAssertTrue(first.isBusy, "An earlier snapshot did not answer that submission")
+        wait(for: [reconnect], timeout: 2)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        game.gameData = try XCTUnwrap(game.gameData)
+        XCTAssertTrue(service.hasPendingMove(in: game), "An overview cannot settle a missing echo")
+        socket.deliver("game/\(id)/gamedata", payload)
+        drainMainQueue()
+        XCTAssertFalse(first.isBusy)
+        XCTAssertFalse(service.hasPendingMove(in: game))
+        XCTAssertEqual(socket.moves.count, 1)
+    }
+
+    @MainActor
+    func testMoveTimeoutBlocksRetryUntilTheAuthoritativeBoardArrives() throws {
+        let payload = try liveGamePayload()
+        let (game, service, socket) = try openWindow(on: payload)
+        let id = try XCTUnwrap(game.ogsID)
+        let first = GameControlState()
+        let second = GameControlState()
+        XCTAssertTrue(first.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        try XCTUnwrap(socket.moveCallbacks.first)(nil, ["timeout": "no response"])
+        drainMainQueue()
+        XCTAssertFalse(first.isBusy)
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        XCTAssertFalse(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        socket.deliver("game/\(id)/gamedata", ["not": "a game"])
+        XCTAssertTrue(service.hasPendingMove(in: game))
+        socket.deliver("game/\(id)/gamedata", payload)
+        XCTAssertTrue(second.submitMove(.pass, game: game, using: service, reviewCoordinator: nil) {})
+        XCTAssertEqual(socket.moves.count, 2)
+        try XCTUnwrap(socket.moveCallbacks.last)(nil, ["not_sent": "offline"])
+    }
+
+    @MainActor
     func testSubmittedStoneSoundsAtCommitAndItsEchoPlaysNothing() throws {
         let (game, service, socket) = try liveMoveFixture()
         let sounds = SoundCounter()
@@ -1319,7 +1894,7 @@ final class GameControlStateTests: XCTestCase {
     func testCommitInOneWindowReachesTheOtherWindowsModel() throws {
         let payload = try liveGamePayload()
         let (game, service, socket) = try openWindow(on: payload)
-        // Each scene keeps its own service, as OGSService.instances does.
+        // Exercise reconciliation even with two independent services.
         let (otherGame, otherService, otherSocket) = try openWindow(on: payload)
         defer { withExtendedLifetime(otherService) {} }
         XCTAssertFalse(game === otherGame, "Each window has its own model")
@@ -1766,10 +2341,11 @@ final class GameControlStateTests: XCTestCase {
         return payload
     }
 
-    /// One window on the game: its own service and socket, as each scene
-    /// has, signed in as Black, with its own model of the game.
+    /// An independent service signed in as Black. Actual app windows now
+    /// share the service, but separate sessions must still work in isolation.
     @MainActor
-    private func openWindow(on payload: [String: Any]) throws -> (Game, OGSService, MoveSocket) {
+    private func openWindow(on payload: [String: Any], recoveryTimeout: TimeInterval = 15)
+        throws -> (Game, OGSService, MoveSocket) {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let game = Game(ogsGame: try decoder.decode(
@@ -1791,7 +2367,7 @@ final class GameControlStateTests: XCTestCase {
             environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
             httpClient: OGSOfflineRejectingHTTPClient(), preferences: preferences,
             ogsWebsocket: socket, connectsAutomatically: false,
-            installsObservers: false, initialState: initial
+            installsObservers: false, gameResynchronizationTimeout: recoveryTimeout, initialState: initial
         )
         game.ogs = service
         service.connect(to: game, owner: .explicit(UUID()))

@@ -17,6 +17,8 @@ final class DemoGameSession: ObservableObject {
     @Published private(set) var game: Game
     @Published var pendingMove: Move?
     @Published var pendingPosition: BoardPosition?
+    @Published var coordinateRequest: BoardCoordinateRequest?
+    private weak var typedStone: BoardPosition?
     /// A move is on its way to the board. Game Detail shows a stone's sound
     /// and impact as it is sent and applies it on the echo; the demo keeps
     /// the same short gap.
@@ -32,22 +34,52 @@ final class DemoGameSession: ObservableObject {
     /// The stone on its way to the board: its game and its commit's id.
     private var commitInFlight: (game: Game, id: UUID)?
 
-    init() {
+    init(restoredGame: Game? = nil) {
         // The payload is the app's own; if it ever stops decoding, an empty
         // board still lets the demo open.
-        game = (try? DemoGame.makeGame())
+        game = restoredGame ?? (try? DemoGame.makeGame())
             ?? Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(-1))
     }
 
     /// Whether there is anything to take back.
     var canUndo: Bool { pendingMove != nil || game.currentPosition.previousPosition != nil }
 
+    var canEnterCoordinate: Bool { pendingMove == nil && !isSubmitting && coordinateRequest == nil }
+    var hasTypedStone: Bool {
+        guard let pendingPosition else { return false }
+        return pendingPosition === typedStone
+    }
+
+    func enterCoordinate() {
+        guard canEnterCoordinate else { return }
+        coordinateRequest = BoardCoordinateRequest(game: game)
+    }
+
+    /// Return in the field is never Submit, even if the demo is trying
+    /// one-click play. A later click on the same point is a new choice.
+    func stage(_ coordinate: String, from request: BoardCoordinateRequest) {
+        guard coordinateRequest?.id == request.id, request.matches(game),
+              !isSubmitting, pendingMove == nil, let next = request.candidate(coordinate) else { return }
+        typedStone = next.position
+        pendingPosition = next.position
+        pendingMove = next.move
+        coordinateRequest = nil
+    }
+
     /// Starts the clock, or lets it go on after a pause. The turn continues
     /// from where it stopped: time on another screen is not counted, and
     /// time already used is not given back.
-    func start(voiceCountdown: @escaping () -> Bool) {
-        guard timer == nil else { return }
-        if let clock = game.clock {
+    func start(owner: UUID, voiceCountdown: @escaping () -> Bool) {
+        guard timerOwner != owner else { return }
+        // A window move can attach the new host before the old one
+        // disappears. Only the newest host controls this same clock.
+        if timerOwner != nil {
+            timer?.cancel()
+            silence()
+        }
+        let resuming = timerOwner == nil
+        timerOwner = owner
+        if resuming, let clock = game.clock {
             if let pausedAt {
                 game.clock = DemoGame.resumed(clock, afterPause: Date().timeIntervalSince(pausedAt))
             } else {
@@ -57,12 +89,22 @@ final class DemoGameSession: ObservableObject {
         }
         pausedAt = nil
         timer = TimeUtilities.shared.timer.receive(on: RunLoop.main).sink { [weak self] _ in
-            Task { @MainActor in self?.tick(speaks: voiceCountdown()) }
+            Task { @MainActor in
+                guard self?.timerOwner == owner else { return }
+                self?.tick(speaks: voiceCountdown())
+            }
         }
     }
 
-    func stop() {
-        guard timer != nil else { return }
+    private var timerOwner: UUID?
+
+    func lostFocus(owner: UUID) {
+        if timerOwner == owner { silence() }
+    }
+
+    func stop(owner: UUID) {
+        guard timerOwner == owner else { return }
+        timerOwner = nil
         timer?.cancel()
         timer = nil
         pausedAt = Date()
@@ -146,6 +188,7 @@ final class DemoGameSession: ObservableObject {
 
     /// Takes back the stone waiting for Submit, or else the last move.
     func undo() {
+        coordinateRequest = nil
         if pendingMove != nil || isSubmitting {
             cancelSubmission()
             return
@@ -159,6 +202,7 @@ final class DemoGameSession: ObservableObject {
 
     /// An empty board and a fresh clock.
     func clear() {
+        coordinateRequest = nil
         cancelSubmission()
         if let fresh = try? DemoGame.makeGame(moves: []) {
             game = fresh
@@ -172,15 +216,19 @@ final class DemoGameSession: ObservableObject {
 /// that must outlive the view that draws it.
 @MainActor
 final class DemoGamePresentation: ObservableObject, Identifiable {
+    let id: UUID
     let store: SurroundService
-    let session = DemoGameSession()
+    let session: DemoGameSession
     @Published var tab: DemoTrayTab
     @Published var choice: DemoThemeChoice
 
     /// - Parameter initialTheme: The theme the demo opens in: the one whose
     ///   page offered it, or the person's own from Settings. It is shown,
     ///   locked or not, and nothing is saved by opening.
-    init(initialTheme: SurroundTheme, tab: DemoTrayTab, store: SurroundService) {
+    init(initialTheme: SurroundTheme, tab: DemoTrayTab, store: SurroundService,
+         id: UUID = UUID(), restoredGame: Game? = nil) {
+        self.id = id
+        session = DemoGameSession(restoredGame: restoredGame)
         self.store = store
         self.tab = tab
         let saved = SurroundTheme.current(storedID: userDefaults[.gameTheme] ?? SurroundTheme.standard.rawValue)
@@ -208,6 +256,18 @@ extension EnvironmentValues {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+private struct MacDemoRouteHost: ViewModifier {
+    @ObservedObject var coordinator: DemoGameCoordinator
+    @EnvironmentObject private var nav: NavigationService
+
+    func body(content: Content) -> some View {
+        content.onChange(of: coordinator.presentation?.id, initial: true) { _, _ in
+            nav.updateMacDemoRoute()
+        }
+    }
+}
+#else
 private struct DemoGameHost: ViewModifier {
     @ObservedObject var coordinator: DemoGameCoordinator
     /// Nil for the window's root.
@@ -217,8 +277,8 @@ private struct DemoGameHost: ViewModifier {
     /// The tab whose own stack holds this screen; a presented stack has none.
     @Environment(\.owningTabRoot) private var owningTabRoot
     @State private var id = UUID()
-    /// Takes this host off the list once its view state is gone. An
-    /// `onDisappear` would also run while the demo covers the host.
+    /// A host removed while its own demo covers it must still be released
+    /// when its view state goes away, for instance when folding the Duo.
     @StateObject private var lifetime = ViewLifetime()
 
     private var place: DemoGamePresenter.Place {
@@ -244,8 +304,17 @@ private struct DemoGameHost: ViewModifier {
                 coordinator.add(.init(id: id, place: place, depth: depth ?? 0))
                 lifetime.release = { [weak coordinator, id] in coordinator?.removeHost(id) }
             }
+            .onDisappear {
+                // A dismissed Settings sheet can keep its state long after
+                // the page underneath becomes visible. Stop claiming that
+                // page's next demo. Keep the host if the demo itself hid it.
+                guard place == .presented, coordinator.presentation == nil else { return }
+                lifetime.release?()
+                lifetime.release = nil
+            }
     }
 }
+#endif
 
 extension View {
     /// Lets this screen present the window's demo game. Apply it to the
@@ -253,17 +322,25 @@ extension View {
     /// screen sits; whether that stack is a tab's own or a presented one is
     /// read from the environment.
     @ViewBuilder func demoGameHost(_ coordinator: DemoGameCoordinator?, depth: Int) -> some View {
+        #if targetEnvironment(macCatalyst)
+        self
+        #else
         if let coordinator {
             modifier(DemoGameHost(coordinator: coordinator, depth: depth))
         } else {
             self
         }
+        #endif
     }
 
     /// The window's root as the last host of the demo: it presents when no
     /// screen above it can.
     func demoGameWindowHost(_ coordinator: DemoGameCoordinator) -> some View {
+        #if targetEnvironment(macCatalyst)
+        modifier(MacDemoRouteHost(coordinator: coordinator))
+        #else
         modifier(DemoGameHost(coordinator: coordinator, depth: nil))
+        #endif
     }
 }
 
@@ -310,6 +387,14 @@ private struct DemoThemeTile: View {
     let action: () -> Void
     @Environment(\.surroundTheme) private var surroundingTheme
 
+    private var aspect: CGFloat {
+        #if targetEnvironment(macCatalyst)
+        1.7
+        #else
+        1
+        #endif
+    }
+
     private var markColor: Color {
         surroundingTheme == .standard ? .accentColor : surroundingTheme.selectionMark
     }
@@ -344,7 +429,7 @@ private struct DemoThemeTile: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                ThemePreviewTile(theme: theme)
+                ThemePreviewTile(theme: theme, aspect: aspect)
                     .overlay(alignment: .bottomLeading) {
                         if theme.colorScheme == .dark { badge("moon.fill") }
                     }
@@ -371,7 +456,11 @@ private struct DemoThemeTile: View {
                 if showsName {
                     // Two lines for every name, so the rows of the grid line up.
                     Text(verbatim: theme.title)
+                        #if targetEnvironment(macCatalyst)
+                        .font(.system(size: 12, weight: .medium))
+                        #else
                         .font(.caption2)
+                        #endif
                         .multilineTextAlignment(.center)
                         .lineLimit(2, reservesSpace: true)
                         .frame(maxWidth: .infinity)
@@ -452,20 +541,142 @@ private struct DemoPushedPageLook: ViewModifier {
     }
 }
 
+@MainActor
+private func demoShortcut(_ key: KeyEquivalent) -> KeyboardShortcut? {
+    #if !targetEnvironment(macCatalyst)
+    if #unavailable(iOS 26.0) { return nil }
+    #endif
+    return WindowCommandHost.isSupported ? KeyboardShortcut(key, modifiers: .command) : nil
+}
+
+#if !targetEnvironment(macCatalyst)
+/// A full-screen demo on iPadOS 18 receives taps but misses SwiftUI's
+/// keyboard shortcuts. Install the visible action on its own controller
+/// without taking focus from a text field.
+private struct DemoBoardKey: UIViewRepresentable {
+    let session: DemoGameSession?
+    let pending: BoardPosition?
+
+    // Snapshot the action here. The session keeps its identity across
+    // Submit and Undo, but the controller needs a different shortcut.
+    init(session: DemoGameSession?, autoSubmits: Bool) {
+        let pending = autoSubmits ? nil : session?.stoneForReview
+        self.session = session?.canEnterCoordinate == true || pending != nil ? session : nil
+        self.pending = pending
+    }
+
+    final class Anchor: UIView {
+        static let owners = NSMapTable<UIWindow, Anchor>.weakToWeakObjects()
+        weak var session: DemoGameSession?
+        weak var host: UIViewController?
+        var pending: BoardPosition?
+        var command: UIKeyCommand?
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            if newWindow !== window { detach() }
+            super.willMove(toWindow: newWindow)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            update()
+        }
+
+        func detach() {
+            if let command { host?.removeKeyCommand(command) }
+            command = nil
+            host = nil
+            if let window, Self.owners.object(forKey: window) === self {
+                Self.owners.removeObject(forKey: window)
+            }
+        }
+
+        func update() {
+            guard session != nil, let window else { detach(); return }
+            var responder = next
+            while let current = responder, !(current is UIViewController) { responder = current.next }
+            guard let controller = responder as? UIViewController else { detach(); return }
+            guard host !== controller else { return }
+            detach()
+            Self.owners.object(forKey: window)?.detach()
+            Self.owners.setObject(self, forKey: window)
+            host = controller
+            let key = UIKeyCommand(input: pending == nil ? "l" : "\r", modifierFlags: .command,
+                                   action: #selector(UIWindow.surroundDemoKey(_:)))
+            key.discoverabilityTitle = pending == nil ? String(localized: "Enter Coordinate…") : String(localized: "Submit")
+            key.wantsPriorityOverSystemBehavior = true
+            command = key
+            controller.addKeyCommand(key)
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        // Replacing a stone also replaces its command. A late key event
+        // must never submit a newer choice.
+        if view.pending !== pending || view.session !== session { view.detach() }
+        view.session = session
+        view.pending = pending
+        view.update()
+    }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: Void) {
+        view.session = nil
+        view.pending = nil
+        view.detach()
+    }
+}
+
+private extension DemoGameSession {
+    var stoneForReview: BoardPosition? {
+        guard !isSubmitting, coordinateRequest == nil, let pendingMove, let pendingPosition,
+              pendingPosition.lastMove == pendingMove,
+              pendingPosition.previousPosition === game.currentPosition else { return nil }
+        return pendingPosition
+    }
+}
+
+private extension UIWindow {
+    @objc func surroundDemoKey(_ sender: UIKeyCommand) {
+        guard isKeyWindow, windowScene?.activationState == .foregroundActive,
+              let anchor = DemoBoardKey.Anchor.owners.object(forKey: self),
+              anchor.command === sender, anchor.window === self,
+              let host = anchor.host, host.viewIfLoaded?.window === self,
+              host.presentedViewController == nil, let session = anchor.session else { return }
+        if let pending = anchor.pending {
+            guard session.stoneForReview === pending else { return }
+            session.submit()
+        } else {
+            session.enterCoordinate()
+        }
+    }
+}
+#endif
+
 struct DemoGameView: View {
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
     /// This opening of the demo: its game, its tab and what it wears. It
     /// belongs to the window, so all three outlive this view.
     @ObservedObject var presentation: DemoGamePresentation
     @ObservedObject var store: SurroundService
     @ObservedObject private var session: DemoGameSession
+    @State private var clockOwner = UUID()
     /// Closes the demo for good, as its Back does.
     let close: () -> Void
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
-    @ObservedObject private var preferences = userDefaults
     @StateObject private var stoneSoundPlayer = StonePlacementSoundPlayer()
+    @EnvironmentObject private var navigation: NavigationService
+    #if !targetEnvironment(macCatalyst)
     @State private var unlockPage: SurroundTheme?
     @State private var showingSupporter = false
+    #endif
     @State private var isVisible = false
     /// Counts the look button's taps: only they animate the theme's change.
     @State private var lookRevision = 0
@@ -489,9 +700,8 @@ struct DemoGameView: View {
     private var isTrying: Bool { choice.isTrying(saved: saved, entitlements: store.themeEntitlements) }
     private var isShowingUnchosen: Bool { choice.isShowingUnchosen(saved: saved, entitlements: store.themeEntitlements) }
 
-    private var showsCoordinates: Bool { Setting(.showsBoardCoordinates).wrappedValue }
-    private var autoSubmits: Bool { Setting(.autoSubmitForLiveGames).wrappedValue }
-    private var playsStoneSounds: Bool { Setting(.soundOnStonePlacement).wrappedValue && isVisible }
+    private var autoSubmits: Bool { autoSubmitLive && !session.hasTypedStone }
+    private var playsStoneSounds: Bool { stoneSounds && isVisible }
 
     private func choose(_ theme: SurroundTheme) {
         let result = DemoThemeChoice.choosing(theme, saved: saved, entitlements: store.themeEntitlements)
@@ -511,20 +721,64 @@ struct DemoGameView: View {
         lookRevision += 1
     }
 
-    var body: some View {
-        AppNavigationStack {
+    private func unlock() {
+        #if targetEnvironment(macCatalyst)
+        navigation.showMacStore(.theme(worn.pickerTheme))
+        #else
+        unlockPage = worn.pickerTheme
+        #endif
+    }
+
+    private func becomeSupporter() {
+        #if targetEnvironment(macCatalyst)
+        navigation.showMacStore(.support)
+        #else
+        showingSupporter = true
+        #endif
+    }
+
+    private func startClock() {
+        let window = navigation.announcerWindow
+        session.start(owner: clockOwner) {
+            AppAnnouncer.windows.frontmostWindow == window && Setting(.voiceCountdown).wrappedValue
+        }
+    }
+
+    private func coordinateEntry(_ request: BoardCoordinateRequest) -> some View {
+        BoardCoordinateEntry(request: request) { session.stage($0, from: request) }
+    }
+
+    private var screen: some View {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
                 isShowingUnchosen: isShowingUnchosen,
-                store: store, presentation: presentation, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
+                store: store, presentation: presentation, autoSubmits: autoSubmits,
                 choose: choose,
                 cycleLook: cycleLook,
-                unlock: { unlockPage = worn.pickerTheme },
-                becomeSupporter: { showingSupporter = true }
+                unlock: unlock, becomeSupporter: becomeSupporter
             )
             .navigationTitle(Text("Demo game", comment: "Title of the screen with a local game for trying themes and gameplay settings"))
             .navigationBarTitleDisplayMode(.inline)
+            .modifier(DemoWindowActions(presentation: presentation, close: close))
+            #if targetEnvironment(macCatalyst)
+            .macGameWindow(minimumGameWidth: MacDemoGameLayout.minimumWidth)
+            .sheet(item: $session.coordinateRequest, content: coordinateEntry)
+            #else
+            .background {
+                if #unavailable(iOS 26.0), WindowCommandHost.isSupported {
+                    DemoBoardKey(session: isVisible ? session : nil, autoSubmits: autoSubmits)
+                        .frame(width: 0, height: 0)
+                }
+            }
             .toolbar {
+                if WindowCommandHost.isSupported {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
+                            .keyboardShortcut(demoShortcut("l"))
+                            .disabled(!session.canEnterCoordinate)
+                            .accessibilityIdentifier("demo.coordinate")
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
                         close()
@@ -538,24 +792,44 @@ struct DemoGameView: View {
                     .accessibilityIdentifier(ID.demoClose)
                 }
             }
+            #endif
             // The board's own screen: the clock, the voice and the sounds
             // stop while a pushed page covers it.
             .onAppear {
                 isVisible = true
                 stoneSoundPlayer.prepare(theme: worn, enabled: playsStoneSounds)
-                session.start { Setting(.voiceCountdown).wrappedValue }
+                startClock()
+            }
+            .onReceive(AppAnnouncer.windows.frontmostChanges) { front in
+                if front != navigation.announcerWindow { session.lostFocus(owner: clockOwner) }
             }
             .onDisappear {
                 isVisible = false
-                session.stop()
+                session.stop(owner: clockOwner)
                 stoneSoundPlayer.reset()
             }
             .surroundTheme(worn)
             // As in a game, only the look button animates the theme.
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.38), value: lookRevision)
+            #if targetEnvironment(macCatalyst)
+            .onChange(of: navigation.macStore != nil, initial: true) { _, covered in
+                guard isVisible else { return }
+                if covered {
+                    session.stop(owner: clockOwner)
+                } else {
+                    startClock()
+                }
+            }
+            #else
             // Pushed, not presented: a sheet opened from this screen does
             // not appear and restarts it, while a push in its own stack is
             // sound. The pages keep the app's own look, not the tried theme's.
+            .appNavigationDestination(isPresented: Binding(
+                get: { session.coordinateRequest != nil },
+                set: { if !$0 { session.coordinateRequest = nil } }
+            )) {
+                if let request = session.coordinateRequest { coordinateEntry(request) }
+            }
             .appNavigationDestination(isPresented: Binding(
                 get: { unlockPage != nil },
                 set: { if !$0 { unlockPage = nil } }
@@ -571,7 +845,19 @@ struct DemoGameView: View {
                     .environmentObject(store)
                     .modifier(DemoPushedPageLook())
             }
-        }
+            #endif
+    }
+
+    @ViewBuilder private var destination: some View {
+        #if targetEnvironment(macCatalyst)
+        screen
+        #else
+        AppNavigationStack(isWindowRoot: navigation.gameWindow == .demo(presentation.id)) { screen }
+        #endif
+    }
+
+    var body: some View {
+        destination
         .onReceive(session.game.moveApplied) { move in
             stoneSoundPlayer.play(move: move, theme: worn, enabled: playsStoneSounds)
         }
@@ -585,23 +871,19 @@ struct DemoGameView: View {
             // Off stops what is sounding; on readies the theme's sounds.
             stoneSoundPlayer.prepare(theme: worn, enabled: plays)
         }
-        .onChange(of: session.pendingMove) { _, move in
-            if move != nil, autoSubmits {
-                session.submit()
-            }
-        }
-        .onChange(of: autoSubmits) { _, autoSubmits in
-            // A stone already waiting for Submit is played, since Submit is
-            // gone with the setting on.
-            if autoSubmits, session.pendingMove != nil {
-                session.submit()
-            }
+        .onChange(of: autoSubmits && session.pendingMove != nil) { _, shouldSubmit in
+            if shouldSubmit { session.submit() }
         }
     }
 }
 
 /// The demo's content, observing the game it draws.
 private struct DemoGameContent: View {
+    @AppStorage(.showsBoardCoordinates) private var showsCoordinates: Bool
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.voiceCountdown) private var voiceCountdown: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
+    @AppStorage(.hapticsFeedback) private var haptics: Bool
     @ObservedObject var session: DemoGameSession
     @ObservedObject var game: Game
     let worn: SurroundTheme
@@ -610,13 +892,11 @@ private struct DemoGameContent: View {
     let isShowingUnchosen: Bool
     @ObservedObject var store: SurroundService
     @ObservedObject var presentation: DemoGamePresentation
-    let showsCoordinates: Bool
     let autoSubmits: Bool
     let choose: (SurroundTheme) -> Void
     let cycleLook: () -> Void
     let unlock: () -> Void
     let becomeSupporter: () -> Void
-    @ObservedObject private var preferences = userDefaults
     /// The Duo draws the toolbar as a rail beside the content.
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
 
@@ -650,34 +930,34 @@ private struct DemoGameContent: View {
             boardPosition: game.currentPosition,
             showsCoordinate: showsCoordinates,
             // A second stone while one is on its way would commit over it.
-            playable: !session.isSubmitting,
+            playable: !session.isSubmitting && session.coordinateRequest == nil,
             newMove: $session.pendingMove,
             newPosition: $session.pendingPosition,
+            placementRule: game.placementRule(from: game.currentPosition),
             surfaceIsInScene: worn.usesSceneBoardSurface
         )
         .aspectRatio(1, contentMode: .fit)
-        #if DEBUG && MAIN_APP
-        .overlay {
-            if SurroundUITestContract.isEnabled {
-                // The board is a canvas: this gives XCTest one stable
-                // element over it, with the position as its value.
-                Color.clear
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "Go board"))
-                    .accessibilityIdentifier(ID.demoBoard)
-                    .accessibilityValue(Text(verbatim: boardUITestValue))
-            }
-        }
-        #endif
+        .overlay { boardReading }
     }
 
-    #if DEBUG && MAIN_APP
-    private var boardUITestValue: String {
-        let position = game.currentPosition
-        return "move \(position.lastMoveNumber), \(position.nextToMove == .black ? "black" : "white") to play"
+    private var boardReading: BoardReading {
+        let canEnter = WindowCommandHost.isSupported && session.canEnterCoordinate
+        return BoardReading(position: session.pendingPosition ?? game.currentPosition,
+                            pending: session.pendingMove, showsPreview: false, testValue: boardUITestValue,
+                            enterCoordinate: canEnter ? { session.enterCoordinate() } : nil,
+                            identifier: ID.demoBoard)
     }
-    #endif
+
+    private var boardUITestValue: String? {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isEnabled,
+           !ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardReadingLaunchArgument) {
+            let position = game.currentPosition
+            return "move \(position.lastMoveNumber), \(position.nextToMove == .black ? "black" : "white") to play"
+        }
+        #endif
+        return nil
+    }
 
     private func roundButton(_ systemName: String, label: Text, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -687,37 +967,47 @@ private struct DemoGameContent: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .modifier(GameChromeButtonSurface())
+        .modifier(FloatingControlSurface(shape: Circle()))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
 
     private func actions(withBoardActions: Bool) -> some View {
-        HStack(spacing: 8) {
-            if session.pendingMove != nil, !autoSubmits, !session.isSubmitting {
-                Button {
-                    session.submit()
-                } label: {
-                    Text("Submit")
-                        .font(.headline)
-                        .foregroundStyle(onMark)
-                        .frame(maxWidth: .infinity, minHeight: 34)
+        let submit = Button {
+            session.submit()
+        } label: {
+            Text("Submit")
+                .font(.headline)
+                .foregroundStyle(onMark)
+                .frame(maxWidth: .infinity, minHeight: 34)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+
+        // Keep the fixed size outside the frame so the hint can grow
+        // to two lines in English or three in German.
+        let hint = Text("Tap and drag to place a stone. Drag outside of the board to cancel.")
+            .font(.footnote)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(FloatingControlSurface(shape: RoundedRectangle(cornerRadius: 22)))
+
+        return HStack(spacing: 8) {
+            // Touching a second point clears the old preview on touch
+            // down. A height change here would resize the board and
+            // cancel the gesture before the new point can be selected.
+            ZStack {
+                if session.pendingMove != nil, !autoSubmits, !session.isSubmitting {
+                    hint.hidden()
+                    submit
+                        .keyboardShortcut(demoShortcut(.return))
+                        .accessibilityIdentifier(ID.demoSubmit)
+                } else {
+                    submit.hidden()
+                    hint
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .accessibilityIdentifier(ID.demoSubmit)
-            } else {
-                // The hint is two lines in English and three in German. The
-                // row grows with it: a frame with only a minimum height
-                // takes no more than it is offered, so the fixed size goes
-                // outside the frame. At 44 pt the shape is a capsule.
-                Text("Tap and drag to place a stone. Drag outside of the board to cancel.")
-                    .font(.footnote)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .modifier(GameChromeButtonSurface(shape: RoundedRectangle(cornerRadius: 22)))
             }
             if withBoardActions {
                 roundButton("arrow.uturn.backward", label: Text("Undo", comment: "Button in the demo game that takes back the last stone"), id: ID.demoUndo) {
@@ -747,6 +1037,7 @@ private struct DemoGameContent: View {
             }
         }
         .disabled(!session.canUndo)
+        .help("Undo")
         .accessibilityIdentifier(ID.demoUndo)
         Button {
             session.clear()
@@ -757,6 +1048,7 @@ private struct DemoGameContent: View {
                 Image(systemName: "trash")
             }
         }
+        .help("Clear the board")
         .accessibilityIdentifier(ID.demoClear)
     }
 
@@ -798,13 +1090,16 @@ private struct DemoGameContent: View {
     }
 
     private var gameplayToggles: [(String, Text, Binding<Bool>)] {
-        [
-            ("coordinates", Text("Board coordinates"), Setting(.showsBoardCoordinates).binding),
-            ("haptics", Text("Haptics"), Setting(.hapticsFeedback).binding),
-            ("sounds", Text("Stone sounds"), Setting(.soundOnStonePlacement).binding),
-            ("voice", Text("Voice countdown"), Setting(.voiceCountdown).binding),
-            ("autoSubmit", Text("Auto-submit moves", comment: "Gameplay setting on its card in the demo game: moves are played without a Submit step in live games"), Setting(.autoSubmitForLiveGames).binding),
+        var toggles = [
+            ("coordinates", Text("Board coordinates"), $showsCoordinates),
+            ("sounds", Text("Stone sounds"), $stoneSounds),
+            ("voice", Text("Voice countdown"), $voiceCountdown),
+            ("autoSubmit", Text("Auto-submit moves", comment: "Gameplay setting on its card in the demo game: moves are played without a Submit step in live games"), $autoSubmitLive),
         ]
+        #if !targetEnvironment(macCatalyst)
+        toggles.insert(("haptics", Text("Haptics"), $haptics), at: 1)
+        #endif
+        return toggles
     }
 
     private var gameplayNote: some View {
@@ -989,6 +1284,221 @@ private struct DemoGameContent: View {
         .accessibilityIdentifier(ID.demoTray)
     }
 
+    #if targetEnvironment(macCatalyst)
+    @EnvironmentObject private var ogs: OGSService
+    @EnvironmentObject private var nav: NavigationService
+
+    private var pendingCoordinate: String? {
+        guard case let .placeStone(row, column) = session.pendingMove, !session.isSubmitting else { return nil }
+        return BoardPoint(row: row, column: column).coordinate(width: game.width, height: game.height)
+    }
+
+    @ViewBuilder private var macDemoHint: some View {
+        if let point = pendingCoordinate {
+            Text("Pending stone at \(point)")
+                .fontWeight(.medium)
+                .accessibilityIdentifier("demo.pending")
+        } else {
+            // Let the translated words decide. Measuring with a two-line
+            // limit would make the full hint fit even after truncation.
+            ViewThatFits(in: .vertical) {
+                Text("Click and drag to place a stone. Drag off the board to cancel.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Drag to place. Drag off to cancel.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .help("Click and drag to place a stone. Drag off the board to cancel.")
+            .accessibilityIdentifier("demo.instructions")
+        }
+    }
+
+    private var macActions: some View {
+        HStack(spacing: 10) {
+            macDemoHint
+                .font(.system(size: 12))
+                .foregroundStyle(worn.foreground)
+                .frame(maxWidth: .infinity, maxHeight: 32, alignment: .leading)
+            Group {
+                if pendingCoordinate != nil {
+                    Button("Clear pending stone", systemImage: "xmark.circle") {
+                        if pendingCoordinate != nil { session.undo() }
+                    }
+                    .help(Text("\(Text("Clear pending stone")) (\("Esc"))"))
+                    .accessibilityIdentifier("demo.clearPending")
+                } else {
+                    Button("Enter Coordinate…", systemImage: "keyboard", action: session.enterCoordinate)
+                        .disabled(!session.canEnterCoordinate)
+                        .help(Text("\(Text("Enter Coordinate…")) (\("⌘L"))"))
+                        .accessibilityIdentifier("demo.coordinate")
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
+            .fixedSize()
+            if !autoSubmits {
+                Button {
+                    session.submit()
+                } label: {
+                    Text("Submit").fontWeight(.medium).foregroundStyle(onMark).frame(minWidth: 70)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(session.pendingMove == nil || session.isSubmitting)
+                .help("Submit move (⌘↩)")
+                .accessibilityIdentifier(ID.demoSubmit)
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(GameDetailAppearance.panelBorder) }
+    }
+
+    @ViewBuilder private var macUnlockActions: some View {
+        Button(action: unlock) {
+            Text("Unlock", comment: "Button in the demo game that opens the page of the locked theme being tried")
+                .frame(minWidth: 54)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier(ID.demoUnlock)
+        if store.canMakePayments {
+            Button(action: becomeSupporter) {
+                Text("Become a Supporter").foregroundStyle(onMark)
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier(ID.themeBecomeSupporter)
+        }
+    }
+
+    private var macPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            DemoTrayTabs(presentation: presentation)
+            switch presentation.tab {
+            case .theme:
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 2), spacing: 5) {
+                            ForEach(themes) { theme in
+                                tile(theme, showsName: true)
+                                    .id(theme)
+                            }
+                        }
+                    }
+                    .onChange(of: worn.pickerTheme, initial: true) { previous, selected in
+                        // Center a trial on entry, including its name below
+                        // the preview. Clicking a visible tile keeps its row.
+                        proxy.scrollTo(selected, anchor: previous == selected ? .center : nil)
+                    }
+                    .onChange(of: isTrying) { _, _ in
+                        // The unlock buttons change the available height.
+                        proxy.scrollTo(worn.pickerTheme)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    caption.font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(ID.demoCaption)
+                    if isTrying {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { macUnlockActions }.fixedSize()
+                            VStack(alignment: .leading, spacing: 8) { macUnlockActions }
+                        }
+                        .controlSize(.regular)
+                        .font(.system(size: 12, weight: .medium))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            case .gameplay:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(gameplayToggles, id: \.0) { key, label, isOn in
+                            Toggle(isOn: isOn) { label }
+                                .accessibilityIdentifier(ID.demoSetting(key))
+                        }
+                        Divider()
+                        gameplayNote.foregroundStyle(worn.detailSecondaryForeground)
+                    }
+                    .font(.system(size: 13))
+                    .padding(.top, 8)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        .background(GameDetailAppearance.panel)
+        .overlay(alignment: .leading) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(ID.demoTray)
+    }
+
+    @ToolbarContentBuilder private func macToolbar(_ layout: MacDemoGameLayout) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            MacToolbarControls {
+                if layout.clockWidth == nil {
+                    MacGameToolbarClocks(game: game, topLeftPlayerColor: .black, blocksGameActions: true,
+                                         connection: GameDetailClockConnection(), alwaysConnected: true)
+                        .environmentObject(ogs)
+                        .environmentObject(nav)
+                        .environment(\.surroundTheme, worn)
+                        .id(ObjectIdentifier(game))
+                        .allowsHitTesting(false)
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Demo game", comment: "Title of the screen with a local game for trying themes and gameplay settings")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(verbatim: "19 × 19 · 0:20 + 5 × 0:15")
+                            .font(.system(size: 12))
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 10))
+                    .frame(width: MacGameToolbarClocks.width, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .frame(width: MacGameToolbarClocks.width, height: MacGameToolbarClocks.height)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            MacToolbarControls {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { railActions }.labelStyle(.titleAndIcon).fixedSize()
+                    HStack(spacing: 8) { railActions }.labelStyle(.iconOnly).fixedSize()
+                }
+                .buttonStyle(.bordered)
+                .font(.system(size: 13, weight: .medium))
+            }
+            .frame(width: worn.isFlowingInk ? 292 : 240, height: 40)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    private func macContent(_ layout: MacDemoGameLayout) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: MacDemoGameLayout.gap) {
+                if let width = layout.clockWidth {
+                    clocks(.full, stacked: true)
+                        .frame(width: width)
+                }
+                VStack(spacing: 6) {
+                    board.frame(width: layout.boardSide, height: layout.boardSide)
+                    macActions
+                }
+                .frame(width: layout.boardSide)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            macPanel.frame(width: layout.panelWidth)
+        }
+        .toolbar(removing: .title)
+        .toolbar { macToolbar(layout) }
+        .focusedSceneValue(\.demoBoard, DemoBoardSelection(in: nav, presentation: presentation))
+    }
+    #endif
+
     // MARK: Layout
 
     /// The column beside the board: the clocks over the panel.
@@ -1083,6 +1593,9 @@ private struct DemoGameContent: View {
 
     var body: some View {
         GeometryReader { geometry in
+            #if targetEnvironment(macCatalyst)
+            macContent(MacDemoGameLayout(size: geometry.size))
+            #else
             let layout = DemoGameLayout(size: geometry.size, hasRail: isVerticalToolbar,
                                         fold: SingleGameView.activeDivision(in: geometry))
             arranged(layout)
@@ -1119,6 +1632,7 @@ private struct DemoGameContent: View {
                         AppVerticalToolbarGroup { railActions }
                     }
                 }
+            #endif
         }
         // Submit, Unlock and the settings' cards take the worn theme's mark,
         // as its selection ring does; Classic keeps the app's accent.

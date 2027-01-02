@@ -43,10 +43,14 @@
 	<true/>
 	<key>LSSupportsGameMode</key>
 	<false/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2021 Hong Anh Khoa</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<true/>
+		<key>UIApplicationSupportsTabbedSceneCollection</key>
+		<false/>
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>

@@ -24,13 +24,9 @@ I made this project open source with a permissive license in the hope that it ca
 3. To run against the isolated OGS beta site, select the shared **Surround Beta** scheme. It installs beside the production app with a separate bundle ID, icon, app-group data, and URL scheme.
 
 ### About Surround on macOS
-Surround now builds for Mac Catalyst using the Mac-optimized interface. The app
-and widget build for macOS, while the notification content and notification
-service extensions remain iOS-only for now.
-
-This is the platform foundation rather than the finished desktop experience.
-The current adaptive navigation and game UI are shared with iPadOS, and further
-work will add more Mac-specific interaction and window behavior.
+The Mac Catalyst version is in development. Choose **My Mac (Mac Catalyst)**
+in Xcode to run it. Try **Help ▸ Demo Game** without an OGS account, or see
+the [Mac guide](MACOS.md) for keyboard shortcuts, VoiceOver and game windows.
 
 # Contact
 - Send me a message on either [OGS](https://online-go.com/player/314459/) or the [OGS Forums](https://forums.online-go.com/u/honganhkhoa/summary).

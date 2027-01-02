@@ -4,7 +4,12 @@ extension View {
     /// Inset the content, leaving section backgrounds free to span the page.
     /// Keep text and cards readable on wide iPad and Catalyst windows.
     func profileContentMargins() -> some View {
-        padding(.horizontal, 16)
+        #if targetEnvironment(macCatalyst)
+        let margin: CGFloat = 24
+        #else
+        let margin: CGFloat = 16
+        #endif
+        return padding(.horizontal, margin)
             .frame(maxWidth: 1_100, alignment: .leading)
             .frame(maxWidth: .infinity)
     }
@@ -21,8 +26,12 @@ struct PlayerProfileSectionHeader: View {
             if let count { Text(count, format: .number).foregroundStyle(.secondary) }
         }
         .profileContentMargins()
+        #if targetEnvironment(macCatalyst)
+        .padding(.top, 8)
+        #else
         .padding(.vertical, 6)
         .background(Color(.systemGray3).shadow(radius: 2))
+        #endif
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -111,7 +120,13 @@ struct PlayerProfileGames: View {
                         refreshID: refreshID, attempt: activeGamesAttempt)
     }
 
-    private var previewLimit: Int { usesTwoColumns ? 4 : 2 }
+    #if targetEnvironment(macCatalyst)
+    private let previewPageSize = 8
+    private var previewLimit: Int { previewPageSize }
+    #else
+    private let previewPageSize = 4
+    private var previewLimit: Int { usesTwoColumns ? previewPageSize : 2 }
+    #endif
     private var usesTwoColumns: Bool { isWide && !dynamicTypeSize.isAccessibilitySize }
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 16), count: usesTwoColumns ? 2 : 1)
@@ -263,7 +278,21 @@ struct PlayerProfileGames: View {
 
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if targetEnvironment(macCatalyst)
+            HStack {
+                Text("Game history").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if historyStatus == nil, historyHasNextPage || history.count > previewLimit {
+                    Button("Show All") { navigation.openHistory(for: profile.user) }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileAllHistory)
+                }
+            }
+            .profileContentMargins()
+            .padding(.top, 8)
+            #else
             PlayerProfileSectionHeader(title: "Game history")
+            #endif
             if let historyStatus {
                 GameHistoryLoadStatusView(status: historyStatus, accessibilityIdentifiers: .init(
                     loading: SurroundUITestContract.AccessibilityID.gameHistoryLoading,
@@ -273,6 +302,14 @@ struct PlayerProfileGames: View {
                 ), emptyVerticalPadding: 12, retry: { historyAttempt += 1 })
                 .profileContentMargins()
             } else {
+                #if targetEnvironment(macCatalyst)
+                MacHistoryTable(games: Array(history.prefix(previewLimit)),
+                                perspectivePlayerID: profile.id,
+                                identifier: { SurroundUITestContract.AccessibilityID.profileHistoryGame($0.ogsID ?? 0) }) {
+                    navigation.openGame($0, using: nav)
+                }
+                .profileContentMargins()
+                #else
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Array(history.prefix(previewLimit))) { game in
                         HistoryGameCell(game: game, perspectivePlayerID: profile.id,
@@ -291,6 +328,7 @@ struct PlayerProfileGames: View {
                     .profileContentMargins()
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileAllHistory)
                 }
+                #endif
             }
         }
         .accessibilityElement(children: .contain)
@@ -355,7 +393,7 @@ struct PlayerProfileGames: View {
         historyStatus = .loading
         do {
             for try await page in ogs.fetchFinishedGames(
-                playerId: identity.playerID, page: 1, pageSize: 4,
+                playerId: identity.playerID, page: 1, pageSize: previewPageSize,
                 botGames: profile.user.isBot == true
             ).values {
                 try Task.checkCancellation()

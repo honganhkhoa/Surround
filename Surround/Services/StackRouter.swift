@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import UIKit
+import Observation
 
 /// Lightweight routes. Editable forms and selection callbacks live outside the path.
 enum StackRoute: Hashable {
@@ -9,6 +10,9 @@ enum StackRoute: Hashable {
     case historyGame
     case publicGame
     case waitingGames
+    #if targetEnvironment(macCatalyst)
+    case macDemo
+    #endif
     case game(Int)
     case playerHistory(playerID: Int, opponentID: Int?)
     case playerActiveGames(Int)
@@ -63,6 +67,9 @@ extension StackRoute {
     /// (`IPadTabBarRequests`).
     var drawsActivityBar: Bool {
         switch self {
+        #if targetEnvironment(macCatalyst)
+        case .macDemo: false
+        #endif
         case .homeGame, .historyGame, .publicGame, .game, .messagesConversation, .conversation: false
         case .gameHistory, .waitingGames, .playerHistory, .playerActiveGames, .playerAbout, .profile, .challenge,
              .opponentPicker, .activityItem: true
@@ -196,7 +203,50 @@ final class StackRouter: ObservableObject {
     private(set) var users: [Int: OGSUser] = [:]
     /// What each of the stack's game routes shows (`GamePage`). A page comes
     /// with its route and goes with it (`discardInactiveState()`).
-    @Published private(set) var pages: [StackRoute: GamePage] = [:]
+    @Published private(set) var pages: [StackRoute: GamePage] = [:] {
+        didSet { edits.discardReplacedPages(in: pages) }
+    }
+
+    /// Two views can briefly host a page. Keep only the reason to avoid
+    /// replacing it, never a copy of a move, variation or annotation.
+    struct GameEdit: Equatable {
+        enum Kind { case stone, study }
+        let ticket: LoadTicket
+        let kind: Kind
+    }
+
+    @Observable fileprivate final class GameEdits {
+        var owners: [UUID: GameEdit] = [:]
+
+        func discardReplacedPages(in pages: [StackRoute: GamePage]) {
+            let retained = owners.filter { pages[$0.value.ticket.route]?.ticket == $0.value.ticket }
+            if retained.count != owners.count { owners = retained }
+        }
+    }
+
+    private let edits = GameEdits()
+    var hasStagedStone: Bool { edits.owners.values.contains { $0.kind == .stone } }
+
+    func hasStudy(excluding visible: StackRoute? = nil) -> Bool {
+        edits.owners.values.contains { $0.kind == .study && $0.ticket.route != visible }
+    }
+
+    var stagedGameOnTop: Int? {
+        guard !edits.owners.isEmpty, let top = path.last, let page = pages[top],
+              edits.owners.values.contains(where: { $0.ticket == page.ticket }) else { return nil }
+        return page.game?.ogsID
+    }
+
+    func reportGameEdit(_ edit: GameEdit?, owner: UUID) {
+        guard edits.owners[owner] != edit else { return }
+        if let ticket = edit?.ticket, pages[ticket.route]?.ticket != ticket { return }
+        edits.owners[owner] = edit
+    }
+
+    func forgetGameEdits() {
+        if !edits.owners.isEmpty { edits.owners = [:] }
+    }
+
     /// The loads of the pages that show loading, by their tickets. A load
     /// ends as its page is replaced or goes, whatever the page's views do.
     private var pageLoads: [LoadTicket: AnyCancellable] = [:]
@@ -205,6 +255,13 @@ final class StackRouter: ObservableObject {
     private(set) var activeGamesByPlayer: [Int: ProfileActiveGames] = [:]
     private(set) var aboutProfilesByPlayer: [Int: OGSPlayerProfile] = [:]
     private(set) var drafts: [UUID: ChallengeDraft] = [:]
+    // A form at the root of New Game or Rematch, or a preferred setting
+    // pushed as a view, has no .challenge route. Its view owns the draft,
+    // including while the user switches panes in New Game.
+    weak var formDraft: ChallengeDraft?
+    var hasChallengeDraft: Bool {
+        (tabRoot != nil || isActive) && (!drafts.isEmpty || formDraft != nil)
+    }
     private(set) var selections: [UUID: OpponentSelection] = [:]
     @Published private(set) var isActive = false
 
@@ -258,6 +315,8 @@ final class StackRouter: ObservableObject {
     /// history its list showed. A sheet that it shows again has a new stack.
     func windowClosed() {
         windowCloses.send()
+        forgetGameEdits()
+        formDraft = nil
         hosts = [:]
         startOver()
     }
@@ -418,6 +477,9 @@ final class StackRouter: ObservableObject {
     /// path: Home's game and Game history are siblings, and neither lies over
     /// the other.
     func present(_ route: StackRoute) {
+        #if targetEnvironment(macCatalyst)
+        guard route != .macDemo else { return }  // Requires the window's local session.
+        #endif
         guard !route.showsGameDetail, !path.contains(route) else { return }
         if route == .gameHistory {
             path = [route]
@@ -425,6 +487,18 @@ final class StackRouter: ObservableObject {
             path.append(route)
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    private var demoDidClose: (() -> Void)?
+
+    /// The demo belongs to a tab, like a game, but never has a remote game
+    /// page, a player to look up, or a WebSocket subscription.
+    func presentMacDemo(onRemoval: @escaping () -> Void) {
+        guard tabRoot != nil, !path.contains(.macDemo) else { return }
+        demoDidClose = onRemoval
+        path.append(.macDemo)
+    }
+    #endif
 
     func remove(_ route: StackRoute) {
         guard let index = path.firstIndex(of: route) else { return }
@@ -530,7 +604,12 @@ final class StackRouter: ObservableObject {
     /// Set by a stack whose games open outside it, as Activity's own stack
     /// does: a game opened from a profile there closes the list and opens
     /// in the window instead of being pushed.
-    var gameOpenOverride: ((Int) -> Void)?
+    /// Forward the available board as well. A Settings pick can go to
+    /// another window without downloading a finished game a second time.
+    var gameOpenOverride: ((Int, Game?) -> Void)?
+    /// A dedicated board is the root of its stack, without a game route.
+    /// Profiles can open another game without changing this window's identity.
+    var openRelatedGame: ((Int, Game?) -> Void)?
     /// The tab whose own stack this is; nil in a sheet, a cover or a
     /// popover. A game picked on a tab's stack takes the place of the opens
     /// that would replace it (`NavigationService.gameIsPicked()`).
@@ -571,7 +650,13 @@ final class StackRouter: ObservableObject {
     /// puts any other over the stack's screens. On a tab's own stack either
     /// is a pick on that tab.
     private func openGame(_ gameID: Int, picked game: Game?, using navigation: NavigationService) {
-        if let gameOpenOverride { return gameOpenOverride(gameID) }
+        if let gameOpenOverride { return gameOpenOverride(gameID, game) }
+        if case .game(let current) = navigation.gameWindow, let openRelatedGame {
+            guard isActive else { return }
+            if gameID == current { reset() }
+            else { openRelatedGame(gameID, game) }
+            return
+        }
         if let route = routeShowing(gameID: gameID) {
             if tabRoot != nil { navigation.gameIsPicked() }
             returnTo(route)
@@ -790,6 +875,12 @@ final class StackRouter: ObservableObject {
     }
 
     private func discardInactiveState() {
+        #if targetEnvironment(macCatalyst)
+        if let close = demoDidClose, !path.contains(.macDemo) {
+            demoDidClose = nil
+            close()
+        }
+        #endif
         let playerIDs = Set(path.compactMap { route -> Int? in
             switch route {
             case .profile(let id, _), .conversation(let id), .messagesConversation(let id),
@@ -1553,6 +1644,7 @@ private struct PushedPage<Page: View>: View {
             .environment(\.sceneTitleConnectionLine, nil)
             .activityCustomBar(.pushed)
             .modifier(AppNavigationContentLayout())
+            .modifier(DirectDestinationCommands())
     }
 }
 
@@ -1754,14 +1846,16 @@ struct TabStack<Content: View>: View {
 /// the navigation.
 struct AppNavigationStack<Content: View>: View {
     @StateObject private var navigation = StackRouter()
+    private let isWindowRoot: Bool
     private let content: () -> Content
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    init(isWindowRoot: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.isWindowRoot = isWindowRoot
         self.content = content
     }
 
     var body: some View {
-        StackHost(navigation: navigation, content: content)
+        StackHost(navigation: navigation, isWindowRoot: isWindowRoot, content: content)
     }
 }
 
@@ -1770,7 +1864,7 @@ struct AppNavigationStack<Content: View>: View {
 /// Boolean pushes use AppNavigationLink/appNavigationDestination for the
 /// same policy, but don't get a presented stack's size class: none of them
 /// changes its bar by it.
-private struct StackHost<Content: View>: View {
+struct StackHost<Content: View>: View {
     @EnvironmentObject private var nav: NavigationService
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var gameThemeID = SurroundTheme.standard.rawValue
@@ -1787,8 +1881,11 @@ private struct StackHost<Content: View>: View {
     /// This view among those that draw its stack.
     @State private var host = UUID()
 
-    init(navigation: StackRouter, content: @escaping () -> Content) {
+    private let isWindowRoot: Bool
+
+    init(navigation: StackRouter, isWindowRoot: Bool = false, content: @escaping () -> Content) {
         self.navigation = navigation
+        self.isWindowRoot = isWindowRoot || navigation.tabRoot != nil
         self.content = content
     }
 
@@ -1845,6 +1942,7 @@ private struct StackHost<Content: View>: View {
         // Presented stacks reset it: a sheet or popover inherits its
         // presenter's environment, but never hides that tab's bar.
         .environment(\.owningTabRoot, rootView)
+        .environment(\.isWindowStack, isWindowRoot)
         .environment(\.iPadTabContext, rootView == nil ? nil : iPadTabContext)
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0)
         // Presented stacks have their own safe area and chrome ownership.
@@ -1879,6 +1977,12 @@ private struct StackHost<Content: View>: View {
             GameHistoryView()
         case .waitingGames:
             ActivityRouteList()
+        #if targetEnvironment(macCatalyst)
+        case .macDemo:
+            if let demo = nav.demoGames.presentation {
+                MacDemoRouteScreen(navigation: navigation, presentation: demo)
+            }
+        #endif
         case .playerHistory(let playerID, let opponentID):
             if let player = navigation.users[playerID] {
                 GameHistoryView(player: player, opponentID: opponentID,
@@ -1917,6 +2021,19 @@ private struct StackHost<Content: View>: View {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+/// Keep the dismissal closure out of the stack's destination builder,
+/// just as for the challenge form below.
+private struct MacDemoRouteScreen: View {
+    let navigation: StackRouter
+    let presentation: DemoGamePresentation
+
+    var body: some View {
+        DemoGameView(presentation: presentation) { navigation.remove(.macDemo) }
+    }
+}
+#endif
+
 /// A challenge's form as a route's page. SwiftUI calls
 /// `StackHost.destination(for:)` each time it draws the pages again
 /// (`PushedPage`). The form takes closures, so made there it was a new one
@@ -1954,6 +2071,7 @@ private struct ChallengeRouteScreen: View {
 private struct GameRouteScreen: View {
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var navigation: StackRouter
+    @Environment(\.restoredMainWindow) private var restore
     let route: StackRoute
     /// What the route's page showed last.
     @State private var shownLast: Shown?
@@ -1994,10 +2112,12 @@ private struct GameRouteScreen: View {
         Group {
             switch shown.form {
             case .game:
+                let mode = restore?.mode(for: shown.gameID, tab: navigation.tabRoot)
                 GameDetailView(currentGame: Binding(
                     get: { navigation.pages[route]?.game },
                     set: { navigation.updateShownGame($0, at: route) }
-                ), allowsActiveGamesCarousel: shown.showsCarousel)
+                ), allowsActiveGamesCarousel: shown.showsCarousel, zenMode: mode?.zen ?? false,
+                   interaction: mode?.interaction ?? .forGame(), hasRestoredChatPanel: mode != nil)
             case .loading, .failed:
                 UnloadedGameScreen(route: route, hasFailed: shown.form == .failed)
             }

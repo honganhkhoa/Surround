@@ -126,6 +126,32 @@ final class SuperchatCoverUITests: SurroundJourneyUITestCase {
         keepScreenshot("Online cover, the same run", in: app)
     }
 
+    func testTheCoverKeepsTheReplyThroughAnOutage() throws {
+        try skipOnTheMac()
+        let app = launchCovered()
+        let reply = element(ID.superchatCoverReply, in: app, matching: .textField)
+        let send = element(ID.superchatCoverSend, in: app, matching: .button)
+        let status = query(ID.superchatCoverStatus, in: app)
+        let draft = "Checking the game"
+        tap(reply, description: "Focus the moderator reply", in: app)
+        reply.typeText(draft)
+        XCTAssertTrue(waitForValue(draft, in: reply, timeout: stateSettleTimeout))
+
+        post(.drop)
+        XCTAssertTrue(status.exists(within: 10))
+        XCTAssertEqual(status.label, reconnecting)
+        XCTAssertTrue(waitUntilDisabled(reply))
+        XCTAssertTrue(waitForValue(reconnecting, in: reply, timeout: stateSettleTimeout))
+        XCTAssertTrue(waitForValue(reconnecting, in: send, timeout: stateSettleTimeout))
+        keepScreenshot("Reply held while reconnecting", in: app)
+
+        post(.restore)
+        XCTAssertTrue(waitForAbsence(status, timeout: stateSettleTimeout))
+        XCTAssertTrue(waitForValue(draft, in: reply, timeout: stateSettleTimeout))
+        XCTAssertTrue(reply.isEnabled)
+        keepScreenshot("Unsent reply after reconnecting", in: app)
+    }
+
     func testAReconnectWithoutAResendLiftsTheCover() throws {
         try skipOnTheMac()
         let app = launchCovered()

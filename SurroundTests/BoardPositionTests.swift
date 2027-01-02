@@ -9,6 +9,139 @@ import Combine
 import XCTest
 
 class BoardPositionTests: XCTestCase {
+    func testPrintedCoordinatesRoundTripEveryIntersectionAndSkipI() throws {
+        for (width, height) in [(9, 9), (13, 19), (19, 13), (19, 19), (25, 25)] {
+            for row in 0..<height {
+                for column in 0..<width {
+                    let point = BoardPoint(row: row, column: column)
+                    let name = try XCTUnwrap(point.coordinate(width: width, height: height))
+                    XCTAssertFalse(name.contains("I"))
+                    XCTAssertEqual(BoardPoint(coordinate: name.lowercased(), width: width, height: height), point)
+                }
+            }
+        }
+        XCTAssertEqual(BoardPoint(coordinate: "A1", width: 19, height: 13)?.move, .placeStone(12, 0))
+        XCTAssertEqual(BoardPoint(coordinate: " t13\n", width: 19, height: 13)?.move, .placeStone(0, 18))
+        XCTAssertEqual(BoardPoint(coordinate: "j9", width: 9, height: 9)?.move, .placeStone(0, 8))
+        for text in ["", " ", "I3", "i1", "J0", "A-1", "A+2", "1A", "K1", "A10", "A 1", "ß1",
+                     "A09", "A١", "A１", "A1x", "A1B2", "pass", "..", "9.1", "A0000000000000000001"] {
+            XCTAssertNil(BoardPoint(coordinate: text, width: 9, height: 9), text)
+        }
+    }
+
+
+    func testPointerAndReleaseShareTheGridAcrossWindowSizes() {
+        for (width, height) in [(9, 9), (13, 19), (19, 13), (19, 19), (25, 25)] {
+            for scale: CGFloat in [1, 2, 3] {
+                for side: CGFloat in [400, 401, 510, 763, 1220] {
+                    let cell = floor(side / CGFloat(max(width, height)) * scale) / scale
+                    let grid = BoardHitGrid(width: width, height: height, cell: cell)
+                    for row in 0..<height {
+                        for column in 0..<width {
+                            let point = BoardPoint(row: row, column: column)
+                            let center = grid.center(of: point)
+                            XCTAssertEqual(grid.point(at: center), point)
+                            for offset in [-cell * 0.499, cell * 0.499] {
+                                let edge = CGPoint(x: center.x + offset, y: center.y - offset)
+                                XCTAssertEqual(grid.point(at: edge), point)
+                            }
+                        }
+                    }
+                    XCTAssertNil(grid.point(at: CGPoint(x: -0.01, y: cell)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: cell, y: -0.01)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: cell * CGFloat(width), y: 0)))
+                    XCTAssertNil(grid.point(at: CGPoint(x: 0, y: cell * CGFloat(height))))
+                }
+            }
+        }
+        XCTAssertNil(BoardHitGrid(width: 9, height: 9, cell: 0).point(at: .zero))
+        XCTAssertNil(BoardHitGrid(width: 9, height: 9, cell: 8).point(at: CGPoint(x: CGFloat.nan, y: 1)))
+    }
+
+    func testBoardPressMustFinishOnItsOriginalGridAndPosition() {
+        let board = BoardPosition(width: 19, height: 19)
+        let other = BoardPosition(width: 19, height: 19)
+        func target(_ position: BoardPosition, cell: CGFloat = 28, x: CGFloat = 0,
+                    rule: BoardPosition.PlacementRule = .standard) -> BoardPress.Target {
+            BoardPress.Target(position: ObjectIdentifier(position), frame: CGRect(x: x, y: 0, width: 532, height: 532),
+                              grid: BoardHitGrid(width: 19, height: 19, cell: cell), action: .play(rule))
+        }
+
+        let start = target(board)
+        var press = BoardPress.idle
+        XCTAssertFalse(press.end(on: start))
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.end(on: start), "A quick click only needs one drag update.")
+        let changes: [BoardPress.Target?] = [
+            target(other), target(board, cell: 28.5), target(board, x: 280),
+            target(board, rule: .selfCaptureAllowed), target(board, rule: .freeHandicap), nil
+        ]
+        for replacement in changes {
+            XCTAssertTrue(press.update(on: start))
+            XCTAssertFalse(press.end(on: replacement))
+            XCTAssertTrue(press.update(on: start))
+            XCTAssertFalse(press.update(on: replacement))
+            XCTAssertFalse(press.update(on: start), "Resizing back must not revive a cancelled gesture.")
+            XCTAssertFalse(press.end(on: start))
+        }
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.update(on: start))
+        XCTAssertTrue(press.end(on: start))
+    }
+
+    func testScoringUsesTheReleasePointAndDropsAChangedProposal() {
+        let board = Self.position(fromVisualStrings: ["bbw", "--w"])
+        let grid = BoardHitGrid(width: 3, height: 2, cell: 28)
+        func scoring(_ option: StoneRemovalOption = .toggleGroup) -> BoardPress.Target {
+            BoardPress.Target(position: ObjectIdentifier(board),
+                              frame: CGRect(x: 12, y: 18, width: 84, height: 56), grid: grid,
+                              action: .score(option, removed: board.removedStones ?? []))
+        }
+        let group = scoring(), single = scoring(.toggleSinglePoint)
+        let black = grid.point(at: CGPoint(x: 14, y: 14))
+        let white = grid.point(at: CGPoint(x: 70, y: 42))
+        XCTAssertEqual(group.scoringPoints(at: black, on: board), [[0, 0], [0, 1]])
+        XCTAssertEqual(group.scoringPoints(at: white, on: board), [[0, 2], [1, 2]])
+        XCTAssertEqual(single.scoringPoints(at: white, on: board), [[1, 2]])
+        XCTAssertEqual(group.scoringPoints(at: BoardPoint(row: 1, column: 0), on: board), [[1, 0], [1, 1]])
+        XCTAssertNil(group.scoringPoints(at: grid.point(at: CGPoint(x: 84, y: 42)), on: board))
+        XCTAssertNil(group.scoringPoints(at: black, on: BoardPosition(width: 3, height: 2)))
+
+        var press = BoardPress.idle
+        XCTAssertTrue(press.update(on: group))
+        XCTAssertFalse(press.end(on: single), "A different removal tool requires a new gesture.")
+        XCTAssertTrue(press.update(on: group))
+        board.removedStones = [[0, 0]]
+        XCTAssertNil(group.scoringPoints(at: black, on: board), "The same object now holds a different proposal.")
+        XCTAssertFalse(press.end(on: scoring()))
+        XCTAssertEqual(scoring().scoringPoints(at: black, on: board), [[0, 0]])
+        XCTAssertTrue(press.update(on: scoring()))
+        XCTAssertFalse(press.update(on: nil))
+        XCTAssertFalse(press.end(on: scoring()), "Returning to the window cannot send the interrupted edit.")
+        XCTAssertEqual(board.removedStones, [[0, 0]])
+    }
+
+    func testPreviewChecksLegalityWithoutAlteringThePosition() throws {
+        let original = ["--wb-", "-w-wb", "--wb-"]
+        let board = Self.position(fromVisualStrings: original)
+        let point = BoardPoint(row: 1, column: 2)
+        let preview = try XCTUnwrap(point.placement(on: board, rule: .standard))
+        XCTAssertTrue(preview.previousPosition === board)
+        XCTAssertEqual(preview.lastMove, point.move)
+        Self.assertPositionEqual(position: board, visualStrings: original)
+        XCTAssertEqual(board.nextToMove, .black)
+        XCTAssertEqual(board.lastMoveNumber, 0)
+        XCTAssertNil(BoardPoint(row: -1, column: 1).placement(on: board, rule: .selfCaptureAllowed))
+        XCTAssertNil(BoardPoint(row: 0, column: 5).placement(on: board, rule: .selfCaptureAllowed))
+        XCTAssertNil(BoardPoint(row: 1, column: 1).placement(on: board, rule: .standard))
+        XCTAssertNil(BoardPoint(row: 1, column: 3).placement(on: preview, rule: .standard),
+                     "The ko recapture is illegal even though that intersection is empty")
+        let selfCapture = Self.position(fromVisualStrings: ["----w", "---wb", "--wb-"])
+        let corner = BoardPoint(row: 2, column: 4)
+        XCTAssertNil(corner.placement(on: selfCapture, rule: .standard))
+        XCTAssertNotNil(corner.placement(on: selfCapture, rule: .selfCaptureAllowed))
+        Self.assertPositionEqual(position: selfCapture, visualStrings: ["----w", "---wb", "--wb-"])
+    }
 
     override func setUpWithError() throws {
         // Put setup code here. This method is called before the invocation of each test method in the class.

@@ -7,79 +7,37 @@
 
 import SwiftUI
 
-private let timeSteps = [
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
-    15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
-    70, 80, 90,
-    105, 120,
-    150, 180, 210, 240, 270, 300,
-    360, 420, 480, 540, 600, 720,
-    900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600,
-    4200, 4800, 5400, 6000, 6600, 7200,
-    8100, 9000, 9900, 10800,
-    12600, 14400,
-    16200, 18000, 19800, 21600,
-    25200, 28800, 36000, 43200,
-    57600, 72000,
-    86400,
-    86400 + 43200,
-    86400 * 2,
-    86400 * 3,
-    86400 * 4,
-    86400 * 5,
-    86400 * 6,
-    86400 * 7,
-    86400 * 8,
-    86400 * 9,
-    86400 * 10,
-    86400 * 11,
-    86400 * 12,
-    86400 * 13,
-    86400 * 14,
-    86400 * 21,
-    86400 * 28
-]
+private func timeLabel(prefix: String, value: String) -> AttributedString {
+    var label = AttributedString(prefix)
+    label.font = .body.bold()
+    label.append(AttributedString(value))
+    return label
+}
 
-private let stepIndex: [Int: Int] = {
-    var result = [Int: Int]()
-    for index in timeSteps.indices {
-        result[timeSteps[index]] = index
-    }
-    return result
-}()
+private struct TimeStepper: View {
+    let value: Binding<Int?>
+    let range: ClosedRange<Int>
+    let canBeZero: Bool
+    let name: String
 
-struct TimeStepper<Label>: View where Label: View {
-    var value: Binding<Int?>
-    var range: ClosedRange<Int>
-    var canBeZero = false
-    var label: () -> Label
-    
     var body: some View {
-        if let wrappedValue = value.wrappedValue {
-            Stepper(
+        if let seconds = value.wrappedValue {
+            let steps = GameDurationSteps(range: range, canBeZero: canBeZero)
+            let duration = durationString(seconds: seconds, longFormat: true)
+            GameSettingStepper(
+                Text(verbatim: name),
                 value: Binding(
-                    get: { wrappedValue },
-                    set: {
-                        if wrappedValue == 0 && $0 > wrappedValue {
-                            value.wrappedValue = range.lowerBound
-                        } else if let index = stepIndex[wrappedValue] {
-                            if $0 < wrappedValue {
-                                if wrappedValue == range.lowerBound && canBeZero {
-                                    value.wrappedValue = 0
-                                } else if index > 0 {
-                                    value.wrappedValue = timeSteps[index - 1]
-                                }
-                            } else if $0 > wrappedValue && index < timeSteps.count - 1 {
-                                value.wrappedValue = timeSteps[index + 1]
-                            }
-                        }
+                    get: { value.wrappedValue ?? seconds },
+                    set: { requested in
+                        guard let current = value.wrappedValue else { return }
+                        let next = steps.adjust(current, toward: requested)
+                        if next != current { value.wrappedValue = next }
                     }
                 ),
-                in: canBeZero ? 0...range.upperBound : range,
-                label: label
-            )
-        } else {
-            EmptyView()
+                in: steps.bounds, reading: Text(verbatim: duration), alignValue: true
+            ) {
+                Text(timeLabel(prefix: "\(name): ", value: duration))
+            }
         }
     }
 }
@@ -167,27 +125,22 @@ struct TimeControlAdjustmentSteppers: View {
         }
     }
 
-    private func boldLabel(prefix: String, value: String) -> AttributedString {
-        var label = AttributedString(prefix)
-        label.font = .body.bold()
-        label.append(AttributedString(value))
-        return label
-    }
-
-    func timeStepper(keyPath: WritableKeyPath<TimeControl.TimeControlCodingData, Int?>, canBeZero: Bool = false, label: String) -> some View {
-        TimeStepper(
-            value: Binding(
-                get: { timeControl.codingData[keyPath: keyPath] },
-                set: { timeControl.codingData[keyPath: keyPath] = $0 }
-            ),
-            range: timeRanges[timeControlSpeed]![keyPath]!,
-            canBeZero: canBeZero
-        ) {
-            Text(
-                boldLabel(
-                    prefix: "\(label): ",
-                    value: durationString(seconds: timeControl.codingData[keyPath: keyPath]!, longFormat: true)
-                )
+    @ViewBuilder
+    private func timeStepper(
+        keyPath: WritableKeyPath<TimeControl.TimeControlCodingData, Int?>,
+        canBeZero: Bool = false, label: String
+    ) -> some View {
+        let speed = timeControlSpeed == .rapid ? .live : timeControlSpeed
+        if let range = timeRanges[speed]?[keyPath] {
+            let minimum = keyPath == \.maxTime ? timeControl.system.minimumFischerMaxTime : nil
+            let lower = max(range.lowerBound, minimum ?? range.lowerBound)
+            TimeStepper(
+                value: Binding(
+                    get: { timeControl.codingData[keyPath: keyPath] },
+                    set: { timeControl.codingData[keyPath: keyPath] = $0 }
+                ),
+                range: lower...max(lower, range.upperBound),
+                canBeZero: canBeZero, name: label
             )
         }
     }
@@ -198,9 +151,14 @@ struct TimeControlAdjustmentSteppers: View {
             case .ByoYomi:
                 timeStepper(keyPath: \.mainTime, canBeZero: true, label: String(localized: "Main time"))
                 if let periods = timeControl.periods {
-                    Stepper(value: Binding(get: { periods }, set: { timeControl.periods = $0 }), in: 1...300) {
-                        Text(boldLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
+                    GameSettingStepper(
+                        Text("Periods"),
+                        value: Binding(get: { timeControl.periods ?? periods }, set: { timeControl.periods = $0 }),
+                        in: 1...300, reading: Text(verbatim: String(periods)), alignValue: true
+                    ) {
+                        Text(timeLabel(prefix: String(localized: "Periods: "), value: "\(periods)"))
                     }
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.timePeriods)
                 }
                 timeStepper(keyPath: \.periodTime, label: String(localized: "Time per period"))
             case .Fischer:
@@ -211,14 +169,15 @@ struct TimeControlAdjustmentSteppers: View {
                 timeStepper(keyPath: \.mainTime, canBeZero: true, label: String(localized: "Main time"))
                 timeStepper(keyPath: \.periodTime, label: String(localized: "Time per period"))
                 if let stonePerPeriod = timeControl.stonesPerPeriod {
-                    Stepper(
+                    GameSettingStepper(
+                        Text("Stones per period"),
                         value: Binding(
-                            get: { stonePerPeriod },
+                            get: { timeControl.stonesPerPeriod ?? stonePerPeriod },
                             set: { timeControl.stonesPerPeriod = $0 }
                         ),
-                        in: 1...50
+                        in: 1...50, reading: Text(verbatim: String(stonePerPeriod)), alignValue: true
                     ) {
-                        Text(boldLabel(prefix: String(localized: "Stone per period: "), value: "\(stonePerPeriod)"))
+                        Text(timeLabel(prefix: String(localized: "Stone per period: "), value: "\(stonePerPeriod)"))
                     }
                 }
             case .Simple:
@@ -232,93 +191,112 @@ struct TimeControlAdjustmentSteppers: View {
     }
 }
 
-struct TimeSystemPickerView: View {
-    var blitzTimeControl: Binding<TimeControl>
-    var liveTimeControl: Binding<TimeControl>
-    var correspondenceTimeControl: Binding<TimeControl>
-    @Binding var timeControlSpeed: TimeControlSpeed
-    @Binding var isBlitz: Bool
-    @Binding var pauseOnWeekend: Bool
+struct GameSpeedEstimate: View {
+    let speed: TimeControlSpeed
 
-    var finalTimeControlSpeed: TimeControlSpeed {
-        if timeControlSpeed == .correspondence {
-            return .correspondence
-        } else {
-            if isBlitz {
-                return .blitz
-            } else {
-                return timeControlSpeed
-            }
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { contents }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { contents }
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameEstimatedSpeed)
+    }
+
+    @ViewBuilder
+    private var contents: some View {
+        Label("Estimated speed on this board", systemImage: "info.circle")
+        Text(verbatim: speed.localizedString()).bold()
+    }
+}
+
+struct TimeSystemPickerView: View {
+    @ObservedObject var draft: ChallengeDraft
+
+    private var speedPicker: some View {
+        Picker("Game speed", selection: $draft.timeControlSpeed) {
+            Text("Live").tag(TimeControlSpeed.live)
+            Text("Correspondence").tag(TimeControlSpeed.correspondence)
+        }
+        .pickerStyle(.segmented)
+        #if targetEnvironment(macCatalyst)
+        .labelsHidden()
+        .frame(maxWidth: MacSegmentedWidths.speed)
+        #endif
+    }
+
+    @ViewBuilder
+    private var speedOption: some View {
+        if draft.timeControlSpeed == .live {
+            Toggle("Blitz", isOn: $draft.isBlitz)
+        } else if draft.timeControlSpeed == .correspondence {
+            Toggle("Pause on weekend", isOn: $draft.pauseOnWeekend)
         }
     }
 
-    var finalTimeControl: Binding<TimeControl> {
-        switch finalTimeControlSpeed {
-        case .blitz:
-            return blitzTimeControl
-        case .live, .rapid:
-            return liveTimeControl
-        case .correspondence:
-            return correspondenceTimeControl
+    private var speedControls: some View {
+        #if targetEnvironment(macCatalyst)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                speedPicker
+                speedOption.fixedSize()
+            }
+            VStack(spacing: 8) {
+                speedPicker
+                speedOption
+            }
         }
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        #else
+        VStack(alignment: .leading, spacing: 10) {
+            speedPicker
+            speedOption.font(.subheadline)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 20)
+        #endif
     }
 
     var body: some View {
-        let defaultOptions = finalTimeControlSpeed.defaultTimeOptions
+        let speed = draft.finalTimeControlSpeed
+        let defaultOptions = speed.defaultTimeOptions
+        let clock = draft.editableClock
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Picker(selection: $timeControlSpeed.animation(), label: Text("Game speed")) {
-                    Text("Live").tag(TimeControlSpeed.live)
-                    Text("Correspondence").tag(TimeControlSpeed.correspondence)
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .padding(.horizontal)
-                if timeControlSpeed == .live {
-                    Spacer().frame(height: 10)
-                    Toggle(isOn: $isBlitz) {
-                        Text("Blitz").font(.subheadline)
-                    }.padding(.horizontal)
-                } else if timeControlSpeed == .correspondence {
-                    Spacer().frame(height: 10)
-                    Toggle(isOn: $pauseOnWeekend) {
-                        Text("Pause on weekend").font(.subheadline)
-                    }.padding(.horizontal)
-                }
-                Spacer().frame(height: 20)
+                speedControls
+                #if !targetEnvironment(macCatalyst)
                 Divider()
-                ForEach(defaultOptions.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button(action: {
-                            withAnimation {
-                                finalTimeControl.wrappedValue = defaultOptions[index].timeControlObject
-                            }
-                        }) {
-                            HStack {
-                                Text(defaultOptions[index].name).font(.headline)
-                                    .padding()
-                                Spacer()
-                                if defaultOptions[index].name == finalTimeControl.wrappedValue.systemName {
-                                    Image(systemName: "checkmark")
-                                        .padding()
+                #endif
+                GameSettingOptions {
+                    ForEach(defaultOptions, id: \.self) { option in
+                        let selected = option.timeControlObject.timeControl == clock.wrappedValue.timeControl
+                        GameSettingChoice(title: option.name, selected: selected) {
+                            // Swapping clocks replaces every control in the editor.
+                            // A cross-fade puts the outgoing values under the new ones.
+                            draft.selectClock(option)
+                        } details: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                TimeControlAdjustmentSteppers(timeControl: clock, timeControlSpeed: speed)
+                                clock.wrappedValue.system.descriptionText
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let estimate = draft.differentEstimatedSpeed {
+                                    GameSpeedEstimate(speed: estimate)
                                 }
                             }
-                        }
-                        if defaultOptions[index].name == finalTimeControl.wrappedValue.systemName {
-                            VStack(alignment: .leading) {
-                                TimeControlAdjustmentSteppers(
-                                    timeControl: finalTimeControl,
-                                    timeControlSpeed: finalTimeControlSpeed
-                                )
-                                finalTimeControl.wrappedValue.system.descriptionText
-                            }
+                            #if !targetEnvironment(macCatalyst)
                             .font(.subheadline)
-                            .padding(.horizontal)
-                            .padding(.bottom)
+                            #endif
                         }
-                        Divider()
+                        if option != defaultOptions.last { Divider() }
                     }
                 }
-            }.padding(.vertical)
+            }
+            .padding(.vertical)
         }
         .navigationBarTitle("Advanced time settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -327,75 +305,25 @@ struct TimeSystemPickerView: View {
 
 #if DEBUG
 #Preview("Advanced time — Blitz") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed = TimeControlSpeed.live
-    @Previewable @State var isBlitz = true
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft: ChallengeDraft = {
+        let draft = ChallengeDraft()
+        draft.isBlitz = true
+        return draft
+    }()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 
 #Preview("Advanced time — Live") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed = TimeControlSpeed.live
-    @Previewable @State var isBlitz = false
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft = ChallengeDraft()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 
 #Preview("Advanced time — Correspondence") {
-    @Previewable @State var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @Previewable @State var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @Previewable @State var timeControlSpeed =
-        TimeControlSpeed.correspondence
-    @Previewable @State var isBlitz = false
-    @Previewable @State var pauseOnWeekend = true
-
-    NavigationStack {
-        TimeSystemPickerView(
-            blitzTimeControl: $blitzTimeControl,
-            liveTimeControl: $liveTimeControl,
-            correspondenceTimeControl: $correspondenceTimeControl,
-            timeControlSpeed: $timeControlSpeed,
-            isBlitz: $isBlitz,
-            pauseOnWeekend: $pauseOnWeekend
-        )
-    }
+    @Previewable @StateObject var draft: ChallengeDraft = {
+        let draft = ChallengeDraft()
+        draft.timeControlSpeed = .correspondence
+        return draft
+    }()
+    NavigationStack { TimeSystemPickerView(draft: draft) }
 }
 #endif

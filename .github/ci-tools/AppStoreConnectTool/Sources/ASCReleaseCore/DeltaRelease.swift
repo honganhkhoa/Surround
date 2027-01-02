@@ -113,6 +113,11 @@ public enum DeltaPlanBuilder {
     public static func build(release: NormalizedRelease, configuration: LocaleConfiguration,
                              snapshot: RemoteSnapshot, duoInspection: JSONValue?,
                              screenshotsRoot: URL) throws -> DeltaPlan {
+        // A DeltaPlan carries iOS and Duo placement IDs and has no platform
+        // field. A Mac review must go through the platform-bound manifest.
+        guard release.platform == "IOS", configuration.platform == "IOS", snapshot.platform == "IOS" else {
+            throw ReleaseToolError.validation("Delta plans support iOS only")
+        }
         guard snapshot.requestedVersion == release.version, snapshot.bundleId == release.bundleId,
               let target = snapshot.targetVersion, target.versionString == release.version else {
             throw ReleaseToolError.validation("Delta publication needs an existing \(release.version) version in the snapshot")

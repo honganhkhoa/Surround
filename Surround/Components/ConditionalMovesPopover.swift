@@ -124,13 +124,22 @@ struct ConditionalMovesButton: View {
                 .frame(minHeight: 24)
                 .contentShape(Rectangle())
             } else if usesToolbarStyle {
+                #if targetEnvironment(macCatalyst)
+                // Keep the symbol inside a layout. Catalyst otherwise
+                // promotes it to a menu that replaces all three controls.
+                ViewThatFits(in: .horizontal) {
+                    Label("Conditional moves", systemImage: "envelope.and.arrow.trianglehead.branch")
+                        .labelStyle(.titleAndIcon)
+                        .fixedSize()
+                    icon.font(.system(size: 15, weight: .medium))
+                }
+                #else
                 // A toolbar leaves a button without a title out of its More menu.
                 Label("Conditional moves", systemImage: "envelope.and.arrow.trianglehead.branch")
                     .labelStyle(.iconOnly)
+                #endif
             } else {
-                Image(systemName: "envelope.and.arrow.trianglehead.branch")
-                    .font(context == .gameDetail ? .system(size: 14)
-                          : usesClearGlass ? .system(size: min(iconSize, 24)) : nil)
+                icon
             }
         }
         .modifier(ConditionalMoveButtonSurface(usesClearGlass: usesClearGlass,
@@ -158,6 +167,12 @@ struct ConditionalMovesButton: View {
         }
         .appReviewPresentationBlocked(isPresented)
     }
+
+    private var icon: some View {
+        Image(systemName: "envelope.and.arrow.trianglehead.branch")
+            .font(usesToolbarStyle ? nil : context == .gameDetail ? .system(size: 14)
+                  : usesClearGlass ? .system(size: min(iconSize, 24)) : nil)
+    }
 }
 
 private struct ConditionalMoveButtonSurface: ViewModifier {
@@ -165,15 +180,23 @@ private struct ConditionalMoveButtonSurface: ViewModifier {
     var usesToolbarStyle: Bool
     var usesHomeLineStyle = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
     @ViewBuilder func body(content: Content) -> some View {
         if usesHomeLineStyle {
             content.buttonStyle(.plain)
         } else if usesToolbarStyle {
+            #if targetEnvironment(macCatalyst)
+            content.buttonStyle(MacGameModeButtonStyle(width: MacGameModeLayout.height))
+                .help("Conditional moves")
+            #else
             content.buttonStyle(.plain).tint(Color.conditionalMoveHighlight)
                 .foregroundStyle(Color.conditionalMoveHighlight)
-        } else if usesClearGlass, #available(iOS 26, *), !reduceTransparency {
+            #endif
+        } else if usesClearGlass, #available(iOS 26, *), !reduceTransparency, contrast != .increased {
             content.buttonStyle(.plain).padding(.horizontal, 10).frame(minHeight: 44)
-                .glassEffect(.clear.interactive(), in: Capsule())
+                .glassEffect(.clear.interactive(!reduceMotion), in: Capsule())
                 .foregroundStyle(Color.conditionalMoveHighlight)
         } else {
             content.buttonStyle(.borderedProminent).controlSize(.small)
@@ -228,10 +251,7 @@ struct ConditionalMovesPopoverGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(
-                "Conditional moves plan",
-                comment: "Title above the saved conditional-move variations in the popover."
-            )
+            planTitle
             .font(.headline)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, spacing * 1.5)
@@ -265,6 +285,23 @@ struct ConditionalMovesPopoverGrid: View {
         .accessibilityLabel(Text("Conditional moves"))
         .accessibilityIdentifier(context.popoverAccessibilityIdentifier)
         .presentationCompactAdaptation(.popover)
+    }
+
+    @ViewBuilder private var planTitle: some View {
+        let title = Text(
+            "Conditional moves plan",
+            comment: "Title above the saved conditional-move variations in the popover."
+        )
+        #if targetEnvironment(macCatalyst)
+        // As with the envelope, a bare title can replace the toolbar item
+        // when the popover opens, even after a branch has been selected.
+        ViewThatFits(in: .horizontal) {
+            title.fixedSize()
+            title
+        }
+        #else
+        title
+        #endif
     }
 
     @ViewBuilder

@@ -125,6 +125,7 @@ enum OGSServiceError: Error {
     case staleAuthenticationContext
     case variationSharingUnavailable
     case invalidVariation
+    case challengeActionUnavailable
     case conditionalMovesUpdateUnavailable
     case conditionalMovesUpdateTimedOut
     case conditionalMovesUpdateInterrupted
@@ -253,10 +254,10 @@ struct OGSEnvironment: Equatable {
     static let beta = OGSEnvironment(rootURL: URL(string: "https://beta.online-go.com")!)
 
     /// The environment selected by the active app build configuration.
-    #if OGS_BETA
-    static let current = beta
-    #elseif DEBUG && targetEnvironment(simulator)
+    #if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
     static let current = LocalPushTestServers.saved.environment
+    #elseif OGS_BETA
+    static let current = beta
     #else
     static let current = production
     #endif
@@ -266,7 +267,7 @@ struct OGSEnvironment: Equatable {
     /// the stand-in that the push notification test runs beside its own
     /// companion server.
     var hasCompanionService: Bool {
-        #if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+        #if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
         return LocalPushTestServers.saved.hasCompanionService(for: self)
         #else
         return self == .production
@@ -287,12 +288,11 @@ struct OGSEnvironment: Equatable {
     }
 }
 
-#if DEBUG && targetEnvironment(simulator) && !OGS_BETA
+#if (DEBUG && targetEnvironment(simulator) && !OGS_BETA) || (SURROUND_MAC_PUSH_TEST && MAIN_APP)
 /// The servers on this Mac that stand in for OGS and the companion service
-/// while `PushNotificationUITests` runs. The test's runner saves their
-/// addresses in the app group, so that the notification service extension and
-/// a launch from a tapped notification use them too. Debug simulator builds
-/// only, and only addresses on this Mac.
+/// during a push test. The simulator shares them with its notification
+/// extension. A dedicated Mac test build reads them from its signed fixture,
+/// including when a notification launches a new process.
 enum LocalPushTestServers: Equatable {
     /// No address is saved: the real services, as in every other build.
     case unused
@@ -305,10 +305,24 @@ enum LocalPushTestServers: Equatable {
     static let ogsKey = "com.honganhkhoa.Surround.pushTest.ogs"
     static let companionKey = "com.honganhkhoa.Surround.pushTest.companion"
 
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    #if !DEBUG || !OGS_BETA || !targetEnvironment(macCatalyst)
+    #error("SURROUND_MAC_PUSH_TEST requires a Mac Catalyst Beta Debug app.")
+    #endif
+    static let saved: LocalPushTestServers = {
+        let servers = LocalPushTestServers(ogs: MacPushTest.fixture["ogs"] as? String,
+                                           companion: MacPushTest.fixture["companion"] as? String)
+        guard case let .running(ogs, companion) = servers, ogs != companion else {
+            fatalError("The Mac push test requires two distinct loopback servers.")
+        }
+        return servers
+    }()
+    #else
     static let saved = LocalPushTestServers(
         ogs: userDefaults.string(forKey: ogsKey),
         companion: userDefaults.string(forKey: companionKey)
     )
+    #endif
 
     init(ogs: String?, companion: String?) {
         if ogs == nil, companion == nil {
@@ -343,7 +357,8 @@ enum LocalPushTestServers: Equatable {
     static func address(_ string: String?) -> URL? {
         guard let string, let components = URLComponents(string: string),
               components.scheme == "http", components.host == "127.0.0.1",
-              let port = components.port, components.string == "http://127.0.0.1:\(port)" else { return nil }
+              let port = components.port, (1...65535).contains(port),
+              components.string == "http://127.0.0.1:\(port)" else { return nil }
         return components.url
     }
 }
@@ -370,11 +385,15 @@ final class AlamofireOGSHTTPClient: OGSHTTPClient {
     let session: Session
     let cookieStorage: HTTPCookieStorage?
 
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    static let shared = isolated()
+    #else
     /// Preserves the app's existing shared-session and persistent-cookie behavior.
     static let shared = AlamofireOGSHTTPClient(
         session: .default,
         cookieStorage: Session.default.sessionConfiguration.httpCookieStorage
     )
+    #endif
 
     init(session: Session, cookieStorage: HTTPCookieStorage?) {
         self.session = session
@@ -454,7 +473,10 @@ final class OGSOfflineNoOpWebsocket: OGSWebsocketProtocol {
     var drift = 0.0
     var latency = 0.0
 
-    init(status: OGSWebsocketStatus = .connected) {
+    private var scoringMarks: [Int: Set<[Int]>]
+
+    init(status: OGSWebsocketStatus = .connected, scoringMarks: [Int: Set<[Int]>] = [:]) {
+        self.scoringMarks = scoringMarks
         self.status = status
         opened = status == .connected
         authenticated = status == .connected
@@ -470,6 +492,21 @@ final class OGSOfflineNoOpWebsocket: OGSWebsocketProtocol {
         data: Any?,
         resultCallback: OGSWebsocketResultCallback?
     ) {
+        // Only games explicitly seeded for offline scoring get an echo.
+        // The live client receives the complete proposal after each edit.
+        if command == "game/removed_stones/set", let payload = data as? [String: Any],
+           let gameID = payload["game_id"] as? Int, var marks = scoringMarks[gameID],
+           let removed = payload["removed"] as? Int, (0...1).contains(removed),
+           let stones = payload["stones"] as? String {
+            let points = BoardPosition.points(fromPositionString: stones)
+            if removed == 1 { marks.formUnion(points) } else { marks.subtract(points) }
+            scoringMarks[gameID] = marks
+            let all = BoardPosition.positionString(fromPoints: marks)
+            DispatchQueue.main.async { [weak self] in
+                self?.serverEventCallback?("game/\(gameID)/removed_stones", ["all_removed": all])
+            }
+            return
+        }
         if command == "game/conditional_moves/set",
            let payload = data as? [String: Any],
            let gameID = payload["game_id"] as? Int,
@@ -513,6 +550,9 @@ extension OGSServiceError: LocalizedError {
             return String(localized: "This variation cannot be shared right now")
         case .invalidVariation:
             return String(localized: "This variation is no longer available")
+        case .challengeActionUnavailable:
+            return String(localized: "Check your games and challenges before trying again.",
+                          comment: "An action on an existing challenge may already have started a game.")
         case .conditionalMovesUpdateUnavailable:
             return String(localized: "Conditional moves cannot be updated right now")
         case .conditionalMovesUpdateTimedOut:
@@ -968,6 +1008,55 @@ struct OGSQuickMatchActivitySnapshot: Equatable {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+/// The Dock can create an empty tile on relaunch even though the notification
+/// service remembers a nonzero badge. Writing that same number again can
+/// succeed without updating the tile. Reset it once, with the first real count.
+@MainActor
+final class MacDockBadge {
+    typealias Write = (Int, @escaping @MainActor () -> Void) -> Void
+    private let write: Write
+    private var firstWrite = true
+    private var writing = false
+    private var pending: Int?
+
+    init(write: @escaping Write) {
+        self.write = write
+    }
+
+    func update(_ count: Int) {
+        pending = count
+        writeNext()
+    }
+
+    private func writeNext() {
+        guard !writing, let count = pending else { return }
+        let reset = firstWrite && count > 0
+        firstWrite = false
+        // Keep only the latest count while the system is writing. A move
+        // or logout during the reset must supersede the original count.
+        if !reset { pending = nil }
+        writing = true
+        write(reset ? 0 : count) { [weak self] in
+            guard let self else { return }
+            writing = false
+            writeNext()
+        }
+    }
+
+    #if MAIN_APP
+    static let shared = MacDockBadge { count, finished in
+        UNUserNotificationCenter.current().setBadgeCount(count) { error in
+            #if SURROUND_MAC_PUSH_TEST
+            MacPushTest.report(error == nil ? "badge-set" : "badge-error", number: count)
+            #endif
+            DispatchQueue.main.async { finished() }
+        }
+    }
+    #endif
+}
+#endif
+
 class OGSService: ObservableObject {
     /// Optional state supplied by previews and deterministic clients at
     /// construction time. The service applies this snapshot internally so its
@@ -1027,27 +1116,12 @@ class OGSService: ObservableObject {
         #endif
     }
 
-    static var instances = [String: OGSService]()
-
-    static func instance(forSceneWithID sceneID: String) -> OGSService {
-        if let result = instances[sceneID] {
-            return result
-        } else {
-            let result = OGSService()
-            #if MAIN_APP
-            // Every window reports to, and is covered from, the app's one
-            // superchat store. Init already ran checkLoginStatus, so the
-            // mirror is computed at once.
-            result.superchatStore = .shared
-            #endif
-            instances[sceneID] = result
-            return result
-        }
-    }
     static let ogsRoot = OGSEnvironment.current.rootURL.absoluteString
     private let environment: OGSEnvironment
     private var ogsRoot: String { environment.rootURL.absoluteString }
-    private let persistsRecentPrivateMessagePeers: Bool
+    // Fixture and preview services may share defaults with the running app.
+    // Only an account-backed service owns persistent per-player state.
+    private let usesStoredAccount: Bool
     private static let privateMessageReadMarkersChanged = Notification.Name(
         "Surround.privateMessageReadMarkersChanged"
     )
@@ -1077,11 +1151,58 @@ class OGSService: ObservableObject {
         [Int: PendingConditionalMoveSubmission]()
     @Published private(set) var conditionalMoveSubmissionGameIDs = Set<Int>()
 
+    /// All windows on this account share the same live turn. Neither a
+    /// cancelled view subscription nor an acknowledgement by itself means
+    /// the board is ready for another move.
+    private final class PendingMoveSubmission {
+        let id = UUID()
+        let fromMoveNumber: Int
+        var waitingForSnapshot = false
+        var timeout: DispatchWorkItem?
+
+        init(fromMoveNumber: Int) { self.fromMoveNumber = fromMoveNumber }
+        deinit { timeout?.cancel() }
+    }
+    private struct MoveAlreadySubmitted: Error {}
+    @Published private var pendingMoveSubmissions = [Int: PendingMoveSubmission]()
+
+    #if MAIN_APP || TESTING
+    /// Screens keep the session alive, so closing one window leaves the
+    /// other able to recover without retaining closed screens or old games.
+    private struct ScoringEntry {
+        weak var session: GameScoringSession?
+    }
+    private var scoringSessions = [GameID: ScoringEntry]()
+
+    @MainActor
+    func scoringSession(for id: GameID) -> GameScoringSession {
+        if let session = scoringSessions[id]?.session, session.accountID == user?.id { return session }
+        scoringSessions = scoringSessions.filter { $0.value.session != nil }
+        let session = GameScoringSession(accountID: user?.id)
+        scoringSessions[id] = ScoringEntry(session: session)
+        return session
+    }
+    #endif
+
     /// Account-scoped configuration, session metadata, caches, and read state.
     let preferences: UserDefaults
     private let remoteSettingStore: OGSRemoteSetting
     private let usesSurroundOverviewService: Bool
     private let enablesAppSideEffects: Bool
+    private let setApplicationBadge: (Int) -> Void
+    private var badgePlayerID: Int?
+
+    /// An inactive scene can return without loading an overview. Do not
+    /// replace a restored Dock badge with a launch-time placeholder zero.
+    func reapplyKnownBadge() {
+        guard let player = user?.id, player == badgePlayerID else { return }
+        setApplicationBadge(sortedActiveCorrespondenceGamesOnUserTurn.count)
+    }
+
+    func refreshAfterNotification() {
+        guard isLoggedIn, overviewRequestID == nil else { return }
+        loadOverview(allowsCache: false)
+    }
     private let startsTimers: Bool
 
     private let ogsWebsocket: OGSWebsocketProtocol
@@ -1164,16 +1285,33 @@ class OGSService: ObservableObject {
     private var gameResynchronizationTimeouts = [Int: DispatchWorkItem]()
     private var unresolvedRengoPlayersAfterSnapshot = [Int: Set<Int>]()
     private var publicGameConnectionIDs = Set<Int>()
+    private var publicGameViewers = [UUID: PublicGameFeed]()
+    private var publicGameQuery: UUID?
+    enum PublicGameLoad: Equatable { case idle, loading, loaded, failed }
+    @Published private(set) var publicGameLoad = PublicGameLoad.idle
+    private var wantsGameCount = false
+    private var receivesGameCount = false
     private let authenticationGenerationLock = NSLock()
     private var authenticationGenerationStorage: UInt = 0
 
     /// Account identity can change on the UI thread while detail responses are
     /// decoded on a background queue. Keep the generation snapshot synchronized
     /// so stale-response checks do not introduce a data race of their own.
-    private var authenticationGeneration: UInt {
+    var authenticationGeneration: UInt {
         authenticationGenerationLock.lock()
         defer { authenticationGenerationLock.unlock() }
         return authenticationGenerationStorage
+    }
+
+    /// Match both the player and this sign-in. Logging out and back in
+    /// as the same player must invalidate work from the earlier session.
+    struct AccountIdentity: Hashable {
+        let userID: Int?
+        let generation: UInt
+    }
+
+    var accountIdentity: AccountIdentity {
+        AccountIdentity(userID: user?.id, generation: authenticationGeneration)
     }
 
     /// Preview queues use the same identity fence as their detail requests.
@@ -1256,8 +1394,8 @@ class OGSService: ObservableObject {
     @Published private(set) public var autoMatchEntryById = [String: OGSAutomatchEntry]()
     @Published private(set) var automatchAvailableEntryByID =
         [String: OGSAutomatchAvailableEntry]()
-    @Published private(set) var quickMatchPopularityStats =
-        OGSQuickMatchPopularityStats.empty
+    @Published private(set) var quickMatchPopularityByOwner = [UUID: OGSQuickMatchPopularityStats]()
+    private var initialPopularity = OGSQuickMatchPopularityStats.empty
     let automatchLifecycleEvents = PassthroughSubject<
         OGSAutomatchLifecycleEvent,
         Never
@@ -1267,7 +1405,9 @@ class OGSService: ObservableObject {
     private var automatchIDsAwaitingReplay = Set<String>()
     private var unconfirmedAutomatchEntryIDs = Set<String>()
     private var automatchIDsPendingReconciliation = Set<String>()
-    private var locallyRequestedLiveAutomatchUUID: String?
+    /// Search state is account-wide. Only the originating window receives
+    /// the one-shot opener, which holds that window weakly.
+    private var locallyRequestedLiveAutomatch: (uuid: String, found: ((Int) -> Void)?)?
     private var handledGameStartedNotificationIDs = Set<String>()
     private var latestSocketAuthenticationTime: TimeInterval?
     private var hasFreshServerClockSample = false
@@ -1316,10 +1456,12 @@ class OGSService: ObservableObject {
     }
     private var pendingRealtimeGameStartedNotifications:
         PendingRealtimeGameStartedNotifications?
-    private var wantsAutomatchAvailability = false
+    // Each mounted form owns its rank range and request. The live feed is
+    // shared until the last form closes, including across reconnects.
+    private var automatchAvailabilityOwners = Set<UUID>()
+    private var wantsAutomatchAvailability: Bool { !automatchAvailabilityOwners.isEmpty }
     private var automatchAvailabilitySubscribed = false
-    private var quickMatchPopularityRequest: DataRequest?
-    private var quickMatchPopularityGeneration = UUID()
+    private var popularityRequests = [UUID: (generation: UUID, request: DataRequest)]()
     var waitingGames: Int {
         return challengesSent.count + openChallengeSentById.count + autoMatchEntryById.count
     }
@@ -1336,7 +1478,7 @@ class OGSService: ObservableObject {
     /// client does not know counts as live, so an open challenge with one is
     /// still kept alive.
     static func isWaitingLive<Detail: OGSChallengeGameDetail>(_ game: Detail) -> Bool {
-        game.timeControl.resolvedSpeed(boardWidth: game.width, boardHeight: game.height) != .correspondence
+        !game.isCorrespondence
     }
     #if DEBUG && (MAIN_APP || TESTING)
     /// An Activity state's service installs no observers, so it counts its
@@ -1467,11 +1609,31 @@ class OGSService: ObservableObject {
         challengesReceived.removeAll { $0.id == id }
     }
     #endif
+    /// One decision per challenge across Home, Activity and New Game.
+    /// The account keeps receiving the reply even if the card closes.
+    private final class ChallengeChange {
+        let challengeID: Int
+        let account: UInt
+        var subscription: AnyCancellable?
+        var rosterChanged = false
+
+        init(challengeID: Int, account: UInt) {
+            self.challengeID = challengeID
+            self.account = account
+        }
+    }
+    @Published private var pendingChallengeChanges = [UUID: ChallengeChange]()
+
+    func hasPendingChallengeAction(_ id: Int) -> Bool {
+        let account = authenticationGeneration
+        return pendingChallengeChanges.values.contains { $0.challengeID == id && $0.account == account }
+    }
+
     @Published private(set) public var hostingRengoChallengeById = [Int: OGSSeekgraphChallenge]()
     @Published private(set) public var participatingRengoChallengeById = [Int: OGSSeekgraphChallenge]()
     
     var pendingRengoGames: Int {
-        return participatingRengoChallengeById.count
+        Set(participatingRengoChallengeById.keys).union(hostingRengoChallengeById.keys).count
     }
 
     @Published private(set) public var isLoadingOverview = true
@@ -1496,6 +1658,9 @@ class OGSService: ObservableObject {
     @Published private(set) var friendInvitationsLoading = false
     @Published private(set) var friendInvitationsError: String?
     @Published private(set) var friendshipNotice: OGSFriendshipNotice?
+    #if MAIN_APP || TESTING
+    let friendshipConfirmations = FriendshipConfirmations()
+    #endif
     @Published private(set) var friendshipFailuresByPlayerID = [Int: OGSFriendshipFailure]()
     @Published private(set) var friendshipRefreshRevision: UInt = 0
 
@@ -1703,11 +1868,10 @@ class OGSService: ObservableObject {
             ($0.ogsID ?? .max) < ($1.ogsID ?? .max)
         }
         
-        #if MAIN_APP
-        if enablesAppSideEffects {
-            UNUserNotificationCenter.current().setBadgeCount(self.sortedActiveCorrespondenceGamesOnUserTurn.count)
-        }
-        #endif
+        // A push can change the Dock or Home Screen between refreshes,
+        // even when our own count hasn't changed. Reapply it each time.
+        badgePlayerID = user?.id
+        setApplicationBadge(sortedActiveCorrespondenceGamesOnUserTurn.count)
     }
     
     private func apply(_ state: BootstrapState) {
@@ -1741,7 +1905,7 @@ class OGSService: ObservableObject {
         participatingRengoChallengeById = state.participatingRengoChallengeById
         automatchAvailableEntryByID = state.automatchAvailableEntryByID
         isReconcilingAutomatches = state.isReconcilingAutomatches
-        quickMatchPopularityStats = state.quickMatchPopularityStats
+        initialPopularity = state.quickMatchPopularityStats
         cachedUsersById = state.cachedUsersById
         preferredGameSettings = state.preferredGameSettings
         finishedGamesSnapshot = state.finishedGamesSnapshot
@@ -1786,6 +1950,13 @@ class OGSService: ObservableObject {
             connectsAutomatically: true,
             usesSurroundOverviewService: OGSEnvironment.current.hasCompanionService,
             enablesAppSideEffects: true,
+            setApplicationBadge: { count in
+                #if MAIN_APP && targetEnvironment(macCatalyst)
+                DispatchQueue.main.async { MacDockBadge.shared.update(count) }
+                #elseif MAIN_APP
+                UNUserNotificationCenter.current().setBadgeCount(count)
+                #endif
+            },
             startsTimers: true,
             installsObservers: true,
             remoteSettings: .shared,
@@ -1816,8 +1987,8 @@ class OGSService: ObservableObject {
     /// Creates an OGS service from explicitly scoped dependencies.
     ///
     /// This initializer is the composition point for previews, deterministic
-    /// tests, and live beta players. Production callers continue to use
-    /// `instance(forSceneWithID:)`, which supplies the app's shared services.
+    /// tests, and live beta players. LiveAccount owns the production service
+    /// for all scenes, including its socket, timers and badge updates.
     /// For a multi-player test, create a separate HTTP client, preferences
     /// suite, remote-setting store, and WebSocket instance for every player.
     /// Automatic connection and observers default to enabled, so deterministic
@@ -1838,8 +2009,10 @@ class OGSService: ObservableObject {
     ///     private Surround companion service. Keep this false for OGS-only
     ///     tests so requests go directly to the selected environment.
     ///   - enablesAppSideEffects: Enables app-global behavior such as device
-    ///     registration, widgets, badges, and remote-setting synchronization.
+    ///     registration, widgets, and remote-setting synchronization.
     ///     Tests should keep this false.
+    ///   - setApplicationBadge: The shared live account writes to the system.
+    ///     Isolated clients can observe the counts without touching the Dock.
     ///   - startsTimers: Subscribes to the app clock timer to continuously
     ///     update live game clocks. Deterministic tests normally keep this
     ///     false and drive clock inputs themselves.
@@ -1862,6 +2035,7 @@ class OGSService: ObservableObject {
         connectsAutomatically: Bool = true,
         usesSurroundOverviewService: Bool = false,
         enablesAppSideEffects: Bool = false,
+        setApplicationBadge: @escaping (Int) -> Void = { _ in },
         startsTimers: Bool = false,
         installsObservers: Bool = true,
         gameResynchronizationTimeout: TimeInterval = 15,
@@ -1877,7 +2051,7 @@ class OGSService: ObservableObject {
         initialState: BootstrapState? = nil
     ) {
         self.environment = environment
-        self.persistsRecentPrivateMessagePeers = initialState == nil
+        self.usesStoredAccount = initialState == nil
         self.httpClient = httpClient
         self.gameResynchronizationTimeout = gameResynchronizationTimeout
         self.conditionalMoveSubmissionTimeout = conditionalMoveSubmissionTimeout
@@ -1891,6 +2065,7 @@ class OGSService: ObservableObject {
         self.ogsWebsocket = ogsWebsocket
         self.usesSurroundOverviewService = usesSurroundOverviewService
         self.enablesAppSideEffects = enablesAppSideEffects
+        self.setApplicationBadge = setApplicationBadge
         self.startsTimers = startsTimers
 
         if initialState == nil {
@@ -1964,15 +2139,26 @@ class OGSService: ObservableObject {
         // observers so sample players cannot trigger follow-up requests.
         guard installsObservers else { return }
         
-        activeGamesSortingCancellable = self.$activeGames.collect(.byTime(DispatchQueue.main, 1.0)).receive(on: RunLoop.main).sink(receiveValue: { activeGamesValues in
-            if let activeGames = activeGamesValues.last {
-                self.sortActiveGames(activeGames: activeGames.values)
-                for game in activeGames.values {
-                    self.cachedUserIds.formUnion(Set(game.playerByOGSId.keys))
+        activeGamesSortingCancellable = self.$activeGames
+            #if targetEnvironment(macCatalyst)
+            // The initial empty dictionary is not an overview. A restored
+            // account can already have a Dock badge while OGS reconnects.
+            .dropFirst(initialState == nil && OverviewAccount(preferences) != nil ? 1 : 0)
+            #endif
+            .map { _ in () }
+            .collect(.byTime(DispatchQueue.main, 1.0))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] changes in
+                guard let self, !changes.isEmpty else { return }
+                // A sign-out or a newer overview can land between collecting
+                // a batch and handling it on the next run-loop turn.
+                let games = self.activeGames.values
+                self.sortActiveGames(activeGames: games)
+                for game in games {
+                    self.cachedUserIds.formUnion(game.playerByOGSId.keys)
                 }
                 self.fetchCachedPlayersIfNecessary()
             }
-        })
         
         cachedUsersFetchingCancellable = self.$cachedUserIds.collect(.byTime(DispatchQueue.main, 3.0)).receive(on: RunLoop.main).sink(receiveValue: { values in
             if values.last != nil {
@@ -2004,6 +2190,15 @@ class OGSService: ObservableObject {
     private func onWebsocketServerEvent(name eventName: String, data: Any?) {
         switch eventName {
         case "surround/socketClosed":
+            // Reconnecting restores a snapshot for each desired game.
+            for pending in pendingMoveSubmissions.values {
+                pending.timeout?.cancel()
+                pending.waitingForSnapshot = true
+            }
+            receivesGameCount = false
+            publicGameQuery = nil
+            publicGameLoad = .idle
+            cancelPublicGamesCycling()
             failAllConditionalMoveSubmissions(
                 with: OGSServiceError.conditionalMovesUpdateInterrupted
             )
@@ -2012,8 +2207,7 @@ class OGSService: ObservableObject {
             seekGraphReconnectRequiresSnapshot =
                 seekGraphReconnectRequiresSnapshot
                 || seekGraphAwaitingInitialSnapshot
-                || !openChallengeSentById.isEmpty
-                || !participatingRengoChallengeById.isEmpty
+                || hasPendingSeekGraphChallenges
             seekGraphAwaitingInitialSnapshot = false
             seekGraphConnected = false
             clearSeekGraphSnapshot()
@@ -2024,6 +2218,7 @@ class OGSService: ObservableObject {
             latestSocketAuthenticationTime = nil
             hasFreshServerClockSample = false
             socketAuthenticationGeneration = UUID()
+            cancelPreferredSettingChanges()
             handledGameStartedNotificationIDs.removeAll()
             orphanRealtimeGameStartedNotificationsByID.removeAll()
             completedRealtimeGameIDsSinceAuthentication.removeAll()
@@ -2043,8 +2238,12 @@ class OGSService: ObservableObject {
             // OGS sends them again to the next connection.
             superchatModeratorIDs.removeAll()
         case "surround/socketOpened":
+            if enablesAppSideEffects { SurroundService.shared.retryPendingPushUpdates() }
+            if wantsGameCount { subscribeToGameCount() }
+            refreshVisiblePublicGames()
             hasFreshServerClockSample = false
             socketAuthenticationGeneration = UUID()
+            cancelPreferredSettingChanges()
             orphanRealtimeGameStartedNotificationsByID.removeAll()
             self.reconcileDesiredGameConnections()
         case "surround/socketAuthenticated":
@@ -2054,6 +2253,7 @@ class OGSService: ObservableObject {
             self.reloadRecentPrivateMessageSessions()
             latestSocketAuthenticationTime = currentTime()
             socketAuthenticationGeneration = UUID()
+            cancelPreferredSettingChanges()
             handledGameStartedNotificationIDs.removeAll()
             orphanRealtimeGameStartedNotificationsByID.removeAll()
             completedRealtimeGameIDsSinceAuthentication.removeAll()
@@ -2192,8 +2392,8 @@ class OGSService: ObservableObject {
                     let removedCount = self.autoMatchEntryById.removeValue(
                         forKey: uuid
                     ) == nil ? 0 : 1
-                    if self.locallyRequestedLiveAutomatchUUID == uuid {
-                        self.locallyRequestedLiveAutomatchUUID = nil
+                    if self.locallyRequestedLiveAutomatch?.uuid == uuid {
+                        self.locallyRequestedLiveAutomatch = nil
                     }
                     self.localAutomatchSubmissionTimingByUUID.removeValue(
                         forKey: uuid
@@ -2207,7 +2407,7 @@ class OGSService: ObservableObject {
                 } else if payload["uuid"] is NSNull {
                     let removedCount = self.autoMatchEntryById.count
                     self.autoMatchEntryById.removeAll()
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                    self.locallyRequestedLiveAutomatch = nil
                     self.localAutomatchSubmissionTimingByUUID.removeAll()
                     self.automatchIDsAwaitingReplay.removeAll()
                     self.unconfirmedAutomatchEntryIDs.removeAll()
@@ -2220,10 +2420,11 @@ class OGSService: ObservableObject {
         case "automatch/start":
             if let uuid = (data as? [String: Any] ?? [:])["uuid"] as? String {
                 self.autoMatchEntryById.removeValue(forKey: uuid)
-                let requestedLocally = self.locallyRequestedLiveAutomatchUUID
-                    == uuid
+                let search = self.locallyRequestedLiveAutomatch
+                let requestedLocally = search?.uuid == uuid
+                let gameID = (data as? [String: Any])?["game_id"] as? Int
                 if requestedLocally {
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                    self.locallyRequestedLiveAutomatch = nil
                 }
                 self.localAutomatchSubmissionTimingByUUID.removeValue(
                     forKey: uuid
@@ -2234,10 +2435,11 @@ class OGSService: ObservableObject {
                 self.publishAutomatchLifecycleEvent(
                     .started(
                         uuid: uuid,
-                        gameID: (data as? [String: Any])?["game_id"] as? Int,
+                        gameID: gameID,
                         requestedLocally: requestedLocally
                     )
                 )
+                if requestedLocally, let gameID, gameID > 0 { search?.found?(gameID) }
             }
         case "private-message":
             if let messageData = data as? [String: Any] {
@@ -2266,6 +2468,8 @@ class OGSService: ObservableObject {
             onSeekGraphEvent(data: data)
         case "remote_storage/update":
             processRemoteStorageUpdate(data: data)
+        case "remote_storage/sync_complete":
+            finishRemoteStorageSync()
         case _ where eventName.starts(with: "game/"):
             let components = eventName.split(separator: "/")
             if components.count == 3, let ogsGameId = Int(components[1]) {
@@ -2331,6 +2535,10 @@ class OGSService: ObservableObject {
                 // is incomplete. Finish transport recovery so later move gaps
                 // can recover independently of these missing player records.
                 finishGameResynchronization(gameID: ogsGameId)
+                if let pending = pendingMoveSubmissions[ogsGameId],
+                   pending.waitingForSnapshot || connectedGame.currentPosition.lastMoveNumber != pending.fromMoveNumber {
+                    pendingMoveSubmissions[ogsGameId] = nil
+                }
                 if self.activeGames[ogsGameId] != nil {
                     preferences[.latestOGSOverviewOutdated] = true
                 }
@@ -2373,6 +2581,7 @@ class OGSService: ObservableObject {
                 try connectedGame.makeMove(
                     move: column == -1 ? .pass : .placeStone(row, column)
                 )
+                finishSubmittedMove(gameID: ogsGameId)
             } catch {
                 requestGameResynchronization(
                     gameID: ogsGameId,
@@ -2443,6 +2652,7 @@ class OGSService: ObservableObject {
             }
             let moveCount = OGSUndoRequest.positiveMoveCount(from: data) ?? undoRequest.moveCount
             connectedGame.undoLastMoves(count: moveCount)
+            finishSubmittedMove(gameID: ogsGameId)
         case "undo_requested":
             if let data, let undoRequest = OGSUndoRequest(payload: data) {
                 connectedGame.undoRequest = undoRequest
@@ -2469,6 +2679,7 @@ class OGSService: ObservableObject {
         case "phase":
             if let phase = OGSGamePhase(rawValue: data as? String ?? "") {
                 connectedGame.gamePhase = phase
+                if phase != .play { finishSubmittedMove(gameID: ogsGameId) }
                 failConditionalMoveSubmissionIfStale(
                     gameID: ogsGameId,
                     game: connectedGame
@@ -2561,7 +2772,19 @@ class OGSService: ObservableObject {
                     // An unowned legacy marker cannot safely be assigned to a new login.
                     preferences.reset(.lastSeenPrivateMessageByOGSUserId)
                 }
+                if previousConfig != nil, newValue != nil {
+                    // Direct switches do not go through logout(). Clear
+                    // the old fallback too, or it will seed the new draft.
+                    preferences.reset(.lastAutomatchEntry)
+                    preferences.reset(.lastQuickMatchDraft)
+                }
+                // A fresh identity cannot reuse the previous player's widget,
+                // game snapshot, registration or in-flight overview.
                 forgetShownAccount()
+                forgetStoredGames()
+                if enablesAppSideEffects {
+                    SurroundService.shared.unregisterDevice()
+                }
             }
 
             // Login requests have just established a fresh cookie session, so
@@ -2572,10 +2795,17 @@ class OGSService: ObservableObject {
                 httpClient.cookieStorage?.removeCookies(since: Date.distantPast)
             }
             preferences[.ogsUIConfig] = newValue
+            if accountIdentityChanged { resetRemoteStorage() }
             self.updateSessionId()
             checkLoginStatus()
             followBlockedPlayersAccount()
             if accountIdentityChanged {
+                if enablesAppSideEffects {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    #if MAIN_APP
+                    UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+                    #endif
+                }
                 NotificationCenter.default.post(
                     name: Self.privateMessageAccountChanged,
                     object: preferences,
@@ -2589,7 +2819,8 @@ class OGSService: ObservableObject {
                 ogsWebsocket.closeThenReconnect()
             }
             #if MAIN_APP
-            if enablesAppSideEffects && isLoggedIn && (preferences[.notificationEnabled] == true) {
+            if enablesAppSideEffects, OGSEnvironment.current.hasCompanionService,
+               isLoggedIn, preferences[.notificationEnabled] == true {
                 SystemPlatformServices.shared.registerForRemoteNotifications()
             }
             #endif
@@ -2604,6 +2835,12 @@ class OGSService: ObservableObject {
         // It can be there already, by a sign-in of its own.
         guard user?.id != ogsUIConfig?.user.id else { return }
         forgetShownAccount()
+        // Clear only this service's state. The new account may already
+        // have synchronized its own settings in the shared store.
+        unreadableSettingsDate = nil
+        remoteStorageSync = .current
+        cancelPreferredSettingChanges()
+        preferredGameSettings.removeAll()
         checkLoginStatus()
         followBlockedPlayersAccount()
         ogsWebsocket.closeThenReconnect()
@@ -2615,17 +2852,18 @@ class OGSService: ObservableObject {
     /// the window's pages look here for their games then
     /// (`NavigationService.attach(_:)`), and before the socket reconnects.
     private func forgetShownAccount() {
-        resetPrivateMessageState()
         advanceAuthenticationGeneration()
+        endOverviewLoad()
+        resetPrivateMessageState()
         resetFriendships()
         resetBlockedPlayers()
         automatchAvailabilitySubscribed = false
         automatchAvailableEntryByID.removeAll()
-        quickMatchPopularityGeneration = UUID()
-        quickMatchPopularityRequest?.cancel()
-        quickMatchPopularityRequest = nil
-        quickMatchPopularityStats = .empty
-        locallyRequestedLiveAutomatchUUID = nil
+        for item in popularityRequests.values { item.request.cancel() }
+        popularityRequests.removeAll()
+        quickMatchPopularityByOwner.removeAll()
+        initialPopularity = .empty
+        locallyRequestedLiveAutomatch = nil
         localAutomatchSubmissionTimingByUUID.removeAll()
         handledGameStartedNotificationIDs.removeAll()
         latestSocketAuthenticationTime = nil
@@ -2646,6 +2884,8 @@ class OGSService: ObservableObject {
         clearSeekGraphSnapshot()
         challengesReceived.removeAll()
         challengesSent.removeAll()
+        waitingLiveGames = 0
+        badgePlayerID = nil
         // An in-place account change is equivalent to destroying every
         // game controller in the official client. Remove intent before
         // the socket closes so its close/open cycle cannot repopulate
@@ -2743,24 +2983,22 @@ class OGSService: ObservableObject {
     #endif
 
     func logout() {
-        // The account's stored games go first: as the account goes, this
-        // window loads game pages again, and looks for a copy there.
-        forgetStoredGames()
+        if ogsUIConfig == nil {
+            // Also invalidate requests made while establishing a session.
+            advanceAuthenticationGeneration()
+            endOverviewLoad()
+            forgetStoredGames()
+            if enablesAppSideEffects { SurroundService.shared.unregisterDevice() }
+            resetRemoteStorage()
+        }
         self.ogsUIConfig = nil
-        if enablesAppSideEffects {
-            SurroundService.shared.unregisterDevice()
-        }
-        if enablesAppSideEffects {
-            remoteSettingStore.resetAllSettings()
-        }
-        
+
         preferences.reset(.ogsSessionId)
         preferences.reset(.ogsCsrfCookie)
         preferences.reset(.lastSeenChatIdByOGSGameId)
         preferences.reset(.lastAutomatchEntry)
         preferences.reset(.lastQuickMatchDraft)
         preferences.reset(.lastSeenPrivateMessageByOGSUserId)
-        preferences.reset(.ogsRemoteStorageLastSync)
         FinishedGameCache.shared.clear()
         if enablesAppSideEffects {
             // On a Mac's desktop they stand beside the app's window.
@@ -2770,6 +3008,7 @@ class OGSService: ObservableObject {
 
     /// Empties what the app and its extensions store of an account's games.
     private func forgetStoredGames() {
+        preferences[.overviewLogin] = UUID().uuidString
         preferences.reset(.latestOGSOverview)
         preferences.reset(.latestOGSOverviewTime)
         preferences.reset(.latestOGSOverviewOutdated)
@@ -2791,8 +3030,11 @@ class OGSService: ObservableObject {
                     promise(.failure(error))
                 }
             }
-        }.decode(type: OGSUIConfig.self, decoder: jsonDecoder).receive(on: RunLoop.main).map({ config in
-            if config.user.anonymous == false, self.requestAccount == account {
+        }.decode(type: OGSUIConfig.self, decoder: jsonDecoder).receive(on: RunLoop.main).tryMap({ config in
+            guard self.requestAccount == account else {
+                throw OGSServiceError.staleAuthenticationContext
+            }
+            if config.user.anonymous == false {
                 self.ogsUIConfig = config
             }
             return config
@@ -3151,7 +3393,22 @@ class OGSService: ObservableObject {
         }
     }
     
-    var overviewLoadingCancellable: AnyCancellable?
+    private var overviewLoadingCancellable: AnyCancellable?
+    private var overviewRequestID: UUID?
+    private var overviewCompletions: [() -> Void] = []
+
+    /// A new load supersedes the network request. Each scene still gets
+    /// its completion, including a background task waiting to end.
+    private func endOverviewLoad() {
+        guard overviewRequestID != nil else { return }
+        let completions = overviewCompletions
+        overviewCompletions.removeAll()
+        overviewRequestID = nil
+        overviewLoadingCancellable = nil
+        isLoadingOverview = false
+        DispatchQueue.main.async { completions.forEach { $0() } }
+    }
+
     private func fetchOverviewDirectlyFromOGS() -> AnyPublisher<[String: Any], Error> {
         Future<[String: Any], Error> { promise in
             self.httpClient.session.request("\(self.ogsRoot)/api/v1/ui/overview").validate().responseData { response in
@@ -3189,9 +3446,13 @@ class OGSService: ObservableObject {
     /// observable so cleanup cannot mistake an unavailable OGS backend for an
     /// empty artifact list.
     func refreshOverviewFromOGS() -> AnyPublisher<Void, Error> {
-        fetchOverviewDirectlyFromOGS()
+        let account = requestAccount
+        return fetchOverviewDirectlyFromOGS()
             .receive(on: RunLoop.main)
-            .map { overview in
+            .tryMap { overview in
+                guard self.requestAccount == account else {
+                    throw OGSServiceError.staleAuthenticationContext
+                }
                 self.applyOverview(overview)
             }
             .eraseToAnyPublisher()
@@ -3206,11 +3467,20 @@ class OGSService: ObservableObject {
         self.fetchFriends()
         self.fetchBlockedPlayers()
         
+        let requestID = UUID()
+        let account = requestAccount
+        overviewRequestID = requestID
+        if let finishCallback { overviewCompletions.append(finishCallback) }
         isLoadingOverview = true
         let overviewPublisher: AnyPublisher<[String: Any], Error>
         if usesSurroundOverviewService {
             overviewPublisher = SurroundService.shared.getOGSOverview(allowsCache: allowsCache)
-                .catch { _ in self.fetchOverviewDirectlyFromOGS() }
+                .catch { _ -> AnyPublisher<[String: Any], Error> in
+                    guard self.requestAccount == account else {
+                        return Fail(error: OGSServiceError.staleAuthenticationContext).eraseToAnyPublisher()
+                    }
+                    return self.fetchOverviewDirectlyFromOGS()
+                }
                 .eraseToAnyPublisher()
         } else {
             overviewPublisher = fetchOverviewDirectlyFromOGS()
@@ -3218,10 +3488,9 @@ class OGSService: ObservableObject {
 
         // After a sign-out the answer lists that account's games, which the
         // next one, or a guest, doesn't take.
-        let account = requestAccount
         overviewLoadingCancellable = overviewPublisher.receive(on: RunLoop.main).sink(receiveCompletion: { result in
-            self.isLoadingOverview = false
-            self.overviewLoadingCancellable = nil
+            guard self.overviewRequestID == requestID else { return }
+            self.endOverviewLoad()
             if case .failure(let error) = result {
                 print(error)
                 // Another window can have signed the account out for the same
@@ -3231,11 +3500,8 @@ class OGSService: ObservableObject {
                     self.logout()
                 }
             }
-            if let finishCallback = finishCallback {
-                finishCallback()
-            }
         }, receiveValue: { overviewValue in
-            guard self.requestAccount == account else { return }
+            guard self.overviewRequestID == requestID, self.requestAccount == account else { return }
             self.applyOverview(overviewValue)
         })
     }
@@ -4173,7 +4439,7 @@ class OGSService: ObservableObject {
         // tied to a request submitted by this process. A timestamped push still
         // has to pass relative ordering or adjusted recency checks.
         if start.timestamp == nil {
-            return locallyRequestedLiveAutomatchUUID == entry.uuid
+            return locallyRequestedLiveAutomatch?.uuid == entry.uuid
                     || latestSocketAuthenticationTime == nil
                 ? .cancelAutomatch
                 : .ignore
@@ -4258,31 +4524,19 @@ class OGSService: ObservableObject {
         positiveInteger(notification["game_id"])
     }
 
-    /// Strictly parses a positive JSON integer without accepting bridged
-    /// booleans, fractions, or values that overflow the platform `Int`.
-    /// Internal visibility keeps boundary behavior directly testable.
+    /// Notification IDs may also arrive as decimal strings.
     func positiveInteger(_ rawValue: Any?) -> Int? {
-        if let gameID = rawValue as? NSNumber {
-            guard CFGetTypeID(gameID) != CFBooleanGetTypeID() else {
-                return nil
-            }
-            let double = gameID.doubleValue
-            let integer = gameID.int64Value
-            guard double.isFinite,
-                  double.rounded(.towardZero) == double,
-                  Double(integer) == double,
-                  integer > 0,
-                  integer <= Int64(Int.max) else {
-                return nil
-            }
-            return Int(integer)
-        }
-        if let value = rawValue as? String,
-           let gameID = Int(value),
-           gameID > 0 {
-            return gameID
-        }
-        return nil
+        if let value = rawValue as? String, let id = Int(value), id > 0 { return id }
+        return Self.positiveJSONID(rawValue)
+    }
+
+    /// Foundation bridges true to 1. Only a positive, exactly representable
+    /// JSON number can identify a challenge or game in these replies.
+    private static func positiveJSONID(_ rawValue: Any?) -> Int? {
+        guard let number = rawValue as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let id = Int(exactly: number), id > 0 else { return nil }
+        return id
     }
 
     private func realtimeGameNotificationTimestamp(
@@ -4366,6 +4620,10 @@ class OGSService: ObservableObject {
     /// Invalidates all model and chat subscriptions owned by the previous
     /// authentication context. This must run before closing the socket.
     private func invalidateAllGameConnections() {
+        pendingMoveSubmissions.removeAll()
+        #if MAIN_APP || TESTING
+        scoringSessions.removeAll()
+        #endif
         failAllConditionalMoveSubmissions(
             with: OGSServiceError.conditionalMovesUpdateInterrupted
         )
@@ -4389,6 +4647,8 @@ class OGSService: ObservableObject {
         unresolvedRengoPlayersAfterSnapshot.removeAll()
         cancelAllGameResynchronizations()
         publicGameConnectionIDs.removeAll()
+        publicGameQuery = nil
+        publicGameLoad = .idle
 
         for cancellable in gameDetailCancellable.values {
             cancellable.cancel()
@@ -4420,6 +4680,7 @@ class OGSService: ObservableObject {
         // callback that follows will then see the remaining owners, if any.
         if desired.chatByOwner.isEmpty {
             desiredGameConnections[gameID] = nil
+            finishSubmittedMove(gameID: gameID)
             unresolvedRengoPlayersAfterSnapshot[gameID] = nil
             finishGameResynchronization(gameID: gameID)
             gameDetailCancellable.removeValue(forKey: gameID)?.cancel()
@@ -4889,8 +5150,42 @@ class OGSService: ObservableObject {
         submission.promise(result)
     }
 
+    func hasPendingMove(in game: Game) -> Bool {
+        guard let id = game.ogsID else { return false }
+        return pendingMoveSubmissions[id] != nil
+    }
+
+    private func finishSubmittedMove(gameID: Int, id: UUID? = nil) {
+        guard let pending = pendingMoveSubmissions[gameID], id == nil || id == pending.id else { return }
+        pendingMoveSubmissions[gameID] = nil
+    }
+
+    /// A successful acknowledgement can arrive without a move event.
+    /// A fresh realtime snapshot settles that wait even if the game did
+    /// not advance. Cached overviews assigning gameData cannot do that.
+    func positionAfterSubmission(in game: Game, from moveNumber: Int) -> AnyPublisher<BoardPosition, Error> {
+        let recovered = authoritativeGameSnapshots
+            .filter { [weak self] in $0 === game && self?.hasPendingMove(in: game) == false }
+            .map { $0.currentPosition }
+        let ended = authoritativeGamePhases
+            .filter { $0.game === game && $0.phase != .play }
+            .map { $0.game.currentPosition }
+        return game.$currentPosition.filter { $0.lastMoveNumber != moveNumber }
+            .merge(with: recovered, ended)
+            .prefix(1).setFailureType(to: Error.self).eraseToAnyPublisher()
+    }
+
+    private func recoverSubmittedMove(gameID: Int, id: UUID) {
+        guard let pending = pendingMoveSubmissions[gameID], pending.id == id,
+              !pending.waitingForSnapshot else { return }
+        pending.waitingForSnapshot = true
+        // The next connection already requests a fresh board.
+        guard ogsWebsocket.opened else { return }
+        requestGameResynchronization(gameID: gameID, reason: "waiting for a submitted move")
+    }
+
     func submitMove(move: Move, forGame game: Game) -> AnyPublisher<Void, Error> {
-        return Future<Void, Error> { promise in
+        return Future<Void, Error> { [self] promise in
             #if DEBUG && MAIN_APP
             if Self.previewOpeningEnabled, game.ogsID == SurroundUITestContract.fixtureGameID {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
@@ -4904,16 +5199,36 @@ class OGSService: ObservableObject {
                 promise(.failure(OGSServiceError.invalidJSON))
                 return
             }
-            self.ogsWebsocket.emit(command: "game/move", data: ["game_id": gameId, "move": move.toOGSString()]) { _, error in
+            guard self.pendingMoveSubmissions[gameId] == nil else {
+                promise(.failure(MoveAlreadySubmitted()))
+                return
+            }
+            let pending = PendingMoveSubmission(fromMoveNumber: game.currentPosition.lastMoveNumber)
+            let id = pending.id
+            if self.desiredGameConnections[gameId] != nil, self.socketStatus == .connected {
+                self.pendingMoveSubmissions[gameId] = pending
+            }
+            self.ogsWebsocket.emit(command: "game/move", data: ["game_id": gameId, "move": move.toOGSString()]) { [weak self] _, error in
                 if let error {
                     if error["not_sent"] == nil, error["encoding"] == nil,
                        error["connection"] != nil || error["timeout"] != nil {
+                        self?.recoverSubmittedMove(gameID: gameId, id: id)
                         promise(.failure(OGSMoveUnansweredError()))
                         return
                     }
+                    self?.finishSubmittedMove(gameID: gameId, id: id)
                     let message = error.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
                     promise(.failure(OGSServiceError.loginError(error: message)))
                 } else {
+                    if let self, let pending = self.pendingMoveSubmissions[gameId], pending.id == id,
+                       !pending.waitingForSnapshot {
+                        let timeout = DispatchWorkItem { [weak self] in
+                            self?.recoverSubmittedMove(gameID: gameId, id: id)
+                        }
+                        pending.timeout = timeout
+                        DispatchQueue.main.asyncAfter(deadline: .now() + self.gameResynchronizationTimeout,
+                                                      execute: timeout)
+                    }
                     promise(.success(()))
                 }
             }
@@ -5005,13 +5320,74 @@ class OGSService: ObservableObject {
         }
     }
     
+    enum PublicGameFeed {
+        case welcome, list
+    }
+
+    /// A visible full list takes precedence over Welcome's rotating sample.
+    /// Welcome can use the first four boards from either response.
+    private var publicGameFeed: PublicGameFeed? {
+        if publicGameViewers.values.contains(.list) { return .list }
+        return publicGameViewers.isEmpty ? nil : .welcome
+    }
+
+    func showPublicGames(_ feed: PublicGameFeed?, for owner: UUID) {
+        guard publicGameViewers[owner] != feed else { return }
+        let previous = publicGameFeed
+        let wasCounting = publicGameViewers.values.contains(.welcome)
+        publicGameViewers[owner] = feed
+        let counts = publicGameViewers.values.contains(.welcome)
+        if counts != wasCounting {
+            if counts { subscribeToGameCount() } else { unsubscribeFromGameCount() }
+        }
+        guard publicGameFeed != previous else { return }
+        publicGameQuery = nil
+        publicGameLoad = .idle
+        cancelPublicGamesCycling()
+        if publicGameFeed == nil {
+            for id in publicGameConnectionIDs {
+                releaseConnection(gameID: id, owner: .publicGames)
+            }
+            publicGameConnectionIDs.removeAll()
+        } else if ogsWebsocket.opened {
+            refreshVisiblePublicGames()
+        } else {
+            // socketOpened reads the current viewers, even if the original
+            // requester has gone away while the connection was in flight.
+            ogsWebsocket.reconnectIfNeeded()
+        }
+    }
+
+    func refreshVisiblePublicGames() {
+        guard ogsWebsocket.opened else { return }
+        switch publicGameFeed {
+        case .list: fetchPublicGames()
+        case .welcome: cyclePublicGames()
+        case nil: break
+        }
+    }
+
+    /// Refresh the visible list once, even when two windows ask together.
+    /// A stale toolbar must never restart the list after its last viewer left.
+    func refreshPublicGameList() {
+        guard publicGameFeed == .list, publicGameQuery == nil, ogsWebsocket.opened else { return }
+        fetchPublicGames()
+    }
+
     func fetchPublicGames(from: Int = 0, limit: Int = 30) {
-        self.ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { data, _ in
-            if let publicGamesData = (data as? [String: Any] ?? [:])["results"] as? [[String: Any]] {
+        let query = UUID()
+        publicGameQuery = query
+        if publicGameFeed == .list { publicGameLoad = .loading }
+        ogsWebsocket.emit(command: "gamelist/query", data: ["list": "live", "sort_by": "rank", "from": from, "limit": limit]) { [weak self] data, error in
+            // A late sample must never replace a full list, or re-acquire
+            // the public connections after the final window closed.
+            guard let self, self.publicGameQuery == query else { return }
+            self.publicGameQuery = nil
+            if error == nil, let publicGamesData = (data as? [String: Any])?["results"] as? [[String: Any]] {
                 var newPublicGames: [Game] = []
                 var newPublicGameIds = Set<Int>()
                 for publicGameData in publicGamesData {
-                    if let gameId = publicGameData["id"] as? Int,
+                    if let gameId = publicGameData["id"] as? Int, gameId > 0, !newPublicGameIds.contains(gameId),
                        let newGame = self.createGame(fromShortGameData: publicGameData) {
                         newPublicGameIds.insert(gameId)
                         let candidate = self.desiredGameConnections[gameId]?.game
@@ -5024,6 +5400,10 @@ class OGSService: ObservableObject {
                         )
                         newPublicGames.append(canonicalGame)
                     }
+                }
+                guard publicGamesData.isEmpty || !newPublicGames.isEmpty else {
+                    if self.publicGameFeed == .list { self.publicGameLoad = .failed }
+                    return
                 }
                 self.sortedPublicGames = newPublicGames
                 self.publicGames = Dictionary(
@@ -5042,24 +5422,28 @@ class OGSService: ObservableObject {
                     self.releaseConnection(gameID: gameID, owner: .publicGames)
                 }
                 self.publicGameConnectionIDs = newPublicGameIds
+                if self.publicGameFeed == .list { self.publicGameLoad = .loaded }
+            } else if self.publicGameFeed == .list {
+                self.publicGameLoad = .failed
             }
         }
     }
     
-    var publicGamesCyclingCancellable: AnyCancellable?
-    var publicGamesCyclingFrom = 0
-    func cyclePublicGames() {
+    private var publicGamesCyclingCancellable: AnyCancellable?
+    private var publicGamesCyclingFrom = 0
+    private func cyclePublicGames() {
         if publicGamesCyclingCancellable == nil {
             self.fetchPublicGames(from: publicGamesCyclingFrom, limit: 10)
             publicGamesCyclingFrom = 15 - publicGamesCyclingFrom
-            publicGamesCyclingCancellable = Timer.publish(every: 20, on: .main, in: .common).autoconnect().sink { _ in
+            publicGamesCyclingCancellable = Timer.publish(every: 20, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+                guard let self, self.publicGameFeed == .welcome, self.ogsWebsocket.opened else { return }
                 self.fetchPublicGames(from: self.publicGamesCyclingFrom, limit: 10)
                 self.publicGamesCyclingFrom = 15 - self.publicGamesCyclingFrom
             }
         }
     }
     
-    func cancelPublicGamesCycling() {
+    private func cancelPublicGamesCycling() {
         self.publicGamesCyclingCancellable?.cancel()
         self.publicGamesCyclingCancellable = nil
         self.publicGamesCyclingFrom = 0
@@ -5115,6 +5499,17 @@ class OGSService: ObservableObject {
     #endif
     
     func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) -> AnyPublisher<Void, Error> {
+        if let rengo = challenge as? OGSSeekgraphChallenge, rengo.rengo {
+            // Withdrawal targets the host's challenge ID, even if the teams
+            // changed or the first DELETE succeeded but its reply was lost.
+            guard let userID = user?.id, rengo.challenger?.id == userID else {
+                return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+            }
+        }
+        return performChallengeAction(challenge.id) { _ in self.sendChallengeRemoval(challenge) }
+    }
+
+    private func sendChallengeRemoval(_ challenge: any OGSSubmittedChallenge) -> AnyPublisher<Void, Error> {
         #if DEBUG && (MAIN_APP || TESTING)
         if let actions = activityActions {
             let id = challenge.id
@@ -5147,6 +5542,10 @@ class OGSService: ObservableObject {
     }
     
     func acceptChallenge(challenge: any OGSSubmittedChallenge) -> AnyPublisher<Int, Error> {
+        performChallengeAction(challenge.id) { _ in self.sendChallengeAcceptance(challenge) }
+    }
+
+    private func sendChallengeAcceptance(_ challenge: any OGSSubmittedChallenge) -> AnyPublisher<Int, Error> {
         #if DEBUG && (MAIN_APP || TESTING)
         if let actions = activityActions {
             return answerForActivityFixture(challenge, actions: actions) {
@@ -5186,10 +5585,15 @@ class OGSService: ObservableObject {
     /// sends the game as an id or as an object with one; the web client
     /// reads both.
     static func gameID(inChallengeResponse response: [String: Any]) -> Int? {
-        (response["game"] as? Int) ?? ((response["game"] as? [String: Any])?["id"] as? Int)
+        let game = response["game"]
+        return positiveJSONID((game as? [String: Any])?["id"] ?? game)
     }
 
     func joinRengoChallenge(challenge: OGSSeekgraphChallenge) -> AnyPublisher<Void, Error> {
+        performChallengeAction(challenge.id) { _ in self.sendRengoJoin(challenge) }
+    }
+
+    private func sendRengoJoin(_ challenge: OGSSeekgraphChallenge) -> AnyPublisher<Void, Error> {
         return Future<Void, Error> { promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/join"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5211,6 +5615,10 @@ class OGSService: ObservableObject {
     }
     
     func leaveRengoChallenge(challenge: OGSSeekgraphChallenge) -> AnyPublisher<Void, Error> {
+        performChallengeAction(challenge.id) { _ in self.sendRengoDeparture(challenge) }
+    }
+
+    private func sendRengoDeparture(_ challenge: OGSSeekgraphChallenge) -> AnyPublisher<Void, Error> {
         return Future<Void, Error> { promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/join"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5231,8 +5639,85 @@ class OGSService: ObservableObject {
         }.eraseToAnyPublisher()
     }
     
+    private func organizeRengo<Value>(
+        _ challenge: OGSSeekgraphChallenge,
+        send: (ChallengeChange) -> AnyPublisher<Value, Error>
+    ) -> AnyPublisher<Value, Error> {
+        let id = challenge.id
+        guard let current = hostingRengoChallengeById[id], current.rengo, current.game == challenge.game,
+              let userID = user?.id, current.challenger?.id == userID, challenge.challenger?.id == userID else {
+            return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+        }
+        return performChallengeAction(id, send: send)
+    }
+
+    private func performChallengeAction<Value>(
+        _ id: Int, send: (ChallengeChange) -> AnyPublisher<Value, Error>
+    ) -> AnyPublisher<Value, Error> {
+        guard id > 0, !hasPendingChallengeAction(id) else {
+            return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+        }
+        let token = UUID()
+        let change = ChallengeChange(challengeID: id, account: authenticationGeneration)
+        pendingChallengeChanges[token] = change
+        let reply = send(change)
+        return Future<Value, Error> { [weak self] finish in
+            change.subscription = reply
+                .timeout(.seconds(60), scheduler: DispatchQueue.main, customError: { URLError(.timedOut) })
+                .first()
+                .map { Result<Value, Error>.success($0) }
+                .catch { Just(.failure($0)) }
+                .replaceEmpty(with: .failure(OGSServiceError.invalidJSON))
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] result in
+                    guard let self, let pending = self.pendingChallengeChanges.removeValue(forKey: token),
+                          pending.account == self.authenticationGeneration else {
+                        return finish(.failure(OGSServiceError.staleAuthenticationContext))
+                    }
+                    finish(result)
+                }
+        }.eraseToAnyPublisher()
+    }
+
     func assignRengoTeam(challenge: OGSSeekgraphChallenge, player: OGSUser, color: StoneColor?) -> AnyPublisher<Void, Error> {
-        return Future<Void, Error> { promise in
+        guard player.id > 0, challenge.game.rengoParticipants?.contains(player.id) == true,
+              !challenge.hasRengoAssignment(player: player.id, color: color) else {
+            return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+        }
+        return organizeRengo(challenge) { change in
+            self.sendTeamAssignment(challenge, player: player, color: color, change: change)
+        }
+    }
+
+    private func sendTeamAssignment(
+        _ challenge: OGSSeekgraphChallenge, player: OGSUser, color: StoneColor?, change: ChallengeChange
+    ) -> AnyPublisher<Void, Error> {
+        #if DEBUG && (MAIN_APP || TESTING)
+        if let actions = activityActions {
+            let id = challenge.id
+            return answerForActivityFixture(challenge, actions: actions) { service -> Void? in
+                guard change.account == service.authenticationGeneration,
+                      var current = service.hostingRengoChallengeById[id],
+                      current.game.rengoParticipants?.contains(player.id) == true else { return nil }
+                // Apply just this move to the latest roster, as a server
+                // update would. A lost reply leaves all teams untouched.
+                current.game.rengoBlackTeam?.removeAll { $0 == player.id }
+                current.game.rengoWhiteTeam?.removeAll { $0 == player.id }
+                current.game.rengoNominees?.removeAll { $0 == player.id }
+                switch color {
+                case .black: current.game.rengoBlackTeam?.append(player.id)
+                case .white: current.game.rengoWhiteTeam?.append(player.id)
+                case nil: current.game.rengoNominees?.append(player.id)
+                }
+                service.hostingRengoChallengeById[id] = current
+                if service.participatingRengoChallengeById[id] != nil {
+                    service.participatingRengoChallengeById[id] = current
+                }
+                return ()
+            }
+        }
+        #endif
+        return Future<Void, Error> { [self] promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/team"
             let assignParameter = color == .black ? "assign_black" : color == .white ? "assign_white" : "unassign"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5241,11 +5726,16 @@ class OGSService: ObservableObject {
                     parameters: [assignParameter: [player.id]],
                     encoder: JSONParameterEncoder(),
                     headers: ["x-csrftoken": csrfToken, "referer": "\(self.ogsRoot)/play"]
-                ).validate().response { response in
-                    switch response.result {
-                    case .success:
+                ).validate().response { [weak self] response in
+                    guard let self, self.authenticationGeneration == change.account,
+                          self.pendingChallengeChanges.values.contains(where: { $0 === change }) else {
+                        return promise(.failure(OGSServiceError.staleAuthenticationContext))
+                    }
+                    do {
+                        let data = try response.result.get()
+                        try self.confirmTeamChange(change, for: challenge, player: player.id, color: color, data: data)
                         promise(.success(()))
-                    case .failure(let error):
+                    } catch {
                         promise(.failure(error))
                     }
                 }
@@ -5254,8 +5744,41 @@ class OGSService: ObservableObject {
             }
         }.eraseToAnyPublisher()
     }
-    
+
+    private func confirmTeamChange(
+        _ change: ChallengeChange, for challenge: OGSSeekgraphChallenge, player: Int, color: StoneColor?, data: Data?
+    ) throws {
+        let id = challenge.id
+        guard let current = hostingRengoChallengeById[id] else { throw OGSServiceError.challengeActionUnavailable }
+        // A seek-graph update may beat the reply. Even if the roster
+        // has since returned to its old shape, keep the newer snapshot.
+        if change.rosterChanged || current.game != challenge.game {
+            guard current.hasRengoAssignment(player: player, color: color) else {
+                throw OGSServiceError.challengeActionUnavailable
+            }
+            return
+        }
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let data, let reply = try? decoder.decode(OGSRengoTeamReply.self, from: data),
+              let updated = reply.applying(to: current, player: player, color: color) else {
+            throw OGSServiceError.invalidJSON
+        }
+        hostingRengoChallengeById[id] = updated
+        if participatingRengoChallengeById[id] != nil { participatingRengoChallengeById[id] = updated }
+        if openChallengeById[id] != nil { openChallengeById[id] = updated }
+        if eligibleOpenChallengeById[id] != nil { eligibleOpenChallengeById[id] = updated }
+    }
+
     func startRengoGame(challenge: OGSSeekgraphChallenge) -> AnyPublisher<Int, Error> {
+        guard challenge.game.rengoReadyToStart else {
+            return Fail(error: OGSServiceError.challengeActionUnavailable).eraseToAnyPublisher()
+        }
+        return organizeRengo(challenge) { _ in self.sendRengoStart(challenge) }
+    }
+
+    private func sendRengoStart(_ challenge: OGSSeekgraphChallenge) -> AnyPublisher<Int, Error> {
         return Future<Int, Error> { promise in
             let url = "\(self.ogsRoot)/api/v1/challenges/\(challenge.id)/start"
             if let csrfToken = self.ogsUIConfig?.csrfToken {
@@ -5270,7 +5793,9 @@ class OGSService: ObservableObject {
                         // The seek graph's challenge already names the game
                         // it starts, which is what the web client opens.
                         let reply = response.value as? [String: Any]
-                        promise(.success(reply.flatMap(Self.gameID(inChallengeResponse:)) ?? challenge.game.id))
+                        let gameID = reply.flatMap(Self.gameID(inChallengeResponse:)) ?? challenge.game.id
+                        guard gameID > 0 else { return promise(.failure(OGSServiceError.invalidJSON)) }
+                        promise(.success(gameID))
                     case .failure(let error):
                         promise(.failure(error))
                     }
@@ -5458,58 +5983,60 @@ class OGSService: ObservableObject {
         if let challenges = data as? [[String: Any]] {
             let decoder = DictionaryDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            for challengeData in challenges {
-                if let challengeId = challengeData["challenge_id"] as? Int {
-                    if challengeData["delete"] as? Int == 1 {
-                        if let challenge = self.openChallengeById[challengeId] {
-                            if challenge.challenger?.id == self.user?.id {
-                                self.openChallengeSentById.removeValue(forKey: challengeId)
-                            }
-                        }
-                        self.openChallengeById.removeValue(forKey: challengeId)
-                        self.eligibleOpenChallengeById.removeValue(forKey: challengeId)
-                        self.hostingRengoChallengeById.removeValue(forKey: challengeId)
-                        self.participatingRengoChallengeById.removeValue(forKey: challengeId)
-                    } else {
-                        if var challenge = try? decoder.decode(OGSSeekgraphChallenge.self, from: challengeData) {
-                            if challenge.rengo {
-                                if let userId = self.user?.id {
-                                    if let challengerId = challenge.challenger?.id, challengerId == userId {
-                                        self.hostingRengoChallengeById[challenge.id] = challenge
-                                    }
-                                    if let participants = challenge.game.rengoParticipants {
-                                        if participants.firstIndex(of: userId) != nil {
-                                            self.participatingRengoChallengeById[challenge.id] = challenge
-                                        } else {
-                                            self.participatingRengoChallengeById.removeValue(forKey: challenge.id)
-                                        }
-                                        self.cachedUserIds.formUnion(Set(participants))
-                                    }
-                                }
-                            } else {
-                                if let challengerId = challenge.challenger?.id {
-                                    if self.cachedUsersById[challengerId] != nil {
-                                        challenge.challenger = OGSUser.mergeUserInfoFromCache(user: challenge.challenger, cachedUser: self.cachedUsersById[challengerId]!)
-                                    }
-                                    if challengerId == self.user?.id {
-                                        self.openChallengeSentById[challenge.id] = challenge
-                                    }
-                                }
-                            }
-                            self.openChallengeById[challengeId] = challenge
-                            if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
-                                self.eligibleOpenChallengeById[challengeId] = challenge
-                                if let challengerId = challenge.challenger?.id {
-                                    self.cachedUserIds.insert(challengerId)
-                                }
-                                if challenge.rengo, let participants = challenge.game.rengoParticipants {
-                                    self.cachedUserIds.formUnion(Set(participants))
-                                }
-                            } else {
-                                self.eligibleOpenChallengeById.removeValue(forKey: challengeId)
-                            }
-                        }
+            for row in challenges {
+                guard let id = Self.positiveJSONID(row["challenge_id"]) else { continue }
+                let ended = (row["delete"] as? NSNumber)?.boolValue == true
+                    || (row["game_started"] as? NSNumber)?.boolValue == true
+                // A replacement carries all the terms. Never leave the old
+                // offer available for acceptance if its new terms are unreadable.
+                guard !ended, var challenge = try? decoder.decode(OGSSeekgraphChallenge.self, from: row) else {
+                    for pending in pendingChallengeChanges.values where pending.challengeID == id { pending.rosterChanged = true }
+                    if openChallengeById.removeValue(forKey: id) != nil {
+                        eligibleOpenChallengeById.removeValue(forKey: id)
+                        openChallengeSentById.removeValue(forKey: id)
+                        hostingRengoChallengeById.removeValue(forKey: id)
+                        participatingRengoChallengeById.removeValue(forKey: id)
                     }
+                    continue
+                }
+
+                if let previous = hostingRengoChallengeById[id], previous.game != challenge.game {
+                    for pending in pendingChallengeChanges.values where pending.challengeID == id {
+                        pending.rosterChanged = true
+                    }
+                }
+                let mine = challenge.challenger?.id == user.id
+                if challenge.rengo {
+                    cachedUserIds.formUnion(challenge.game.rengoParticipants ?? [])
+                } else if let player = challenge.challenger, let cached = cachedUsersById[player.id] {
+                    challenge.challenger = OGSUser.mergeUserInfoFromCache(user: player, cachedUser: cached)
+                }
+
+                // A replacement describes the current roles in full. The
+                // organizer can manage a Rengo game without joining a team.
+                if mine && !challenge.rengo {
+                    openChallengeSentById[id] = challenge
+                } else if openChallengeSentById[id] != nil {
+                    openChallengeSentById[id] = nil
+                }
+                if mine && challenge.rengo {
+                    hostingRengoChallengeById[id] = challenge
+                } else if hostingRengoChallengeById[id] != nil {
+                    hostingRengoChallengeById[id] = nil
+                }
+                if challenge.rengo && challenge.game.rengoParticipants?.contains(user.id) == true {
+                    participatingRengoChallengeById[id] = challenge
+                } else if participatingRengoChallengeById[id] != nil {
+                    participatingRengoChallengeById[id] = nil
+                }
+                openChallengeById[id] = challenge
+                if challenge.isUserEligible(user: user), !hidesOpenChallenge(challenge) {
+                    eligibleOpenChallengeById[id] = challenge
+                    if let challengerID = challenge.challenger?.id {
+                        cachedUserIds.insert(challengerID)
+                    }
+                } else {
+                    eligibleOpenChallengeById.removeValue(forKey: id)
                 }
             }
 
@@ -5537,8 +6064,13 @@ class OGSService: ObservableObject {
         seekGraphSubscriberCount > 0
             || seekGraphAwaitingInitialSnapshot
             || seekGraphReconnectRequiresSnapshot
-            || !openChallengeSentById.isEmpty
+            || hasPendingSeekGraphChallenges
+    }
+
+    private var hasPendingSeekGraphChallenges: Bool {
+        !openChallengeSentById.isEmpty
             || !participatingRengoChallengeById.isEmpty
+            || !hostingRengoChallengeById.isEmpty
     }
 
     private func reconcileSeekGraphSubscription() {
@@ -5564,7 +6096,7 @@ class OGSService: ObservableObject {
         if seekGraphSubscriberCount == 0,
            seekGraphUnsubscribeCancellable == nil {
             seekGraphUnsubscribeCancellable = $openChallengeSentById
-                .combineLatest($participatingRengoChallengeById)
+                .combineLatest($participatingRengoChallengeById, $hostingRengoChallengeById)
                 .dropFirst()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
@@ -5589,6 +6121,7 @@ class OGSService: ObservableObject {
     /// Empties the seek graph's rows, which then say nothing until the seek
     /// graph lists again.
     private func clearSeekGraphSnapshot() {
+        for pending in pendingChallengeChanges.values { pending.rosterChanged = true }
         if seekGraphHasListed { seekGraphHasListed = false }
         openChallengeById.removeAll()
         eligibleOpenChallengeById.removeAll()
@@ -6131,7 +6664,7 @@ class OGSService: ObservableObject {
     /// the sign-in every window shares, whose cookies a read goes out with.
     /// A deterministic client, with no stored sign-in, holds its user's.
     private var blockedPlayersAccountID: Int? {
-        let accountID = persistsRecentPrivateMessagePeers ? ogsUIConfig?.user.id : user?.id
+        let accountID = usesStoredAccount ? ogsUIConfig?.user.id : user?.id
         guard let accountID, accountID > 0 else { return nil }
         return accountID
     }
@@ -6185,7 +6718,7 @@ class OGSService: ObservableObject {
             players.filter { $0.playerID > 0 && $0.playerID != accountID }.map { ($0.playerID, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        if persists, persistsRecentPrivateMessagePeers, let accountID {
+        if persists, usesStoredAccount, let accountID {
             let list = blocked.values.sorted { $0.playerID < $1.playerID }
             var stored = preferences[.blockedPlayersByOGSAccountID] ?? [:]
             if (stored[accountID] ?? []) != list {
@@ -6212,7 +6745,7 @@ class OGSService: ObservableObject {
     /// nothing of the earlier account's list. Only a service that keeps its
     /// account's state in `preferences` has a stored list.
     private func followBlockedPlayersAccount() {
-        guard persistsRecentPrivateMessagePeers else { return }
+        guard usesStoredAccount else { return }
         let accountID = blockedPlayersAccountID
         guard accountID != blockedPlayersListAccountID else { return }
         resetBlockedPlayers()
@@ -6320,7 +6853,7 @@ class OGSService: ObservableObject {
         }
         _calculatePrivateMessageUnreadCount()
 
-        guard persistsRecentPrivateMessagePeers,
+        guard usesStoredAccount,
               let accountID = currentPrivateMessageAccountID, accountID > 0 else { return }
         var allPeers = preferences[.recentPrivateMessagePeerIDsByOGSAccountID] ?? [:]
         if let peers = allPeers[accountID], peers.contains(where: removedPeers.contains) {
@@ -6464,7 +6997,7 @@ class OGSService: ObservableObject {
         if !challenge.useCustomKomi {
             challenge.game.komi = nil
         }
-        return Future<Int, Error> { promise in
+        return Future<Int, Error> { [self] promise in
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
             var url = "\(self.ogsRoot)/api/v1/challenges"
@@ -6474,10 +7007,13 @@ class OGSService: ObservableObject {
             if let csrfToken = self.ogsUIConfig?.csrfToken {
                 // Taken before the request, so the hold sees the challenge even
                 // if the seek graph lists it before the response arrives.
+                let account = self.authenticationGeneration
                 let settleHold = self.holdSeekGraph(forChallengeTo: opponent)
-                let finish: (Result<Int, Error>) -> Void = { result in
-                    settleHold?(result)
-                    promise(result)
+                let finish: (Result<Int, Error>) -> Void = { [weak self] result in
+                    let answer: Result<Int, Error> = self?.authenticationGeneration == account
+                        ? result : .failure(OGSServiceError.staleAuthenticationContext)
+                    settleHold?(answer)
+                    promise(answer)
                 }
                 self.httpClient.session.request(
                     url,
@@ -6488,23 +7024,17 @@ class OGSService: ObservableObject {
                 ).validate().responseJSON { response in
                     switch response.result {
                     case .success(let data):
-                        if let result = data as? [String: Any] {
-                            if result["status"] as? String == "ok" {
-                                let gameID = Self.gameID(inChallengeResponse: result)
-                                if let challengeID = result["challenge"] as? Int, gameID != nil {
-                                    // An open challenge's keepalive starts once
-                                    // the seek graph lists it; the hold keeps
-                                    // the seek graph until then.
-                                    finish(.success(challengeID))
-                                    return
-                                }
-                            }
+                        guard let result = data as? [String: Any],
+                              result["status"] as? String == "ok",
+                              let challengeID = Self.positiveJSONID(result["challenge"]),
+                              Self.gameID(inChallengeResponse: result) != nil else {
+                            finish(.failure(OGSServiceError.invalidJSON))
+                            return
                         }
-                        finish(.failure(OGSServiceError.invalidJSON))
+                        finish(.success(challengeID))
                     case .failure(let error):
                         finish(.failure(error))
                     }
-                    print(response.result)
                 }
             } else {
                 promise(.failure(OGSServiceError.notLoggedIn))
@@ -6536,89 +7066,221 @@ class OGSService: ObservableObject {
         #endif
     }
 
-    func addPreferredGameSetting(challenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
-        var setting = challenge
-        if !setting.useCustomKomi {
-            setting.game.komi = nil
+    private enum PreferredSettingEdit {
+        case add(OGSChallengeTemplate)
+        case remove(OGSChallengeTemplate)
+        case replace(OGSChallengeTemplate, with: OGSChallengeTemplate)
+
+        /// Compare templates as the store reads them. The editor also has
+        /// transient player information and omits several wire defaults.
+        private func stored(_ challenge: OGSChallengeTemplate) throws -> OGSChallengeTemplate {
+            var setting = challenge
+            if !setting.useCustomKomi { setting.game.komi = nil }
+            return try JSONDecoder().decode(OGSChallengeTemplate.self, from: JSONEncoder().encode(setting))
         }
-        
-        var preferredSettings = self.remoteSettings[.preferredGameSettings] ?? []
-        if preferredSettings.contains(setting) {
-            return Just(())
-                .setFailureType(to: Error.self)
-                .eraseToAnyPublisher()
-        }
-        preferredSettings.append(setting)
-        
-        return persistPreferredGameSettings(preferredSettings)
-    }
-    
-    func removePreferredGameSetting(challenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
-        var preferredSettings = self.remoteSettings[.preferredGameSettings] ?? []
-        preferredSettings.removeAll { $0 == challenge }
-        return persistPreferredGameSettings(preferredSettings)
-    }
-    
-    func replacePreferredGameSetting(oldChallenge: OGSChallengeTemplate, newChallenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
-        var newSetting = newChallenge
-        if !newSetting.useCustomKomi {
-            newSetting.game.komi = nil
-        }
-        
-        var preferredSettings = self.remoteSettings[.preferredGameSettings] ?? []
-        if let existingIndex = preferredSettings.firstIndex(of: oldChallenge) {
-            preferredSettings[existingIndex] = newSetting
-        } else if !preferredSettings.contains(newSetting) {
-            preferredSettings.append(newSetting)
-        } else {
-            return Just(())
-                .setFailureType(to: Error.self)
-                .eraseToAnyPublisher()
-        }
-        
-        return persistPreferredGameSettings(preferredSettings)
-    }
-    
-    private func persistPreferredGameSettings(_ preferredSettings: [OGSChallengeTemplate]) -> AnyPublisher<Void, Error> {
-        guard ogsWebsocket.authenticated else {
-            return Fail(error: OGSServiceError.notLoggedIn).eraseToAnyPublisher()
-        }
-        
-        return Future<Void, Error> { promise in
+
+        func applying(to record: OGSRemoteSettingValue<[OGSChallengeTemplate]>?) throws
+            -> (settings: [OGSChallengeTemplate], value: [[String: Any]])? {
+            var settings = record?.value ?? []
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase
-            
-            guard let preferredSettingsData = try? encoder.encode(preferredSettings),
-                  let preferredSettingsJSON = try? JSONSerialization.jsonObject(with: preferredSettingsData) as? [[String: Any]] else {
-                promise(.failure(OGSServiceError.invalidJSON))
+            let source = try record?.sourceJSON ?? encoder.encode(settings)
+            guard var rows = try JSONSerialization.jsonObject(with: source) as? [[String: Any]],
+                  rows.count == settings.count else { throw OGSServiceError.invalidJSON }
+
+            func row(_ setting: OGSChallengeTemplate) throws -> [String: Any] {
+                let data = try encoder.encode(setting)
+                guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw OGSServiceError.invalidJSON
+                }
+                return value
+            }
+
+            // An older row may retain a number with automatic komi.
+            // Normalize for comparison only. Keep the original JSON, with
+            // any fields this client does not understand, on a no-op.
+            func contains(_ setting: OGSChallengeTemplate) throws -> Bool {
+                try settings.contains { try stored($0) == setting }
+            }
+
+            switch self {
+            case .add(let challenge):
+                let setting = try stored(challenge)
+                guard try !contains(setting) else { return nil }
+                settings.append(setting)
+                rows.append(try row(setting))
+            case .remove(let original):
+                guard let index = settings.firstIndex(of: original) else { return nil }
+                settings.remove(at: index)
+                rows.remove(at: index)
+            case .replace(let original, let challenge):
+                // A stale editor must not bring back a deleted or renamed setup.
+                guard let index = settings.firstIndex(of: original) else {
+                    throw PreferredSettingError.changed
+                }
+                let replacement = try stored(challenge)
+                guard try stored(original) != replacement else { return nil }
+                guard try !contains(replacement) else { throw PreferredSettingError.alreadySaved }
+                settings[index] = replacement
+                rows[index] = try row(replacement)
+            }
+            return (settings, rows)
+        }
+    }
+
+    private enum RemoteStorageSync: Equatable {
+        case current
+        case loading(UUID)
+        case retry
+        case unreadable
+    }
+
+    private var remoteStorageSync: RemoteStorageSync = .current
+    private var unreadableSettingsDate: Date?
+
+    enum PreferredSettingError: Error, Equatable {
+        case loading
+        case unreadable
+        case changed
+        case alreadySaved
+        case unconfirmed
+    }
+
+    private struct PreferredSettingRequest {
+        let id = UUID()
+        let edit: PreferredSettingEdit
+        let accountID: Int
+        let authentication: UInt
+        let socket: UUID
+        let finish: (Result<Void, Error>) -> Void
+    }
+
+    // OGS replaces the entire list. All windows of a LiveAccount share this
+    // queue, and each edit starts from the preceding acknowledged list.
+    private var preferredSettingRequests: [PreferredSettingRequest] = []
+
+    private var remoteStorageAccountID: Int? {
+        guard usesStoredAccount, isLoggedIn, let user, user.id > 0, user.anonymous != true,
+              ogsUIConfig?.user.id == user.id, ogsWebsocket.authenticated,
+              ogsWebsocket.authenticatedUserID == user.id else { return nil }
+        return user.id
+    }
+
+    func addPreferredGameSetting(challenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
+        enqueuePreferredSetting(.add(challenge))
+    }
+
+    func removePreferredGameSetting(challenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
+        enqueuePreferredSetting(.remove(challenge))
+    }
+
+    func replacePreferredGameSetting(oldChallenge: OGSChallengeTemplate, newChallenge: OGSChallengeTemplate) -> AnyPublisher<Void, Error> {
+        enqueuePreferredSetting(.replace(oldChallenge, with: newChallenge))
+    }
+
+    private func enqueuePreferredSetting(_ edit: PreferredSettingEdit) -> AnyPublisher<Void, Error> {
+        guard let accountID = remoteStorageAccountID else {
+            return Fail(error: OGSServiceError.notLoggedIn).eraseToAnyPublisher()
+        }
+        switch remoteStorageSync {
+        case .current:
+            break
+        case .unreadable:
+            return Fail(error: PreferredSettingError.unreadable).eraseToAnyPublisher()
+        case .retry:
+            syncRemoteStorage()
+            fallthrough
+        case .loading:
+            return Fail(error: PreferredSettingError.loading).eraseToAnyPublisher()
+        }
+        return Future<Void, Error> { promise in
+            self.preferredSettingRequests.append(PreferredSettingRequest(
+                edit: edit, accountID: accountID, authentication: self.authenticationGeneration,
+                socket: self.socketAuthenticationGeneration, finish: promise
+            ))
+            if self.preferredSettingRequests.count == 1 { self.sendNextPreferredSetting() }
+        }.eraseToAnyPublisher()
+    }
+
+    private func isCurrent(_ request: PreferredSettingRequest) -> Bool {
+        request.accountID == remoteStorageAccountID && request.authentication == authenticationGeneration
+            && request.socket == socketAuthenticationGeneration
+    }
+
+    private func sendNextPreferredSetting() {
+        guard let request = preferredSettingRequests.first else { return }
+        guard isCurrent(request) else {
+            cancelPreferredSettingChanges()
+            return
+        }
+
+        let before = remoteSettings.record(for: .preferredGameSettings)
+        let proposed: [OGSChallengeTemplate]
+        let value: [[String: Any]]
+        do {
+            guard let change = try request.edit.applying(to: before) else {
+                finishPreferredSetting(.success(()))
                 return
             }
-            
-            let remoteName = self.remoteSettings.remoteName(key: .preferredGameSettings)
-            self.ogsWebsocket.emit(
-                command: "remote_storage/set",
-                data: [
-                    "key": remoteName,
-                    "value": preferredSettingsJSON,
-                    "replication": OGSRemoteReplication.RemoteOverwritesLocal.rawValue
-                ]
-            ) { _, error in
-                if let error {
-                    let messages = error.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
-                    promise(.failure(OGSServiceError.loginError(error: messages)))
+            (proposed, value) = change
+        } catch {
+            finishPreferredSetting(.failure(error))
+            return
+        }
+
+        let key = remoteSettings.remoteName(key: .preferredGameSettings)
+        let id = request.id
+        ogsWebsocket.emit(command: "remote_storage/set", data: [
+            "key": key, "value": value, "replication": OGSRemoteReplication.RemoteOverwritesLocal.rawValue
+        ]) { [weak self] response, error in
+            guard let self, let active = self.preferredSettingRequests.first, active.id == id else { return }
+            guard self.isCurrent(active) else {
+                self.cancelPreferredSettingChanges()
+                return
+            }
+            // The server can report error/retry in the payload even when
+            // the socket reports no transport error.
+            guard error == nil, let reply = response as? [String: Any],
+                  reply["success"] as? Bool == true, reply["error"] == nil, reply["retry"] as? Bool != true else {
+                // A transport timeout can race a successful server write.
+                // Refresh the list before accepting another whole-list edit.
+                if self.enablesAppSideEffects { self.syncRemoteStorage() }
+                self.cancelPreferredSettingChanges(PreferredSettingError.unconfirmed)
+                return
+            }
+
+            let current = self.remoteSettings.record(for: .preferredGameSettings)
+            if current?.value != proposed {
+                guard current?.value == before?.value, current?.sourceJSON == before?.sourceJSON else {
+                    self.cancelPreferredSettingChanges(PreferredSettingError.changed)
                     return
                 }
-                
-                _ = self.remoteSettings.saveIfValid(
-                    settings: preferredSettingsJSON,
-                    remoteName: remoteName,
-                    replication: .RemoteOverwritesLocal,
-                    modified: Date()
-                )
-                self.preferredGameSettings = Set(preferredSettings)
-                promise(.success(()))
+                guard self.remoteSettings.saveIfValid(
+                    settings: value, remoteName: key, replication: .RemoteOverwritesLocal, modified: Date()
+                ) else {
+                    self.remoteStorageSync = .retry
+                    self.cancelPreferredSettingChanges(PreferredSettingError.unconfirmed)
+                    return
+                }
             }
-        }.eraseToAnyPublisher()
+            self.preferredGameSettings = Set(self.remoteSettings[.preferredGameSettings] ?? [])
+            guard self.preferredSettingRequests.first?.id == id else { return }
+            self.finishPreferredSetting(.success(()))
+        }
+    }
+
+    private func finishPreferredSetting(_ result: Result<Void, Error>) {
+        let completed = preferredSettingRequests.removeFirst()
+        let nextID = preferredSettingRequests.first?.id
+        completed.finish(result)
+        // A subscriber can sign out or start a new queue synchronously.
+        if let nextID, preferredSettingRequests.first?.id == nextID { sendNextPreferredSetting() }
+    }
+
+    private func cancelPreferredSettingChanges(_ error: Error = OGSServiceError.staleAuthenticationContext) {
+        let pending = preferredSettingRequests
+        preferredSettingRequests.removeAll()
+        for request in pending { request.finish(.failure(error)) }
     }
 
     func isOnUserTurn(game: Game) -> Bool {
@@ -6628,17 +7290,16 @@ class OGSService: ObservableObject {
         return game.requiresUserAction(forPlayerWithId: userId)
     }
     
-    func subscribeToAutomatchAvailability() {
-        wantsAutomatchAvailability = true
+    func subscribeToAutomatchAvailability(for owner: UUID) {
+        automatchAvailabilityOwners.insert(owner)
         reconcileAutomatchAvailabilitySubscription()
     }
 
-    func unsubscribeFromAutomatchAvailability() {
-        wantsAutomatchAvailability = false
-        quickMatchPopularityGeneration = UUID()
-        quickMatchPopularityRequest?.cancel()
-        quickMatchPopularityRequest = nil
-        quickMatchPopularityStats = .empty
+    func unsubscribeFromAutomatchAvailability(for owner: UUID) {
+        guard automatchAvailabilityOwners.remove(owner) != nil else { return }
+        popularityRequests.removeValue(forKey: owner)?.request.cancel()
+        quickMatchPopularityByOwner[owner] = nil
+        guard !wantsAutomatchAvailability else { return }
         automatchAvailableEntryByID.removeAll()
 
         guard automatchAvailabilitySubscribed else { return }
@@ -6650,13 +7311,18 @@ class OGSService: ObservableObject {
         automatchAvailabilitySubscribed = false
     }
 
+    func quickMatchPopularityStats(for owner: UUID) -> OGSQuickMatchPopularityStats {
+        quickMatchPopularityByOwner[owner] ?? initialPopularity
+    }
+
     func refreshQuickMatchPopularityStats(
+        for owner: UUID,
         userRank: Double,
         lowerRankDifference: Int,
         upperRankDifference: Int
     ) {
         guard
-            wantsAutomatchAvailability,
+            automatchAvailabilityOwners.contains(owner),
             let ranks = OGSQuickMatchPopularityStats.rankQueryParameter(
                 userRank: userRank,
                 lowerRankDifference: lowerRankDifference,
@@ -6666,22 +7332,21 @@ class OGSService: ObservableObject {
             return
         }
         let generation = UUID()
-        quickMatchPopularityGeneration = generation
-        quickMatchPopularityRequest?.cancel()
-
-        quickMatchPopularityRequest = httpClient.session.request(
+        popularityRequests.removeValue(forKey: owner)?.request.cancel()
+        let request = httpClient.session.request(
             "\(ogsRoot)/termination-api/automatch-stats",
             parameters: [
                 "ranks": ranks
             ]
         )
         .validate()
-        .responseJSON { [weak self] response in
+        popularityRequests[owner] = (generation, request)
+        request.responseJSON { [weak self] response in
             guard let self,
-                  self.quickMatchPopularityGeneration == generation else {
+                  self.popularityRequests[owner]?.generation == generation else {
                 return
             }
-            self.quickMatchPopularityRequest = nil
+            self.popularityRequests[owner] = nil
             guard case .success(let object) = response.result,
                   let stats = OGSQuickMatchPopularityStats(
                     jsonObject: object
@@ -6690,7 +7355,7 @@ class OGSService: ObservableObject {
                 // malformed responses. A valid empty object still clears it.
                 return
             }
-            self.quickMatchPopularityStats = stats
+            self.quickMatchPopularityByOwner[owner] = stats
         }
     }
 
@@ -6708,7 +7373,7 @@ class OGSService: ObservableObject {
         automatchAvailabilitySubscribed = true
     }
 
-    func findAutomatch(entry: OGSAutomatchEntry) -> Bool {
+    func findAutomatch(entry: OGSAutomatchEntry, found: ((Int) -> Void)? = nil) -> Bool {
         guard ogsWebsocket.opened, ogsWebsocket.authenticated else {
             return false
         }
@@ -6724,7 +7389,7 @@ class OGSService: ObservableObject {
         }
 
         if isLiveSearch {
-            locallyRequestedLiveAutomatchUUID = entry.uuid
+            locallyRequestedLiveAutomatch = (entry.uuid, found)
         }
         let submissionClientTime = currentTime()
         localAutomatchSubmissionTimingByUUID[entry.uuid] =
@@ -6836,8 +7501,8 @@ class OGSService: ObservableObject {
                 self.localAutomatchSubmissionTimingByUUID.removeValue(
                     forKey: uuid
                 )
-                if self.locallyRequestedLiveAutomatchUUID == uuid {
-                    self.locallyRequestedLiveAutomatchUUID = nil
+                if self.locallyRequestedLiveAutomatch?.uuid == uuid {
+                    self.locallyRequestedLiveAutomatch = nil
                 }
                 self.publishAutomatchLifecycleEvent(
                     .notFoundAfterReconciliation(uuid: uuid)
@@ -6870,7 +7535,7 @@ class OGSService: ObservableObject {
     private static let maximumRecentPrivateMessagePeers = 50
 
     private var currentPrivateMessageAccountID: Int? {
-        if persistsRecentPrivateMessagePeers {
+        if usesStoredAccount {
             guard let accountID = ogsUIConfig?.user.id,
                   accountID > 0, user?.id == accountID else { return nil }
             return accountID
@@ -6882,7 +7547,7 @@ class OGSService: ObservableObject {
     /// window shares, also before this one has followed a change of it. A
     /// fixture or preview service uses its own user, while it is signed in.
     var superchatCoverAccountID: Int? {
-        let id = persistsRecentPrivateMessagePeers ? ogsUIConfig?.user.id : (isLoggedIn ? user?.id : nil)
+        let id = usesStoredAccount ? ogsUIConfig?.user.id : (isLoggedIn ? user?.id : nil)
         return id.flatMap { $0 > 0 ? $0 : nil }
     }
 
@@ -6891,7 +7556,7 @@ class OGSService: ObservableObject {
     /// services have no real socket, so their user stands in.
     var superchatAccountID: Int? {
         guard let accountID = currentPrivateMessageAccountID, accountID > 0 else { return nil }
-        guard persistsRecentPrivateMessagePeers else { return accountID }
+        guard usesStoredAccount else { return accountID }
         return ogsWebsocket.authenticatedUserID == accountID ? accountID : nil
     }
 
@@ -6921,7 +7586,7 @@ class OGSService: ObservableObject {
     }
 
     private func rememberRecentPrivateMessagePeer(_ peerID: Int, timestamp: Double) {
-        guard persistsRecentPrivateMessagePeers,
+        guard usesStoredAccount,
               let accountID = currentPrivateMessageAccountID, accountID > 0,
               peerID > 0 else { return }
         var allPeers = preferences[.recentPrivateMessagePeerIDsByOGSAccountID] ?? [:]
@@ -6965,7 +7630,7 @@ class OGSService: ObservableObject {
     }
 
     private func reloadRecentPrivateMessageSessions() {
-        guard persistsRecentPrivateMessagePeers,
+        guard usesStoredAccount,
               let accountID = currentPrivateMessageAccountID else { return }
         let recentPeers = preferences[.recentPrivateMessagePeerIDsByOGSAccountID]?[accountID] ?? []
         var peerIDs = privateMessagesActivePeerIds.union(recentPeers).filter { $0 > 0 }
@@ -7037,7 +7702,7 @@ class OGSService: ObservableObject {
     }
     
     func setUpNewPeerIfNecessary(peerId: Int) {
-        guard !persistsRecentPrivateMessagePeers
+        guard !usesStoredAccount
             || currentPrivateMessageAccountID != nil else { return }
         if _receivedMessagesKeysByPeerId[peerId] == nil {
             _receivedMessagesKeysByPeerId[peerId] = Set<String>()
@@ -7265,35 +7930,41 @@ class OGSService: ObservableObject {
     @Published private(set) public var sitewiseCorrespondenceGamesCount: Int?
     
     func subscribeToGameCount() {
-        guard ogsWebsocket.opened else {
-            ogsWebsocket.onConnectTasks.append {
-                self.subscribeToGameCount()
-            }
-            return
-        }
-        
+        wantsGameCount = true
+        guard ogsWebsocket.opened, !receivesGameCount else { return }
+        receivesGameCount = true
         ogsWebsocket.emit(command: "gamelist/count/subscribe", data: ["channel": ""])
     }
     
     func unsubscribeFromGameCount() {
-        guard ogsWebsocket.opened else {
-            return
+        wantsGameCount = false
+        if ogsWebsocket.opened, receivesGameCount {
+            ogsWebsocket.emit(command: "gamelist/count/unsubscribe", data: ["channel": ""])
         }
-        
-        ogsWebsocket.emit(
-            command: "gamelist/count/unsubscribe",
-            data: ["channel": ""]
-        )
+        receivesGameCount = false
         sitewiseLiveGamesCount = nil
         sitewiseCorrespondenceGamesCount = nil
     }
     
+    private func resetRemoteStorage() {
+        unreadableSettingsDate = nil
+        remoteStorageSync = .current
+        cancelPreferredSettingChanges()
+        guard usesStoredAccount else { return }
+        remoteSettingStore.resetAllSettings()
+        preferences.reset(.ogsRemoteStorageLastSync)
+        preferredGameSettings.removeAll()
+    }
+
     func syncRemoteStorage() {
-        guard ogsWebsocket.authenticated else {
-            return
-        }
+        guard remoteStorageAccountID != nil else { return }
+        // Once after an upgrade, fetch the original server entries for
+        // typed-only caches before editing a list of web-created setups.
+        let stored = remoteSettings.record(for: .preferredGameSettings)
+        if stored != nil && stored?.sourceJSON == nil { preferences.reset(.ogsRemoteStorageLastSync) }
         let since = preferences[.ogsRemoteStorageLastSync]!
-        
+        let request = UUID()
+        remoteStorageSync = .loading(request)
         ogsWebsocket.emit(command: "remote_storage/sync", data: [
             "since": since.ISO8601Format(.iso8601
                 .year()
@@ -7301,57 +7972,50 @@ class OGSService: ObservableObject {
                 .day()
                 .time(includingFractionalSeconds: true)
                 .timeZone(separator: .colon))
-        ]) { data, _ in
-            
-        }
-        
-        if let gameSettings = remoteSettings[.preferredGameSettings] {
-            preferredGameSettings = Set(gameSettings)
-        }
-    }
-    
-    func processRemoteStorageUpdate(data: Any?) {
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        
-        guard let data = data as? [String: Any],
-              let key = data["key"] as? String,
-              let value = data["value"],
-              let replication = data["replication"] as? Int,
-              let replication = OGSRemoteReplication(rawValue: replication),
-              let modified = data["modified"] as? String,
-              let modified = isoFormatter.date(from: modified) else {
-            return
-        }
-        
-        if remoteSettings.saveIfValid(
-            settings: value,
-            remoteName: key,
-            replication: replication,
-            modified: modified
-        ) {
-            if key == remoteSettings.remoteName(key: .preferredGameSettings), let gameSettings = remoteSettings[.preferredGameSettings] {
-                preferredGameSettings = Set(gameSettings)
+        ]) { [weak self] reply, error in
+            guard let self, self.remoteStorageSync == .loading(request) else { return }
+            let data = reply as? [String: Any]
+            if error != nil || data?["error"] != nil || data?["retry"] as? Bool == true {
+                self.remoteStorageSync = .retry
             }
         }
-                
-        preferences[.ogsRemoteStorageLastSync] = max(preferences[.ogsRemoteStorageLastSync]!, modified)
-        
-//        if key == OGSRemoteSetting.preferredGameSettings.rawValue, let value = value as? [[String: Any]] {
-//            var decodedChallenges = [OGSChallenge]()
-//            for challenge in value {
-//                if let decodedChallenge = try? self.dictionaryDecoder.decode(OGSChallenge.self, from: challenge) {
-//                    decodedChallenges.append(decodedChallenge)
-//                }
-//            }
-//            userDefaults[.preferredGameSettings] = OGSRemoteSettingValue(
-//                value: decodedChallenges,
-//                replication: OGSRemoteReplication(rawValue: replication) ?? .None,
-//                modified: modified
-//            )
-//            userDefaults[.ogsRemoteStorageLastSync] = max(userDefaults[.ogsRemoteStorageLastSync]!, modified)
-//            print(decodedChallenges)
-//        }
+
+        preferredGameSettings = Set(remoteSettings[.preferredGameSettings] ?? [])
+    }
+
+    private func finishRemoteStorageSync() {
+        // A successful request alone does not say that all rows arrived.
+        // An unreadable row must keep protecting the remote list.
+        guard remoteStorageAccountID != nil, case .loading = remoteStorageSync else { return }
+        remoteStorageSync = unreadableSettingsDate == nil ? .current : .unreadable
+    }
+
+    func processRemoteStorageUpdate(data: Any?) {
+        guard remoteStorageAccountID != nil, let data = data as? [String: Any],
+              let key = data["key"] as? String,
+              key == remoteSettings.remoteName(key: .preferredGameSettings) else { return }
+
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let timestamp = data["modified"] as? String,
+              let modified = isoFormatter.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp),
+              modified > preferences[.ogsRemoteStorageLastSync]!,
+              modified >= (unreadableSettingsDate ?? .distantPast) else { return }
+
+        guard let value = data["value"] as? [[String: Any]],
+              data["replication"] as? Int == OGSRemoteReplication.RemoteOverwritesLocal.rawValue,
+              remoteSettings.saveIfValid(
+                settings: value, remoteName: key, replication: .RemoteOverwritesLocal, modified: modified
+              ) else {
+            unreadableSettingsDate = modified
+            remoteStorageSync = .unreadable
+            cancelPreferredSettingChanges(PreferredSettingError.unreadable)
+            return
+        }
+        unreadableSettingsDate = nil
+        if remoteStorageSync == .unreadable { remoteStorageSync = .current }
+        preferences[.ogsRemoteStorageLastSync] = modified
+        preferredGameSettings = Set(remoteSettings[.preferredGameSettings] ?? [])
     }
 }
 
@@ -7365,7 +8029,11 @@ class OGSService: ObservableObject {
 /// filesystem overhead and unrelated files. Payloads larger than the budget are
 /// not stored and leave existing entries intact. Reads do not refresh dates.
 final class FinishedGameCache {
+    #if SURROUND_MAC_PUSH_TEST && MAIN_APP
+    static let shared = FinishedGameCache(directoryURL: nil)
+    #else
     static let shared = FinishedGameCache()
+    #endif
 
     /// Serializes payload reads, writes, pruning, and deletion. Generation and
     /// advisory existence checks do not wait for these potentially long operations.

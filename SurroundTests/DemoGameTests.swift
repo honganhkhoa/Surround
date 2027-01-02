@@ -5,11 +5,56 @@ import XCTest
 typealias DemoGameCoordinator = DemoGameHosts<NSObject>
 
 final class DemoGameTests: XCTestCase {
+    func testMacDemoClocksUseOnlySpaceLeftOverByTheBoard() {
+        let regular = MacDemoGameLayout(size: CGSize(width: 1200, height: 760))
+        XCTAssertEqual(regular.panelWidth, 300)
+        XCTAssertEqual(regular.boardSide, 682)
+        XCTAssertEqual(regular.clockWidth, 182)
+        let narrow = MacDemoGameLayout(size: CGSize(width: 900, height: 760))
+        XCTAssertNil(narrow.clockWidth)
+        XCTAssertEqual(narrow.boardSide, 612)
+        for width in stride(from: 760, through: 2000, by: 10) {
+            for height in stride(from: 460, through: 1200, by: 20) {
+                let size = CGSize(width: width, height: height)
+                let layout = MacDemoGameLayout(size: size)
+                XCTAssertGreaterThanOrEqual(layout.boardSide, 400)
+                XCTAssertLessThanOrEqual(layout.boardSide + 56, size.height)
+                let available = size.width - layout.panelWidth - 2 * MacDemoGameLayout.gap
+                let spare = available - layout.boardSide - MacDemoGameLayout.gap
+                XCTAssertEqual(layout.clockWidth, spare >= 176 ? min(220, spare) : nil)
+            }
+        }
+    }
+
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let supporter = ThemeEntitlements(hasSupporterTier: true)
     private let free = ThemeEntitlements()
 
     // MARK: The game
+
+    func testCoordinatePreviewsDoNotPlayOrCarryAcrossLocalBoards() throws {
+        let demo = try DemoGame.makeGame(moves: [])
+        let original = demo.currentPosition
+        let request = BoardCoordinateRequest(game: demo)
+        let another = try DemoGame.makeGame(moves: [])
+        XCTAssertEqual(another.ID, demo.ID)
+        XCTAssertFalse(request.matches(another))
+        XCTAssertTrue(request.matches(demo))
+        XCTAssertNil(request.candidate("I1"))
+        XCTAssertNil(request.candidate("pass"))
+        let choice = try XCTUnwrap(request.candidate("d4"))
+        XCTAssertEqual(choice.move, .placeStone(15, 3))
+        XCTAssertEqual(choice.position[15, 3], .hasStone(.black))
+        XCTAssertTrue(demo.currentPosition === original)
+        XCTAssertEqual(demo.currentPosition.lastMoveNumber, 0)
+        try demo.makeMove(move: choice.move)
+        XCTAssertFalse(request.matches(demo))
+        let next = BoardCoordinateRequest(game: demo)
+        XCTAssertNil(next.candidate("D4"))
+        let white = try XCTUnwrap(next.candidate("Q16"))
+        XCTAssertEqual(white.position[3, 15], .hasStone(.white))
+        XCTAssertEqual(demo.currentPosition.lastMoveNumber, 1)
+    }
 
     func testTheDemoStartsOnTenOpeningMovesWithBlackToPlay() throws {
         let game = try DemoGame.makeGame(now: now)

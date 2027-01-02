@@ -45,6 +45,7 @@ final class ChatSessionState: ObservableObject {
     // Different retained routes can present the same game in different channels.
     // The route owns its selection; every draft operation names its channel.
     @Published private var draftsByChannel: [OGSChatSendChannel: String] = [:]
+    var hasUnsentDraft: Bool { !draftsByChannel.isEmpty }
 
     func message(in channel: OGSChatSendChannel) -> String {
         draftsByChannel[channel] ?? ""

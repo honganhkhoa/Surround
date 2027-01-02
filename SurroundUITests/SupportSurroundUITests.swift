@@ -15,7 +15,7 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
 
     private func skipUnlessCompactPhone() throws {
         #if targetEnvironment(macCatalyst)
-        throw XCTSkip("Settings opens from the sidebar on Mac.")
+        throw XCTSkip("Settings has its own window on Mac.")
         #else
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone,
                       "About opens from Settings on the compact iPhone layout.")
@@ -239,6 +239,10 @@ final class SupportSurroundUITests: SurroundJourneyUITestCase {
         XCTAssertGreaterThan(firstTier.frame.minX, includes.frame.minX + 200,
                              "The tiers sit in the second column, beside what they include.")
         keepScreenshot("iPad – Support Surround", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            !includes.exists && app.buttons[ID.aboutBecomeSupporter].firstMatch.isHittable
+        }, "Back returns from Support to About in the selected tab")
     }
 
     /// Settings, a sheet over Home, opens Support Surround as a second sheet.

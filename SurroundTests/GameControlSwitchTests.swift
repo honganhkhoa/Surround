@@ -286,7 +286,22 @@ final class GameControlPopoverTests: XCTestCase {
         let rect = GameControlPopover.anchor(at: .wideTopBar, form: .mac, item: nil, in: game,
                                              railOnLeadingEdge: false, rightToLeft: false,
                                              followers: .init(buttons: 4))
-        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 697, y: 22))
+        XCTAssertEqual(CGPoint(x: rect.midX, y: rect.midY), CGPoint(x: 697, y: 26))
+    }
+
+    func testMacPopoverTracksTheModeGroupBeforeLayoutZenAndOptions() {
+        for (width, modes, control) in [(900, 124, 609), (1180, 364, 649)] {
+            let game = CGRect(x: 64, y: 30, width: width, height: 700)
+            let followers = GameControlPopover.Followers(buttons: 3, modeGroupWidth: CGFloat(modes) + 8)
+            for rtl in [false, true] {
+                let rect = GameControlPopover.anchor(at: .wideTopBar, form: .mac, item: nil, in: game,
+                                                     railOnLeadingEdge: false, rightToLeft: rtl,
+                                                     followers: followers)
+                XCTAssertEqual(rect.midX, CGFloat(rtl ? width - control : control))
+                XCTAssertEqual(rect.midY, 26)
+                XCTAssertTrue(CGRect(origin: .zero, size: game.size).contains(rect))
+            }
+        }
     }
 
     func testOpenDuoPointsToTheControlAboveTheOtherButtons() {

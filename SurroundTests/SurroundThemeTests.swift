@@ -358,6 +358,28 @@ final class SurroundThemeTests: XCTestCase {
                           "Resizing through 20 pt must not visibly change the marker weight")
     }
 
+    func testCoordinateBracketsRemainDistinctOnMacAndRetinaBoards() {
+        for scale: CGFloat in [1, 2, 3] {
+            for pixels in Int(7 * scale)...Int(64 * scale) {
+                let cell = CGFloat(pixels) / scale
+                let bracket = StoneMarkerGeometry(cellSize: cell).coordinateBrackets(displayScale: scale)
+                let stroke = bracket.lineWidth + 2 * bracket.casingWidth
+                let sample = "cell=\(cell), scale=\(scale)"
+                XCTAssertGreaterThanOrEqual(bracket.lineWidth * scale, pixels >= 8 ? 2 : 1, sample)
+                if pixels >= 16 {
+                    XCTAssertGreaterThanOrEqual(bracket.casingWidth * scale, 1, sample)
+                }
+                // Adjacent points in a scoring group need separate corners.
+                let separation = (cell - bracket.side - stroke) * scale
+                XCTAssertGreaterThan(separation, 0, sample)
+                if pixels >= 16 { XCTAssertEqual(separation, 1, accuracy: 0.001, sample) }
+                let betweenArms = bracket.side - 2 * bracket.arm - bracket.lineWidth
+                XCTAssertGreaterThanOrEqual(betweenArms * scale, 1 - 0.001, sample)
+                XCTAssertGreaterThanOrEqual((bracket.side - stroke) * scale, 2, sample)
+            }
+        }
+    }
+
     /// Cover each native-pixel cell step, not just whole point sizes. All
     /// centered marks must leave part of the stone face and its rim exposed;
     /// diagonal removal strokes and square corners are the widest cases.
@@ -562,7 +584,14 @@ final class SurroundThemeTests: XCTestCase {
             let pond = KoiPondScene(scheme: .light, boards: [board], gameArea: layout.water,
                                     controlReservations: layout.panels, swimSession: session, gameID: .OGS(26268404))
                 .frame(width: window.width, height: window.height)
+            #if targetEnvironment(macCatalyst)
+            // Repeated ImageRenderer.cgImage snapshots can change the water's
+            // RGB channels by up to two levels with the clock still paused.
+            // Compare exact pixels in a fresh, cleared buffer each time.
+            return try nativeMaterialPixelsUsingDirectContext(pond, scale: 1).pixels
+            #else
             return try nativeMaterialPixels(pond, scale: 1).pixels
+            #endif
         }
         let initial = try pixels(zen: false)
         // Pause the actual scene clock at a nonzero instant, as Reduce Motion does.
@@ -716,7 +745,13 @@ final class SurroundThemeTests: XCTestCase {
             session.setRunning(false, at: time)
             let scene = KoiPondScene(scheme: scheme, boards: [], swimSession: session)
                 .frame(width: 320, height: 480)
+            #if targetEnvironment(macCatalyst)
+            // Redrawing ImageRenderer's CGImage can shift RGB by two levels
+            // even at the same instant. Compare the drawing itself byte for byte.
+            return try nativeMaterialPixelsUsingDirectContext(scene, scale: 1).pixels
+            #else
             return try nativeMaterialPixels(scene, scale: 1).pixels
+            #endif
         }
         for scheme in [ColorScheme.light, .dark] {
             let before = try pixels(at: 15.95, scheme: scheme)
@@ -2886,7 +2921,7 @@ final class SurroundThemeTests: XCTestCase {
                         }
                     }
                 }
-                XCTAssertGreaterThanOrEqual(contrast(.white, theme.homeActionFill, style: style), 4.5,
+                XCTAssertGreaterThanOrEqual(contrast(.white, theme.prominentActionFill, style: style), 4.5,
                                             "\(theme) New game")
             }
         }
@@ -3283,6 +3318,211 @@ final class SurroundThemeTests: XCTestCase {
                               "Dark Mode softens the flat white controls without adding material")
         }
     }
+
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacPlayerRolesReadOnPanelsStoneChipsAndPaleAvatarTiles() {
+        let roles = ["player", "bot", "supporter", "professional", "moderator", "admin"]
+        let players = roles.map { OGSUser(username: $0, id: 42, uiClass: $0) }
+        let theme = SurroundTheme.standard
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                for player in players {
+                    let context = "\(player.username) \(style) \(level)"
+                    for panel in [theme.panel, Color(uiColor: .systemBackground), Color(uiColor: .systemGroupedBackground)] {
+                        XCTAssertGreaterThanOrEqual(contrast(resolved(player.nameLabelColor), resolved(panel)), 4.5, context)
+                    }
+                    for palette: SurroundTheme in [.standard, .nebulaPearl] {
+                        for stone: StoneColor in [.black, .white] {
+                            let name = resolved(palette.roleColor(for: player, on: stone))
+                            for chip in palette.identityChipColors(stone) {
+                                XCTAssertGreaterThanOrEqual(contrast(name, resolved(chip)), 4.5, "\(context) \(palette) \(stone)")
+                            }
+                        }
+                    }
+                    // A darker background than any of the five MessageAvatar tiles.
+                    let initial = resolved(theme.roleColor(for: player, on: .white))
+                    XCTAssertGreaterThanOrEqual(contrast(initial, Color(white: 0.86)), 4.5, context)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacHomeAndSettingsLabelsReadOnIdleHoveredAndSelectedRows() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                let theme = SurroundTheme.standard
+                let secondary = resolved(theme.detailSecondaryForeground)
+                let active = theme.homeChipAccent(style == .dark ? .black : .white)
+                let surfaces = [theme.panel, Color(uiColor: .systemBackground), Color(uiColor: .systemGroupedBackground)]
+                for surface in surfaces.map(resolved) {
+                    let hover = over(resolved(theme.foreground).opacity(0.065), surface, style)
+                    let selection = over(resolved(theme.foreground).opacity(0.1), surface, style)
+                    let tab = SurroundTheme.macAccentLabel(on: style == .dark ? .dark : .light)
+                    XCTAssertGreaterThanOrEqual(contrast(over(tab, selection, style), selection, style: style), 4.5)
+                    for row in [surface, hover] {
+                        for ink in [active, secondary] {
+                            let badge = over(ink.opacity(0.14), row, style)
+                            for backdrop in [row, badge] {
+                                let text = over(ink, backdrop, style)
+                                XCTAssertGreaterThanOrEqual(contrast(text, backdrop, style: style), 4.5,
+                                                            "\(style) \(level) \(ink) on \(backdrop)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testChallengeAndStoreWarningsReadOnGroupedSurfaces() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                let ink = Color(uiColor: UIColor(Color.readableWarning).resolvedColor(with: traits))
+                for background: UIColor in [.systemBackground, .secondarySystemBackground,
+                                            .secondarySystemGroupedBackground, .systemGray5] {
+                    let surface = Color(uiColor: background.resolvedColor(with: traits))
+                    XCTAssertGreaterThanOrEqual(contrast(ink, surface, style: style), 4.5,
+                                                "\(style) \(level) warning on \(background)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacPanelTextReadsOnAnalysisAndTintedChatSurfaces() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            let scheme: ColorScheme = style == .dark ? .dark : .light
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                func resolved(_ color: Color) -> Color {
+                    Color(uiColor: UIColor(color).resolvedColor(with: traits))
+                }
+                let label = resolved(SurroundTheme.chatPrivacyLabel)
+                for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
+                    let panel = resolved(theme.panel)
+                    let move = resolved(theme.detailSecondaryForeground)
+                    XCTAssertGreaterThanOrEqual(contrast(over(move, panel, style), panel, style: style), 4.5,
+                                                "Analysis move number on \(theme) \(scheme) \(level)")
+                    let hint = resolved(theme.chatPlaceholder)
+                    XCTAssertGreaterThanOrEqual(contrast(over(hint, panel, style), panel, style: style), 4.5,
+                                                "Chat input on \(theme) \(scheme) \(level)")
+                    for channel: OGSChatChannel in [.personal, .malkovich, .hidden] {
+                        let bubble = over(resolved(theme.chatBubble(for: channel)), panel, style)
+                        if channel != .hidden {
+                            XCTAssertGreaterThanOrEqual(contrast(over(hint, bubble, style), bubble, style: style), 4.5,
+                                                        "Chat input on \(theme) \(channel) \(scheme) \(level)")
+                        }
+                        XCTAssertGreaterThanOrEqual(contrast(over(label, bubble, style), bubble, style: style), 4.5,
+                                                    "\(theme) \(channel) \(scheme) \(level)")
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacWhiteLabelsKeepTheirContrastWhenTheSystemBrightensItsAccent() {
+        for style: UIUserInterfaceStyle in [.light, .dark] {
+            let scheme: ColorScheme = style == .dark ? .dark : .light
+            for level: UIAccessibilityContrast in [.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = level
+                }
+                for theme in SurroundTheme.allCases where theme.colorScheme == nil || theme.colorScheme == scheme {
+                    let backgrounds = [
+                        theme.prominentActionFill, theme.statusBadge, SurroundTheme.inactiveClockBadge,
+                        theme.clockSuddenDeathBadge(scheme: scheme), theme.clockUndoBadge(scheme: scheme)
+                    ]
+                    for fill in backgrounds {
+                        let resolved = UIColor(fill).resolvedColor(with: traits)
+                        XCTAssertGreaterThanOrEqual(contrast(.white, Color(uiColor: resolved), style: style), 4.5,
+                                                    "\(theme) \(scheme) \(level) on \(resolved)")
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacClockTextReadsOnGlassBackingsAndEveryFallbackStop() {
+        for theme in SurroundTheme.allCases where theme.allowsGlassOnPlayerSurfaces {
+            for scheme: ColorScheme in [.light, .dark] {
+                let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+                for color: StoneColor in [.black, .white] {
+                    let context = "\(theme) \(color) \(scheme)"
+                    let warning = theme.clockSuddenDeathAccent(color, scheme: scheme)
+                    let faces = [theme.clockSolidSurface(color)]
+                        + theme.clockSurfaceStops(color, scheme: scheme).map(\.color)
+                    for (index, face) in faces.enumerated() {
+                        for (label, ink) in [
+                            ("time", theme.clockForeground(color, scheme: scheme)),
+                            ("accent", theme.clockAccent(color)),
+                            ("warning", warning),
+                            ("accepted", theme.clockAgreementAccent(color, scheme: scheme)),
+                            ("disconnected", theme.clockDisconnectedAccent(color, scheme: scheme)),
+                        ] {
+                            XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5,
+                                                        "\(context) \(label) on clock surface \(index)")
+                        }
+                    }
+
+                    // Home and Activity draw low time on the identity chip instead.
+                    for face in theme.identityChipColors(color) {
+                        for ink in [theme.identityForeground(color), theme.identitySecondary(color), warning] {
+                            XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5,
+                                                        "\(context) on player chip")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMacTintedGlassKeepsClockAndPlayerTextOnReadableFaces() {
+        let themes = SurroundTheme.allCases.filter { $0.allowsGlassOnPlayerSurfaces && $0.usesGlassControls }
+        XCTAssertTrue(themes.contains(.nebulaPearl))
+        for theme in themes {
+            for scheme: ColorScheme in [.light, .dark] {
+                let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+                for color: StoneColor in [.black, .white] {
+                    let face = theme.playerGlassBacking(color)
+                    let context = "\(theme) \(color) \(scheme)"
+                    XCTAssertEqual(UIColor(face).resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+                        .cgColor.alpha, 1, context)
+                    for ink in [theme.clockForeground(color, scheme: scheme), theme.identitySecondary(color)] {
+                        XCTAssertGreaterThanOrEqual(contrast(ink, face, style: style), 4.5, context)
+                    }
+                }
+            }
+        }
+    }
+    #endif
 
     @MainActor
     func testLiquidGlassClockTintedShoulderFadesBeforeTheCenter() throws {
@@ -5704,12 +5944,13 @@ final class SurroundThemeTests: XCTestCase {
                 SakuraStreamCanopyBehind(size: size, scheme: .light).environment(\.colorScheme, .light), scale: 1
             )
             func backdrop(_ scheme: ColorScheme) throws -> [UInt8] {
-                try nativeMaterialPixelsUsingDirectContext(
+                let rendered = try nativeMaterialPixelsUsingDirectContext(
                     GameDetailBackdrop()
                         .environment(\.surroundTheme, .sakuraStream)
                         .environment(\.colorScheme, scheme)
                         .frame(width: size.width, height: size.height), scale: 1
-                ).pixels
+                )
+                return rendered.pixels
             }
             let day = try backdrop(.light), night = try backdrop(.dark)
             func luma(_ pixels: [UInt8], _ offset: Int) -> Double {
@@ -6371,7 +6612,7 @@ final class SurroundThemeTests: XCTestCase {
                 -> (pixels: [UInt8], width: Int, height: Int) {
                 var material = appearance
                 if untinted { material.stoneImages?.tint = .white }
-                return try nativeMaterialPixels(ZStack(alignment: .topLeading) {
+                let room = ZStack(alignment: .topLeading) {
                     Color(red: 0.48, green: 0.48, blue: 0.48)
                     if light && !lightAboveBoards {
                         ChristmasKeepsakesWindowLight(size: scene, scheme: scheme)
@@ -6412,7 +6653,15 @@ final class SurroundThemeTests: XCTestCase {
                 .environment(\.surroundTheme, .christmasKeepsakes)
                 .environment(\.boardAppearance, material)
                 .environment(\.colorScheme, scheme)
-                .environment(\.displayScale, 3))
+                .environment(\.displayScale, 3)
+                #if targetEnvironment(macCatalyst)
+                // On Catalyst two snapshots of the same unlit scene can
+                // differ by a channel unit. Own the buffer for this exact
+                // comparison, retaining the 3x scale and wrong-layer control.
+                return try nativeMaterialPixelsUsingDirectContext(room)
+                #else
+                return try nativeMaterialPixels(room)
+                #endif
             }
             let baseline = try render(light: false)
             let lit = try render(light: true)

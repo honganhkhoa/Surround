@@ -842,7 +842,7 @@ final class ASCReleaseCoreTests: XCTestCase {
         )
     }
 
-    private func png(
+    func png(
         width: Int,
         height: Int,
         hasAlpha: Bool = false,
@@ -887,7 +887,7 @@ final class ASCReleaseCoreTests: XCTestCase {
         return output as Data
     }
 
-    private func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
+    func withTemporaryDirectory(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ASCReleaseCoreTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

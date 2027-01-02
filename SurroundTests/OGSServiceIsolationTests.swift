@@ -27,6 +27,9 @@ final class OGSServiceIsolationTests: XCTestCase {
         /// Runs as each command leaves, with its `player_id`.
         var onEmit: ((String, Int?) -> Void)?
         var nextCallbackError: [String: String]?
+        private(set) var settingWrites = [[String: Any]]()
+        private(set) var settingCallbacks = [OGSWebsocketResultCallback]()
+        private(set) var settingSyncCallbacks = [OGSWebsocketResultCallback]()
         var defersPrivateMessageAcknowledgements = false
         private(set) var privateMessageCallbacks = [OGSWebsocketResultCallback]()
 
@@ -47,6 +50,15 @@ final class OGSServiceIsolationTests: XCTestCase {
             emittedCommands.append(command)
             emittedPlayerIDs.append(playerID)
             onEmit?(command, playerID)
+            if command == "remote_storage/sync", let resultCallback {
+                settingSyncCallbacks.append(resultCallback)
+                return
+            }
+            if command == "remote_storage/set", let data = data as? [String: Any], let resultCallback {
+                settingWrites.append(data)
+                settingCallbacks.append(resultCallback)
+                return
+            }
             if command == "chat/pm", defersPrivateMessageAcknowledgements, let resultCallback {
                 privateMessageCallbacks.append(resultCallback)
                 return
@@ -64,6 +76,708 @@ final class OGSServiceIsolationTests: XCTestCase {
             let callback = privateMessageCallbacks.removeFirst()
             callback(data, nil)
         }
+    }
+
+    // MARK: Challenge cards outside Activity
+
+    @MainActor
+    private func waitForChallengeReply(_ request: ChallengeRequest) async {
+        let finished = expectation(description: "Challenge action finished")
+        let observer = request.$isPending.first(where: { !$0 })
+            .sink { _ in finished.fulfill() }
+        await fulfillment(of: [finished], timeout: 3)
+        observer.cancel()
+        XCTAssertFalse(request.isPending)
+    }
+
+    @MainActor
+    func testDismissingTheSameSettingProblemTwiceOnlyPublishesOnce() {
+        let request = ChallengeRequest()
+        request.problem = .setting(OGSService.PreferredSettingError.loading)
+        var changes = 0
+        let observer = request.objectWillChange.sink { changes += 1 }
+        defer { observer.cancel() }
+
+        request.problem = nil
+        XCTAssertNil(request.problem)
+        XCTAssertEqual(changes, 1)
+        request.problem = nil
+        XCTAssertEqual(changes, 1)
+        request.problem = .challenge
+        XCTAssertEqual(changes, 2, "A later problem still presents its alert.")
+    }
+
+    @MainActor
+    func testChallengeCardRecoversFromImmediateRefusalOrEmptyReplyWithoutResending() async throws {
+        let (service, _) = try signedInForSettings()
+        let request = ChallengeRequest()
+        var sends = 0
+        func refused() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return Fail(error: OGSServiceError.notLoggedIn).eraseToAnyPublisher()
+        }
+
+        request.perform(using: service, refused()) { _ in XCTFail("A refused challenge cannot open a game") }
+        request.perform(using: service, refused())
+        XCTAssertEqual(sends, 1, "A second click must not even create the Future.")
+        XCTAssertTrue(request.isPending)
+        await waitForChallengeReply(request)
+        guard case .challengeResponse? = request.problem else { return XCTFail("Explain an unconfirmed reply") }
+
+        request.perform(using: service, Empty<Void, Error>().eraseToAnyPublisher())
+        XCTAssertNil(request.problem)
+        await waitForChallengeReply(request)
+        XCTAssertNotNil(request.problem)
+
+        var confirmed = false
+        request.perform(using: service, Just(()).setFailureType(to: Error.self).eraseToAnyPublisher()) {
+            confirmed = true
+        }
+        await waitForChallengeReply(request)
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(request.problem)
+        XCTAssertEqual(sends, 1)
+    }
+
+    @MainActor
+    func testChallengeCardDeliversOneGameOnlyWithinTheOriginalSignIn() async throws {
+        let (service, _) = try signedInForSettings()
+        let request = ChallengeRequest()
+        var opened: [Int] = []
+        for change in ["refresh", "switch", "return", "failure"] {
+            let reply = PassthroughSubject<Int, Error>()
+            request.perform(using: service, reply.eraseToAnyPublisher()) { opened.append($0) }
+            let current = try XCTUnwrap(service.user?.id)
+            if change == "refresh" {
+                service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: current)
+            } else {
+                try signInForPrivateMessageTest(service, userID: current + 1)
+                if change == "return" { try signInForPrivateMessageTest(service, userID: current) }
+            }
+            if change == "failure" {
+                reply.send(completion: .failure(OGSServiceError.notLoggedIn))
+            } else {
+                reply.send(change == "refresh" ? 82 : 53)
+                reply.send(411)
+                reply.send(completion: .finished)
+            }
+            await waitForChallengeReply(request)
+            XCTAssertEqual(opened, [82], change)
+            XCTAssertNil(request.problem, "Do not report a failure from a previous session.")
+        }
+    }
+
+    @MainActor
+    func testChallengeSendDoesNotRetargetAnOpponentPickerAfterSignIn() async throws {
+        let (service, _) = try signedInForSettings()
+        let original = try XCTUnwrap(service.user?.id)
+        let picker = ChallengeSession(service)
+        var sends = 0
+        func post() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return Just(37).setFailureType(to: Error.self).eraseToAnyPublisher()
+        }
+        try signInForPrivateMessageTest(service, userID: original + 1)
+        XCTAssertNil(picker.send(post()) { _ in XCTFail("An old picker must not send") })
+        try signInForPrivateMessageTest(service, userID: original)
+        XCTAssertNil(picker.send(post()) { _ in XCTFail("Returning to the same player is a new session") })
+        XCTAssertEqual(sends, 0)
+
+        let reply = expectation(description: "Old reply discarded")
+        let pending = ChallengeSession(service).send(post()) { result in
+            guard case .previousSignIn = result else { return XCTFail("A queued success cannot dismiss a form") }
+            reply.fulfill()
+        }
+        try signInForPrivateMessageTest(service, userID: original + 2)
+        await fulfillment(of: [reply], timeout: 2)
+        XCTAssertEqual(sends, 1)
+        pending?.cancel()
+    }
+
+    @MainActor
+    func testUnconfirmedChallengeCreationReleasesTheFormAndNeverReplays() async throws {
+        let (service, _) = try signedInForSettings()
+        let silence = PassthroughSubject<Int, Error>()
+        var sends = 0
+        func send() -> AnyPublisher<Int, Error> {
+            sends += 1
+            return silence.eraseToAnyPublisher()
+        }
+        var replies = 0
+        let finished = expectation(description: "Bounded wait")
+        let pending = ChallengeSession(service).send(send(), timeout: .milliseconds(10)) { result in
+            replies += 1
+            guard case .unconfirmed = result else { return XCTFail("An uncertain send needs review") }
+            finished.fulfill()
+        }
+        await fulfillment(of: [finished], timeout: 2)
+        silence.send(220)
+        silence.send(completion: .finished)
+        XCTAssertEqual(replies, 1)
+        XCTAssertEqual(sends, 1)
+        pending?.cancel()
+
+        let request = ChallengeRequest()
+        request.perform(using: service, failure: .challenge, Empty<Int, Error>().eraseToAnyPublisher())
+        request.perform(using: service, failure: .challenge, send())
+        await waitForChallengeReply(request)
+        XCTAssertEqual(sends, 1)
+        guard case .challenge? = request.problem else { return XCTFail("Use the creation warning") }
+    }
+
+    // MARK: Preferred game settings
+
+    private func signedInForSettings() throws -> (OGSService, StubWebsocket) {
+        let socket = StubWebsocket()
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            socket: socket, label: "preferred-settings"
+        )
+        try signInForPrivateMessageTest(service, userID: 72)
+        socket.authenticatedUserID = 72
+        socket.authenticated = true
+        return (service, socket)
+    }
+
+    private func setting(_ name: String) -> OGSChallengeTemplate {
+        let draft = ChallengeDraft()
+        draft.gameName = name
+        return draft.challenge
+    }
+
+    private final class SettingObserver {
+        var successes = 0
+        var failures = [Error]()
+        private var observers = Set<AnyCancellable>()
+
+        func observe(_ result: AnyPublisher<Void, Error>, onSuccess: (() -> Void)? = nil) {
+            result.sink(receiveCompletion: { [weak self] completion in
+                if case .failure(let error) = completion { self?.failures.append(error) }
+            }, receiveValue: { [weak self] _ in
+                self?.successes += 1
+                onSuccess?()
+            }).store(in: &observers)
+        }
+    }
+
+    private func preferredSettingRow(_ name: String) throws -> [String: Any] {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(setting(name))) as? [String: Any])
+    }
+
+    private func applySettings(_ rows: [[String: Any]], at timestamp: String, to service: OGSService) {
+        service.processRemoteStorageUpdate(data: [
+            "key": "preferred-game-settings", "replication": 2, "value": rows, "modified": timestamp
+        ])
+    }
+
+    func testAutomaticKomiIgnoresAStoredNumberForNoOpEditsAndDuplicates() throws {
+        for number in [nil, 5.5] as [Double?] {
+            let (service, socket) = try signedInForSettings()
+            var web = try preferredSettingRow("web")
+            var game = try XCTUnwrap(web["game"] as? [String: Any])
+            game["komi_auto"] = "automatic"
+            game["komi"] = number
+            game["extra_game_key"] = "keep"
+            web["game"] = game
+            web["extra_key"] = "keep"
+            let other = try preferredSettingRow("other")
+            applySettings([web, other], at: "2026-05-15T12:00:02.000Z", to: service)
+
+            let rows = try XCTUnwrap(service.remoteSettings[.preferredGameSettings])
+            let original = try XCTUnwrap(rows.first)
+            let draft = ChallengeDraft(initialChallenge: original).challenge
+            let observer = SettingObserver()
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: original, newChallenge: draft))
+            observer.observe(service.addPreferredGameSetting(challenge: draft))
+            XCTAssertEqual(observer.successes, 2)
+            XCTAssertTrue(socket.settingWrites.isEmpty)
+
+            let second = try XCTUnwrap(rows.last)
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: second, newChallenge: draft))
+            XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .alreadySaved)
+            XCTAssertTrue(socket.settingWrites.isEmpty)
+
+            observer.observe(service.removePreferredGameSetting(challenge: second))
+            let write = try XCTUnwrap(socket.settingWrites.first)
+            let sent = try XCTUnwrap(write["value"] as? [[String: Any]])
+            XCTAssertEqual(sent.count, 1)
+            XCTAssertTrue(NSDictionary(dictionary: web).isEqual(to: try XCTUnwrap(sent.first)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+            XCTAssertEqual(observer.successes, 3)
+            observer.observe(service.replacePreferredGameSetting(oldChallenge: second, newChallenge: draft))
+            XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .changed)
+            XCTAssertEqual(socket.settingWrites.count, 1)
+        }
+    }
+
+    func testPreferredSettingsPreserveUntouchedWebFieldsWhenEditingOtherRows() throws {
+        let (service, socket) = try signedInForSettings()
+        var web = try preferredSettingRow("web")
+        var game = try XCTUnwrap(web["game"] as? [String: Any])
+        game["ranked"] = false
+        game["komi_auto"] = "custom"
+        game["komi"] = "0.5"
+        game["handicap"] = "2"
+        game["initial_state"] = ["black": "aa", "white": "bb"]
+        game["pause_on_weekends"] = false
+        var clock = try XCTUnwrap(game["time_control_parameters"] as? [String: Any])
+        clock["pause_on_weekends"] = nil
+        game["time_control_parameters"] = clock
+        game["extra_game_key"] = ["a", "b"]
+        web["game"] = game
+        web["extra_key"] = "from the web"
+        applySettings([web], at: "2026-05-15T12:00:02.000Z", to: service)
+        let decoded = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.first)
+        XCTAssertEqual(decoded.game.handicap, 2)
+        XCTAssertEqual(decoded.game.komi, 0.5)
+        XCTAssertEqual(decoded.game.initialState, OGSGame.InitialState(black: "aa", white: "bb"))
+        XCTAssertEqual(decoded.game.timeControl.pauseOnWeekends, false)
+
+        let observer = SettingObserver()
+        func acknowledgeKeepingWebRow() throws {
+            let packet = try XCTUnwrap(socket.settingWrites.last)
+            let rows = try XCTUnwrap(packet["value"] as? [[String: Any]])
+            XCTAssertTrue(NSDictionary(dictionary: web).isEqual(to: try XCTUnwrap(rows.first)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        }
+        observer.observe(service.addPreferredGameSetting(challenge: setting("local")))
+        try acknowledgeKeepingWebRow()
+        let original = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.last)
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: original, newChallenge: setting("updated")))
+        try acknowledgeKeepingWebRow()
+        let updated = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.last)
+        observer.observe(service.removePreferredGameSetting(challenge: updated))
+        try acknowledgeKeepingWebRow()
+        XCTAssertEqual(observer.successes, 3)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings], [decoded])
+    }
+
+    func testPreferredSettingsWaitForStorageRowsAndNeverApplyAnOlderSnapshot() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        service.syncRemoteStorage()
+        let reply = try XCTUnwrap(socket.settingSyncCallbacks.last)
+        reply(["success": true], nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("too early")))
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .loading)
+        XCTAssertTrue(socket.settingWrites.isEmpty)
+        applySettings([try preferredSettingRow("newest")], at: "2026-05-15T12:00:02Z", to: service)
+        applySettings([try preferredSettingRow("delayed")], at: "2026-05-15T12:00:01.000Z", to: service)
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("new setup")))
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["newest", "new setup"])
+    }
+
+    func testPreferredSettingsProtectAnUnreadableServerListIncludingFromOutstandingSaves() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let valid = try preferredSettingRow("web")
+        applySettings([valid], at: "2026-05-15T12:00:01.000Z", to: service)
+        let cursor = service.preferences[.ogsRemoteStorageLastSync]
+        observer.observe(service.addPreferredGameSetting(challenge: setting("pending")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        var future = valid
+        var game = try XCTUnwrap(future["game"] as? [String: Any])
+        game["rules"] = "unknown-future-rule"
+        future["game"] = game
+        applySettings([valid, future], at: "2026-05-15T12:00:03.000Z", to: service)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        applySettings([], at: "2026-05-15T12:00:02.000Z", to: service)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        XCTAssertEqual(observer.failures.count, 3)
+        XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .unreadable)
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], cursor)
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["web"])
+
+        applySettings([valid], at: "2026-05-15T12:00:04.000Z", to: service)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["web", "retry"])
+    }
+
+    func testPreferredSettingFailedSyncCanRetryWithoutWritingOrDiscardingTheList() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        service.syncRemoteStorage()
+        let first = try XCTUnwrap(socket.settingSyncCallbacks.first)
+        first(["error": "not synchronized"], nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        XCTAssertEqual(socket.settingSyncCallbacks.count, 2)
+        XCTAssertTrue(socket.settingWrites.isEmpty)
+        first(nil, ["timeout": "too late"])
+        socket.serverEventCallback?("remote_storage/sync_complete", nil)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("retry")))
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(observer.failures.count, 1)
+    }
+
+    func testPreferredSettingsSerializeEditsAcrossWindowsAndIgnoreDuplicateReplies() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("first")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("second")))
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        let reply = try XCTUnwrap(socket.settingCallbacks.first)
+        reply(["success": true], nil)
+        reply(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        let next = try XCTUnwrap(socket.settingWrites.last)
+        XCTAssertEqual(next["key"] as? String, "preferred-game-settings")
+        XCTAssertEqual(next["replication"] as? Int, 2)
+        let payload = try XCTUnwrap(next["value"] as? [[String: Any]])
+        XCTAssertEqual(payload.compactMap { ($0["game"] as? [String: Any])?["name"] as? String },
+                       ["first", "second"])
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        let saved = try XCTUnwrap(service.remoteSettings[.preferredGameSettings])
+        XCTAssertEqual(saved.map(\.game.name), ["first", "second"])
+        XCTAssertEqual(service.preferredGameSettings, Set(saved))
+
+        // The unsaved draft has no normalized wire defaults.
+        observer.observe(service.addPreferredGameSetting(challenge: setting("second")))
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        XCTAssertEqual(observer.successes, 3)
+        XCTAssertTrue(observer.failures.isEmpty)
+    }
+
+    func testPreferredSettingCannotBeResurrectedByStaleEditorOrDuplicatedByRename() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        for name in ["one", "two"] {
+            observer.observe(service.addPreferredGameSetting(challenge: setting(name)))
+            try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        }
+        let first = try XCTUnwrap(service.remoteSettings[.preferredGameSettings]?.first)
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: first, newChallenge: setting("two")))
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .alreadySaved)
+        observer.observe(service.removePreferredGameSetting(challenge: first))
+        observer.observe(service.replacePreferredGameSetting(oldChallenge: first, newChallenge: setting("edited")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.failures.last as? OGSService.PreferredSettingError, .changed)
+        XCTAssertEqual(socket.settingWrites.count, 3)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["two"])
+    }
+
+    func testPreferredSettingsRejectServerErrorsAndDoNotReplayUnconfirmedWrites() throws {
+        let (service, socket) = try signedInForSettings()
+        let replies: [(Any?, [String: String]?)] = [
+            (["error": "not saved"], nil), (["retry": true], nil), (nil, nil),
+            (["success": false], nil), (["success": true], ["timeout": "no reply"])
+        ]
+        let observer = SettingObserver()
+        for (index, reply) in replies.enumerated() {
+            observer.observe(service.addPreferredGameSetting(challenge: setting("unconfirmed")))
+            observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+            try XCTUnwrap(socket.settingCallbacks.last)(reply.0, reply.1)
+            XCTAssertEqual(socket.settingWrites.count, index + 1)
+            XCTAssertEqual(observer.failures.count, (index + 1) * 2)
+            XCTAssertTrue(service.preferredGameSettings.isEmpty)
+            XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        }
+        XCTAssertEqual(observer.successes, 0)
+    }
+
+    func testQuickMatchDraftAndActionsBelongToOneSignIn() throws {
+        let (service, _) = try signedInForSettings()
+        let original = service.accountIdentity
+        let draft = OGSQuickMatchDraft(mode: .exact, boardSize: 9, speed: .rapid, system: .fischer)
+        service.preferences[.lastQuickMatchDraft] = draft
+        service.preferences[.lastAutomatchEntry] = draft.makeAutomatchEntry(uuid: "old-search")
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: 72)
+        XCTAssertEqual(service.accountIdentity, original)
+        XCTAssertEqual(service.preferences[.lastQuickMatchDraft], draft)
+        XCTAssertEqual(service.preferences[.lastAutomatchEntry]?.uuid, "old-search")
+
+        try signInForPrivateMessageTest(service, userID: 73)
+        XCTAssertNotEqual(service.accountIdentity, original)
+        XCTAssertNil(service.preferences[.lastQuickMatchDraft])
+        XCTAssertNil(service.preferences[.lastAutomatchEntry])
+        XCTAssertEqual(service.preferences.loadQuickMatchDraft(), .ogsDefault)
+
+        try signInForPrivateMessageTest(service, userID: 72)
+        XCTAssertEqual(service.accountIdentity.userID, original.userID)
+        XCTAssertNotEqual(service.accountIdentity, original)
+    }
+
+    @MainActor
+    func testPreferredSettingRepliesReleaseTheOldFormWithoutAffectingTheNewSignIn() async throws {
+        let (service, socket) = try signedInForSettings()
+        let done = expectation(description: "Each subscription is released")
+        done.expectedFulfillmentCount = 4
+        var errors: [Error] = []
+        var saves = 0
+        var subscriptions = Set<AnyCancellable>()
+        func observe(_ request: AnyPublisher<Void, Error>) {
+            ChallengeSession(service).observeSetting(
+                request, finished: { done.fulfill() },
+                failed: { errors.append($0) }, saved: { saves += 1 }
+            ).store(in: &subscriptions)
+        }
+
+        // One save finishes before sign-out, but has not reached its
+        // form yet. The other is cancelled by the sign-out itself.
+        observe(service.addPreferredGameSetting(challenge: setting("done")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        observe(service.addPreferredGameSetting(challenge: setting("pending")))
+        try signInForPrivateMessageTest(service, userID: 73)
+        try signInForPrivateMessageTest(service, userID: 72)
+        observe(Just(()).setFailureType(to: Error.self).eraseToAnyPublisher())
+        observe(Fail(error: OGSService.PreferredSettingError.changed as Error).eraseToAnyPublisher())
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertEqual(errors.first as? OGSService.PreferredSettingError, .changed)
+        withExtendedLifetime(subscriptions) {}
+    }
+
+    func testPreferredSettingsResetOnAccountSwitchButSurviveConfigRefresh() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let initialCursor = service.preferences[.ogsRemoteStorageLastSync]
+        observer.observe(service.addPreferredGameSetting(challenge: setting("old")))
+        service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: 72)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 1)
+        XCTAssertEqual(service.preferredGameSettings.count, 1)
+        service.preferences[.ogsRemoteStorageLastSync] = Date()
+
+        observer.observe(service.addPreferredGameSetting(challenge: setting("in flight")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        let late = try XCTUnwrap(socket.settingCallbacks.last)
+        try signInForPrivateMessageTest(service, userID: 73)
+        XCTAssertEqual(observer.failures.count, 2)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], initialCursor)
+
+        // The old socket cannot read or write the new user's settings.
+        socket.resetEmittedCommands()
+        service.syncRemoteStorage()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("wrong socket")))
+        XCTAssertFalse(socket.emittedCommands.contains("remote_storage/sync"))
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        XCTAssertEqual(observer.failures.count, 3)
+
+        try signInForPrivateMessageTest(service, userID: 72)
+        observer.observe(service.addPreferredGameSetting(challenge: setting("new session")))
+        late(["success": true], nil)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["new session"])
+        service.logout()
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+    }
+
+    func testPreferredSettingIsNotReplayedAfterDisconnect() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("in flight")))
+        observer.observe(service.addPreferredGameSetting(challenge: setting("queued")))
+        socket.authenticated = false
+        socket.serverEventCallback?("surround/socketClosed", nil)
+        XCTAssertEqual(observer.failures.count, 2)
+        socket.authenticated = true
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(socket.settingWrites.count, 1)
+        XCTAssertTrue(service.preferredGameSettings.isEmpty)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+    }
+
+    func testPreferredSettingKeepsNewerServerListWhileWaitingForConfirmation() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        observer.observe(service.addPreferredGameSetting(challenge: setting("local")))
+        var update = try XCTUnwrap(socket.settingWrites.first)
+        update["modified"] = "2026-05-15T13:45:30.000Z"
+        var value = try XCTUnwrap((update["value"] as? [[String: Any]])?.first)
+        var game = try XCTUnwrap(value["game"] as? [String: Any])
+        game["name"] = "other device"
+        value["game"] = game
+        update["value"] = [value]
+        let cursor = service.preferences[.ogsRemoteStorageLastSync]
+        socket.authenticatedUserID = 73
+        service.processRemoteStorageUpdate(data: update)
+        XCTAssertNil(service.remoteSettings[.preferredGameSettings])
+        XCTAssertEqual(service.preferences[.ogsRemoteStorageLastSync], cursor)
+        socket.authenticatedUserID = 72
+        service.processRemoteStorageUpdate(data: update)
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(observer.failures.first as? OGSService.PreferredSettingError, .changed)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["other device"])
+        XCTAssertEqual(service.preferredGameSettings.map(\.game.name), ["other device"])
+    }
+
+    func testPreferredSettingSuccessCanSubmitAnotherEditSynchronously() throws {
+        let (service, socket) = try signedInForSettings()
+        let observer = SettingObserver()
+        let another = setting("another")
+        observer.observe(service.addPreferredGameSetting(challenge: setting("one"))) {
+            observer.observe(service.addPreferredGameSetting(challenge: another))
+        }
+        try XCTUnwrap(socket.settingCallbacks.first)(["success": true], nil)
+        XCTAssertEqual(socket.settingWrites.count, 2)
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        XCTAssertEqual(observer.successes, 2)
+        XCTAssertEqual(service.remoteSettings[.preferredGameSettings]?.map(\.game.name), ["one", "another"])
+    }
+
+    @MainActor
+    func testOverlappingWidgetTimelinesShareOneLoadAndFinishExactlyOnce() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"), label: "timeline"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let account = try XCTUnwrap(OverviewAccount(service.preferences))
+        let timelines = WidgetTimelineRequests<Int>()
+        var received: [Int?] = []
+        var loads = 0
+        let changes = PassthroughSubject<Int, Never>()
+        for _ in 0..<2 {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                loads += 1
+                return changes.sink(receiveValue: deliver)
+            }
+        }
+        XCTAssertEqual(loads, 1)
+        changes.send(1)
+        changes.send(2)
+        XCTAssertEqual(received, [1, 1])
+        for id in 3...4 {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                deliver(id)
+                return nil
+            }
+        }
+        XCTAssertEqual(received, [1, 1, 3, 4])
+    }
+
+    @MainActor
+    func testReplacingAWidgetLoginDrainsEveryCallerAndIgnoresLateResults() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"), label: "timeline-login"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let first = try XCTUnwrap(OverviewAccount(service.preferences))
+        let timelines = WidgetTimelineRequests<Int>()
+        var received: [Int?] = []
+        var replies: [(Int) -> Void] = []
+        var cancelled = 0
+        func request(_ account: OverviewAccount?) {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                replies.append(deliver)
+                return AnyCancellable { cancelled += 1 }
+            }
+        }
+        request(first)
+        request(first)
+        service.logout()
+        try signInForPrivateMessageTest(service, userID: 14)
+        let second = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertNotEqual(first, second)
+        request(second)
+        XCTAssertEqual(cancelled, 1)
+        XCTAssertEqual(received, [nil, nil])
+        XCTAssertEqual(replies.count, 2)
+        try XCTUnwrap(replies.first)(1)
+        try XCTUnwrap(replies.last)(2)
+        XCTAssertEqual(received, [nil, nil, 2])
+        request(second)
+        request(second)
+        service.logout()
+        request(OverviewAccount(service.preferences))
+        try XCTUnwrap(replies.last)(3)
+        XCTAssertEqual(received, [nil, nil, 2, nil, nil, nil])
+        XCTAssertEqual(cancelled, 3)
+    }
+
+    @MainActor
+    func testWidgetChecksFinishOnceAfterSynchronousAndDelayedCompletionsDuringLogout() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-checks"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let account = try XCTUnwrap(OverviewAccount(service.preferences))
+        let batch = SurroundNotificationService(account: account, preferences: service.preferences)
+        let games = [1: NavigationProbe.game(1), 2: NavigationProbe.game(2), 3: NavigationProbe.game(3)]
+        var delayed: (() -> Void)?
+        var count = 0
+        var finished = false
+        let done = expectation(description: "All missing games checked")
+        done.assertForOverFulfill = true
+        batch.compareGames(previous: games, current: [:]) { _, complete in
+            count += 1
+            if count == 1 { service.logout() }
+            if count == 2 { delayed = complete } else { complete() }
+        } completion: {
+            finished = true
+            done.fulfill()
+        }
+        XCTAssertEqual(count, 3)
+        XCTAssertFalse(finished)
+        try XCTUnwrap(delayed)()
+        wait(for: [done], timeout: 2)
+        XCTAssertTrue(finished)
+    }
+
+    func testFailedWidgetRefreshCanDisplayAnOlderSnapshotWithoutMakingItFresh() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-stale"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let preferences = service.preferences
+        let account = try XCTUnwrap(OverviewAccount(preferences))
+        let data = Data(#"{"active_games":[]}"#.utf8)
+        preferences.updateLatestOGSOverview(overviewData: data)
+        XCTAssertNotNil(account.cachedOverview(in: preferences, allowStale: false))
+        let previous = Date(timeIntervalSince1970: 123456)
+        preferences[.latestOGSOverviewTime] = previous
+        XCTAssertNil(account.cachedOverview(in: preferences, allowStale: false))
+        preferences[.latestOGSOverviewOutdated] = true
+        XCTAssertNotNil(account.cachedOverview(in: preferences, allowStale: true))
+        XCTAssertEqual(preferences[.latestOGSOverviewTime], previous)
+        XCTAssertEqual(preferences[.latestOGSOverviewOutdated], true)
+        service.logout()
+        try signInForPrivateMessageTest(service, userID: 14)
+        preferences.updateLatestOGSOverview(overviewData: data)
+        XCTAssertNil(account.cachedOverview(in: preferences, allowStale: true))
+    }
+
+    func testWidgetLoginSurvivesConfigRefreshButNotLogoutOrAnotherSignIn() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "widget-login"
+        )
+        XCTAssertNil(OverviewAccount(service.preferences))
+        try signInForPrivateMessageTest(service, userID: 14)
+        let original = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertEqual(original.playerID, 14)
+        service.ogsUIConfig = try makeUIConfig(jwt: "updated", userID: 14)
+        XCTAssertEqual(OverviewAccount(service.preferences), original)
+        service.logout()
+        XCTAssertNil(OverviewAccount(service.preferences))
+        try signInForPrivateMessageTest(service, userID: 14)
+        let next = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertNotEqual(next, original)
+        try signInForPrivateMessageTest(service, userID: 15)
+        XCTAssertNotEqual(OverviewAccount(service.preferences), next)
     }
 
     /// Runs a superchat store's re-send deadlines only when the test advances it.
@@ -118,6 +832,10 @@ final class OGSServiceIsolationTests: XCTestCase {
         static var gameDetailStopped: (() -> Void)?
         static var gameDetailReleased: (() -> Void)?
         static var gameHistoryBody: Data?
+        static var delayedAccountResponse: (
+            path: String, status: Int, body: Data, gate: DispatchSemaphore,
+            started: () -> Void, released: () -> Void
+        )?
         /// What the account of one client asks for: its overview and its
         /// sign-in. Any other client's answer is empty and comes at once.
         static var accountUsername: String?
@@ -178,7 +896,14 @@ final class OGSServiceIsolationTests: XCTestCase {
             case "/api/v1/ui/overview", "/api/v1/ui/config":
                 let username = request.value(forHTTPHeaderField: "X-Surround-Test-Username")
                 Self.lock.lock()
-                if let accountBody = Self.accountBody, username == Self.accountUsername {
+                if let reply = Self.delayedAccountResponse, reply.path == path {
+                    statusCode = reply.status
+                    body = reply.body
+                    responseGate = reply.gate
+                    responseStarted = reply.started
+                    responseReleased = reply.released
+                    Self.delayedAccountResponse = nil
+                } else if let accountBody = Self.accountBody, username == Self.accountUsername {
                     body = accountBody
                     statusCode = Self.accountStatusCode
                     responseGate = Self.accountGate
@@ -279,6 +1004,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         StubURLProtocol.gameDetailStopped = nil
         StubURLProtocol.gameDetailReleased = nil
         StubURLProtocol.gameHistoryBody = nil
+        StubURLProtocol.delayedAccountResponse = nil
         StubURLProtocol.accountUsername = nil
         StubURLProtocol.accountBody = nil
         StubURLProtocol.accountStatusCode = 200
@@ -322,14 +1048,15 @@ final class OGSServiceIsolationTests: XCTestCase {
     /// Apple gives a simulator tokens for the sandbox push service only, so a
     /// registration that says "production" gets no push.
     func testASimulatorRegistersForTheSandboxPushService() {
-        XCTAssertFalse(SurroundService.isProductionEnvironment())
+        XCTAssertEqual(SurroundService.isProductionEnvironment(), false)
     }
 
     #if DEBUG && !OGS_BETA
     /// The push notification test's servers are on this Mac or not used.
     func testThePushTestServersAreOnThisMacOnly() {
         XCTAssertEqual(LocalPushTestServers.address("http://127.0.0.1:8123")?.port, 8123)
-        for other in [nil, "", "http://127.0.0.1", "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
+        for other in [nil, "", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:65536",
+                      "https://127.0.0.1:8123", "http://127.0.0.1:8123/", "http://127.0.0.1:8123/path",
                       "http://name@127.0.0.1:8123", "http://127.0.0.1.example.com:8123", "http://example.com:8123", "https://online-go.com"] {
             XCTAssertNil(LocalPushTestServers.address(other), other ?? "nil")
         }
@@ -371,6 +1098,370 @@ final class OGSServiceIsolationTests: XCTestCase {
     }
     #endif
     #endif
+
+    func testOnlyTheMatchingOGSEnvironmentOffersTheCompanionService() {
+        XCTAssertTrue(OGSEnvironment.production.hasCompanionService)
+        XCTAssertFalse(OGSEnvironment.beta.hasCompanionService)
+        let unrelated = OGSEnvironment(rootURL: URL(string: "https://example.com")!)
+        XCTAssertFalse(unrelated.hasCompanionService)
+        #if OGS_BETA
+        XCTAssertFalse(OGSEnvironment.current.hasCompanionService)
+        #else
+        XCTAssertTrue(OGSEnvironment.current.hasCompanionService)
+        #endif
+    }
+
+    func testMacPushRegistrationReadsTheSignedEnvironmentWithoutGuessing() {
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: "development"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: nil), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: "production", iOS: nil), true)
+        XCTAssertEqual(SurroundService.productionPush(mac: "development", iOS: "production"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: nil, iOS: "development"), false)
+        XCTAssertEqual(SurroundService.productionPush(mac: nil, iOS: "production"), true)
+        XCTAssertNil(SurroundService.productionPush(mac: nil, iOS: nil))
+        XCTAssertNil(SurroundService.productionPush(mac: "unknown", iOS: "production"))
+    }
+
+    /// A companion with manual replies and an in-memory substitute for the
+    /// device Keychain. Recreating the queue simulates a fresh app process.
+    private final class PushWrites {
+        let preferences: UserDefaults
+        var saved = Set<String>()
+        var storeAvailable = true
+        var changes = [PushRegistrationUpdates.Change]()
+        var deferredRegistrations = [Data]()
+        var replies = [(PushRegistrationUpdates.Reply) -> Void]()
+
+        init(_ preferences: UserDefaults) { self.preferences = preferences }
+
+        func start() -> PushRegistrationUpdates {
+            let store = PushRevocationStore(
+                load: { [unowned self] in storeAvailable ? saved : nil },
+                save: { [unowned self] in saved = $0; return true }
+            )
+            return PushRegistrationUpdates(
+                preferences: preferences, store: store,
+                register: { [unowned self] in deferredRegistrations.append($0) },
+                send: { [unowned self] change, reply in
+                    changes.append(change)
+                    replies.append(reply)
+                }
+            )
+        }
+
+        func reply(_ status: Int?, body: Data? = nil, sentAuthorization: Bool = true) throws {
+            let next = try XCTUnwrap(replies.first)
+            replies.removeFirst()
+            next(.init(status: status, body: body, sentAuthorization: sentAuthorization))
+        }
+    }
+
+    private func pushWrites() -> PushWrites {
+        let suite = "com.honganhkhoa.Surround.IsolationTests.push.\(UUID().uuidString)"
+        preferenceSuites.append(suite)
+        let writes = PushWrites(UserDefaults(suiteName: suite)!)
+        writes.preferences[.sgsAccessToken] = "fixture-one"
+        writes.preferences[.notificationEnabled] = true
+        return writes
+    }
+
+    func testPushSignOutRetriesAnOfflineRevocationAfterRelaunchUntilRemovedOrUnknown() throws {
+        for finalStatus in [200, 400] {
+            let writes = pushWrites()
+            let first = writes.start()
+            first.signOut()
+            XCTAssertNil(writes.preferences[.sgsAccessToken])
+            XCTAssertEqual(writes.saved, ["fixture-one"])
+            XCTAssertEqual(writes.changes, [.revoke("fixture-one")])
+            try writes.reply(nil)
+            XCTAssertTrue(writes.replies.isEmpty, "An offline write must not spin")
+            let relaunched = writes.start()
+            relaunched.retry()
+            try writes.reply(503)
+            XCTAssertEqual(writes.saved, ["fixture-one"])
+            writes.preferences[.notificationEnabled] = false
+            relaunched.preferenceChanged()
+            try writes.reply(finalStatus)
+            XCTAssertTrue(writes.saved.isEmpty)
+            relaunched.retry()
+            XCTAssertEqual(writes.changes, Array(repeating: .revoke("fixture-one"), count: 3))
+        }
+    }
+
+    func testPushSignOutDoesNotOverwriteUnavailableKeychainAndDefersRegistration() throws {
+        let writes = pushWrites()
+        writes.saved = ["older"]
+        writes.storeAvailable = false
+        let queue = writes.start()
+        queue.signOut()
+        XCTAssertEqual(writes.saved, ["older"])
+        XCTAssertNil(queue.beginRegistration(Data([1])))
+        XCTAssertNil(queue.beginRegistration(Data([2])))
+        try writes.reply(nil)
+        XCTAssertEqual(writes.deferredRegistrations, [Data([2])])
+        writes.storeAvailable = true
+        let latest = try XCTUnwrap(queue.beginRegistration(Data([2])))
+        queue.registered("fixture-one")
+        queue.finish(latest)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes.last, .revoke("older"))
+        try writes.reply(400)
+        XCTAssertEqual(writes.preferences[.sgsAccessToken], "fixture-one")
+        XCTAssertEqual(writes.changes.filter { $0 == .revoke("fixture-one") }.count, 1)
+        XCTAssertTrue(writes.saved.isEmpty)
+    }
+
+    func testAPushRegistrationReturnedAfterLogoutIsOnlyUsedForRevocation() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([1])))
+        queue.signOut()
+        XCTAssertFalse(queue.accepts(ticket))
+        queue.revoke("issued-too-late")
+        XCTAssertEqual(writes.saved, ["fixture-one", "issued-too-late"])
+        XCTAssertTrue(writes.changes.isEmpty)
+        queue.finish(ticket)
+        try writes.reply(200)
+        try writes.reply(400)
+        XCTAssertNil(writes.preferences[.sgsAccessToken])
+        XCTAssertTrue(writes.saved.isEmpty)
+        XCTAssertTrue(writes.changes.contains(.revoke("issued-too-late")))
+    }
+
+    func testPushPreferencesCoalesceAndRetryOnlyTheLatestValue() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        func toggle(_ enabled: Bool) {
+            writes.preferences[.notificationEnabled] = enabled
+            queue.preferenceChanged()
+        }
+        toggle(false)
+        toggle(true)
+        toggle(false)
+        toggle(true)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-one", false)])
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-one", false), .enabled("fixture-one", true)])
+        try writes.reply(503)
+        XCTAssertTrue(writes.replies.isEmpty)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([3])))
+        queue.registered(nil)
+        queue.finish(ticket)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+        queue.retry()
+        XCTAssertEqual(writes.changes.count, 3)
+
+        toggle(false)
+        try writes.reply(nil)
+        let relaunched = writes.start()
+        relaunched.retry()
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", false))
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+    }
+
+    func testDisablingAnAbsentRegistrationSettlesOnlyThatPreference() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        writes.preferences[.notificationEnabled] = false
+        queue.preferenceChanged()
+        for (status, body, authorized) in [(503, Data(), true), (400, Data([1]), true), (400, Data(), false)] {
+            try writes.reply(status, body: body, sentAuthorization: authorized)
+            XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+            queue.retry()
+        }
+        XCTAssertEqual(writes.changes, Array(repeating: .enabled("fixture-one", false), count: 4))
+        try writes.reply(400, body: Data())
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+        queue.retry()
+        writes.start().retry()
+        XCTAssertTrue(writes.replies.isEmpty)
+
+        // The next registration still needs a write, even if the
+        // companion did not issue a replacement token.
+        queue.registered(nil)
+        XCTAssertEqual(writes.changes.count, 5)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", false))
+        writes.preferences[.notificationEnabled] = true
+        queue.preferenceChanged()
+        try writes.reply(400)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(400)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+        queue.retry()
+        XCTAssertEqual(writes.changes.count, 7)
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+    }
+
+    func testDisablingWhileAPushLoginIsBeingCreatedReconcilesTheLoginThatActuallyWon() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        let ticket = try XCTUnwrap(queue.beginRegistration(Data([1])))
+        writes.preferences[.notificationEnabled] = false
+        queue.preferenceChanged()
+        queue.registered("fixture-two")
+        queue.finish(ticket)
+        XCTAssertEqual(writes.changes, [.enabled("fixture-two", false)])
+        try writes.reply(200)
+        XCTAssertEqual(writes.changes.last, .revoke("fixture-one"))
+        try writes.reply(200)
+        XCTAssertTrue(writes.replies.isEmpty)
+        XCTAssertTrue(writes.saved.isEmpty)
+        XCTAssertEqual(writes.preferences[.sgsAccessToken], "fixture-two")
+    }
+
+    func testOverlappingPushRegistrationsSerializeAndKeepOnlyTheNewestToken() throws {
+        var queue = PushRegistrationQueue()
+        let first = try XCTUnwrap(queue.begin(Data([1])))
+        XCTAssertNil(queue.begin(Data([2])))
+        XCTAssertNil(queue.begin(Data([3])))
+        XCTAssertTrue(queue.accepts(first))
+        XCTAssertNil(queue.finish(UUID()))
+        let next = try XCTUnwrap(queue.finish(first))
+        XCTAssertEqual(next, Data([3]))
+        let second = try XCTUnwrap(queue.begin(next))
+        XCTAssertFalse(queue.accepts(first))
+        XCTAssertTrue(queue.accepts(second))
+        XCTAssertNil(queue.finish(first))
+        XCTAssertTrue(queue.accepts(second))
+        XCTAssertNil(queue.finish(second))
+        XCTAssertFalse(queue.accepts(second))
+    }
+
+    func testLogoutSuppressesTheActiveReplyAndDropsItsPendingRegistration() throws {
+        var queue = PushRegistrationQueue()
+        let old = try XCTUnwrap(queue.begin(Data([1])))
+        XCTAssertNil(queue.begin(Data([2])))
+        queue.invalidate()
+        XCTAssertFalse(queue.accepts(old))
+        XCTAssertNil(queue.finish(old))
+        let active = try XCTUnwrap(queue.begin(Data([3])))
+        queue.invalidate()
+        XCTAssertNil(queue.begin(Data([4])))
+        XCTAssertFalse(queue.accepts(active))
+        XCTAssertEqual(queue.finish(active), Data([4]))
+        let current = try XCTUnwrap(queue.begin(Data([4])))
+        XCTAssertTrue(queue.accepts(current))
+    }
+
+    func testOnlyMismatchedPushRegistrationsAreReplaced() {
+        for catalyst in [true, false] {
+            for production in [true, false] {
+                XCTAssertFalse(SurroundService.shouldReplacePushRegistration(
+                    saved: production, production: production, catalyst: catalyst
+                ))
+                XCTAssertTrue(SurroundService.shouldReplacePushRegistration(
+                    saved: !production, production: production, catalyst: catalyst
+                ))
+                XCTAssertEqual(SurroundService.shouldReplacePushRegistration(
+                    saved: nil, production: production, catalyst: catalyst
+                ), catalyst && !production)
+            }
+        }
+    }
+
+    private func withDelayedAccountReply(
+        path: String = "/api/v1/ui/overview", status: Int = 200,
+        body: Data = Data(#"{"active_games":[]}"#.utf8),
+        start: (OGSService) -> Void, whileWaiting: (OGSService) throws -> Void
+    ) throws -> OGSService {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"),
+            label: "account-reply"
+        )
+        try signInForPrivateMessageTest(service, userID: 5)
+        let started = expectation(description: "Request left for player 5")
+        let released = expectation(description: "Old response delivered")
+        let gate = DispatchSemaphore(value: 0)
+        StubURLProtocol.lock.lock()
+        StubURLProtocol.delayedAccountResponse = (path, status, body, gate, { started.fulfill() }, { released.fulfill() })
+        StubURLProtocol.lock.unlock()
+        start(service)
+        wait(for: [started], timeout: 5)
+        do {
+            defer { gate.signal() }
+            try whileWaiting(service)
+        }
+        wait(for: [released], timeout: 5)
+        return service
+    }
+
+    func testAnOldOverviewCannotRepopulateAnotherPlayersCache() throws {
+        let finished = expectation(description: "Discarded previous player's refresh")
+        let service = try withDelayedAccountReply { service in
+            service.refreshOverviewFromOGS().sink(receiveCompletion: { result in
+                guard case .failure(OGSServiceError.staleAuthenticationContext) = result else {
+                    XCTFail("Expected a stale request")
+                    finished.fulfill()
+                    return
+                }
+                finished.fulfill()
+            }, receiveValue: { XCTFail("Applied a stale overview") }).store(in: &self.cancellables)
+        } whileWaiting: { service in
+            service.preferences.updateLatestOGSOverview(overviewData: Data("old".utf8))
+            service.preferences[.cachedOGSGames] = [11: Data("old game".utf8)]
+            try self.signInForPrivateMessageTest(service, userID: 9)
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(service.user?.id, 9)
+        XCTAssertNil(service.preferences[.latestOGSOverview])
+        XCTAssertNil(service.preferences[.latestOGSOverviewTime])
+        XCTAssertTrue(service.preferences[.cachedOGSGames]?.isEmpty ?? true)
+        XCTAssertEqual(service.appliedOverviewCount, 0)
+    }
+
+    func testAForbiddenOverviewCannotLogOutTheNextAccount() throws {
+        let finished = expectation(description: "Background task ended exactly once")
+        finished.assertForOverFulfill = true
+        let service = try withDelayedAccountReply(status: 403) { service in
+            service.loadOverview { finished.fulfill() }
+        } whileWaiting: { service in
+            try self.signInForPrivateMessageTest(service, userID: 9)
+        }
+        wait(for: [finished], timeout: 5)
+        drainMainQueue()
+        XCTAssertFalse(service.isLoadingOverview)
+        XCTAssertEqual(service.user?.id, 9)
+        XCTAssertEqual(service.appliedOverviewCount, 0)
+    }
+
+    func testASupersededOverviewStillReleasesBothWindows() throws {
+        let first = expectation(description: "First window completed")
+        let second = expectation(description: "Second window completed")
+        first.assertForOverFulfill = true
+        second.assertForOverFulfill = true
+        let service = try withDelayedAccountReply { service in
+            service.loadOverview { first.fulfill() }
+        } whileWaiting: { service in
+            service.loadOverview { second.fulfill() }
+        }
+        wait(for: [first, second], timeout: 5)
+        XCTAssertEqual(service.user?.id, 5)
+        XCTAssertEqual(service.appliedOverviewCount, 1)
+        XCTAssertFalse(service.isLoadingOverview)
+    }
+
+    func testALateConfigCannotReinstateTheSignedOutPlayer() throws {
+        let finished = expectation(description: "Rejected stale configuration")
+        let config = Data(#"{"csrf_token":"test","user_jwt":"test","user":{"username":"old","id":5,"anonymous":false}}"#.utf8)
+        let service = try withDelayedAccountReply(path: "/api/v1/ui/config", body: config) { service in
+            service.fetchUIConfig().sink(receiveCompletion: { result in
+                if case .failure(OGSServiceError.staleAuthenticationContext) = result { finished.fulfill() }
+            }, receiveValue: { _ in XCTFail("Reinstated old player") }).store(in: &self.cancellables)
+        } whileWaiting: { service in
+            service.logout()
+        }
+        wait(for: [finished], timeout: 5)
+        XCTAssertNil(service.user)
+        XCTAssertNil(service.ogsUIConfig)
+        XCTAssertFalse(service.isLoggedIn)
+    }
 
     func testEnvironmentDerivesMatchingWebSocketOrigins() {
         XCTAssertEqual(OGSEnvironment.production.rootURL.absoluteString, "https://online-go.com")
@@ -2882,6 +3973,8 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(game.ogsID, gameID)
         XCTAssertTrue(game.ogs === service)
         XCTAssertNil(service.cachedOverviewGame(gameID: gameID + 1))
+        XCTAssertEqual(service.gameAtHand(gameID: gameID)?.ogsID, gameID)
+        XCTAssertNil(service.gameAtHand(gameID: gameID + 1))
 
         // A biography's link to it shows it at once, and loads nothing.
         let navigation = NavigationService()

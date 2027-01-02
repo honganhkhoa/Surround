@@ -9,6 +9,28 @@ import XCTest
 import UIKit
 
 class SurroundUITestCase: XCTestCase {
+    #if targetEnvironment(macCatalyst)
+    /// The controls belong to the window toolbar, including after resizing.
+    func macToolbarItems(in window: XCUIElement) -> XCUIElementQuery {
+        window.toolbars.descendants(matching: .any)
+    }
+
+    /// Catalyst can retain the SwiftUI label alone on a toolbar item.
+    func macToolbarItem(_ title: String, identifier: String, in window: XCUIElement) -> XCUIElement {
+        macToolbarItems(in: window).matching(NSPredicate(
+            format: "identifier == %@ OR title BEGINSWITH[c] %@ OR label BEGINSWITH[c] %@",
+            identifier, title, title
+        )).firstMatch
+    }
+
+    func macNewGameClose(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == 'Close' OR title == 'Close'",
+            SurroundUITestContract.AccessibilityID.newGameClose
+        )).firstMatch
+    }
+    #endif
+
     func registerAppTermination(_ app: XCUIApplication) {
         addTeardownBlock {
             app.terminate()
@@ -72,23 +94,58 @@ class SurroundUITestCase: XCTestCase {
         hittableSegment.tap()
     }
 
-    func gameAnalyzeControl(in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(
+    /// Verify the destination before tapping an intersection. The Analysis
+    /// controls can appear while the board is still sliding into place.
+    /// A press that spans a change of grid frame is deliberately cancelled.
+    func waitForBoardToSettle(_ board: XCUIElement,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        var previousFrame: CGRect?
+        var stableFrames = 0
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            let frame = board.frame
+            guard frame.width > 1 && frame.height > 1 else {
+                stableFrames = 0
+                return false
+            }
+            stableFrames = frame == previousFrame ? stableFrames + 1 : 1
+            previousFrame = frame
+            return stableFrames >= 3
+        }, "The board must settle before selecting an intersection.", file: file, line: line)
+    }
+
+    func gameAnalyzeControl(in app: XCUIApplication, window: XCUIElement? = nil) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        macToolbarItems(in: app).matching(NSPredicate(
+            format: "identifier == %@ OR title IN %@ OR label IN %@",
+            SurroundUITestContract.AccessibilityID.gameAnalyzeToggle, ["Analysis", "Playback"], ["Analysis", "Playback"]
+        )).firstMatch
+        #else
+        (window ?? app).descendants(matching: .any).matching(NSPredicate(
             format: "identifier == %@ OR identifier == %@",
             SurroundUITestContract.AccessibilityID.gameAnalyzeToggle,
             SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".analyze"
         )).firstMatch
+        #endif
     }
 
     func gameChatControl(in app: XCUIApplication) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        macToolbarItem("Chat", identifier: SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".chat", in: app)
+        #else
         app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameDisplayModePicker + ".chat"
         ).firstMatch
+        #endif
     }
 
     func gameToolbarToggleIsOn(_ control: XCUIElement) -> Bool {
         guard control.exists else { return false }
+        #if targetEnvironment(macCatalyst)
+        // Hosted buttons expose selection separately from the unread count.
+        return control.isSelected
+        #else
         return control.isSelected || (control.value as? String) == "1"
+        #endif
     }
 
     func setGameAnalyzing(
@@ -244,6 +301,20 @@ class SurroundUITestCase: XCTestCase {
             writeToggleTiming(result: "already")
             return
         }
+        #if targetEnvironment(macCatalyst)
+        let target = control
+        // Catalyst reports toolbar items as unhittable even when their
+        // screen coordinates work. Verify the destination after the click.
+        guard pollUntil(timeout: 5, condition: { target.exists && !target.frame.isEmpty }) else {
+            writeToggleTiming(result: "noToggle")
+            keepHierarchy(of: app, name: "Missing game mode")
+            XCTFail("Missing game toolbar control", file: file, line: line)
+            return
+        }
+        toggleTiming?.via = "toolbar"
+        toggleTiming?.tapStarted = ToggleTiming.now
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        #else
         var target = control
         let overflows = app.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
@@ -285,9 +356,6 @@ class SurroundUITestCase: XCTestCase {
         XCTAssertTrue(actionReachable,
                       "Expected the native game mode action", file: file, line: line)
         toggleTiming?.tapStarted = ToggleTiming.now
-        #if targetEnvironment(macCatalyst)
-        target.click()
-        #else
         target.tap()
         #endif
         toggleTiming?.tapEnded = ToggleTiming.now
@@ -592,28 +660,52 @@ class SurroundUITestCase: XCTestCase {
         // Use the validated rectangle, without resolving the log's origin again
         // after a keyboard or layout transition has changed its dimensions.
         let appFrame = app.frame
-        app
-            .coordinate(withNormalizedOffset: .zero)
-            .withOffset(
-                CGVector(
-                    dx: gutterX - appFrame.minX,
-                    dy: viewport.midY - appFrame.minY
-                )
-            )
+        let point = chatBackgroundPoint(
+            in: chatLog, viewport: viewport, appFrame: appFrame, gutterX: gutterX
+        )
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: point.x - appFrame.minX, dy: point.y - appFrame.minY))
             .tap()
         return true
     }
 
+    // On a full-width log, both gutters can be inside the system gesture
+    // area. On iPadOS 26.5 a tap 12 pt from the trailing edge timed out
+    // there. Prefer the blank space beside a visible message in that case.
+    private func chatBackgroundPoint(
+        in chatLog: XCUIElement, viewport: CGRect, appFrame: CGRect, gutterX: CGFloat
+    ) -> CGPoint {
+        let gutter = CGPoint(x: gutterX, y: viewport.midY)
+        let interior = appFrame.insetBy(dx: chatScreenEdgeInset, dy: 0)
+        guard !interior.contains(gutter) else { return gutter }
+
+        let prefix = SurroundUITestContract.AccessibilityID.gameChatLine("")
+        let messages = chatLog.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        for message in messages.allElementsBoundByIndex.reversed() {
+            let line = message.frame.intersection(viewport)
+            guard !line.isEmpty, line.height >= 44 else { continue }
+            // A 44 pt square fits even beside a variation on a 402 pt phone.
+            let left = line.minX - viewport.minX
+            let right = viewport.maxX - line.maxX
+            guard max(left, right) >= 44 else { continue }
+            let x = left > right ? viewport.minX + left / 2 : viewport.maxX - right / 2
+            let point = CGPoint(x: x, y: line.midY)
+            if interior.contains(point) { return point }
+        }
+        return gutter
+    }
+
+    private var chatScreenEdgeInset: CGFloat { 24 }
+
     // The log's 10-point horizontal padding leaves a background gutter on both
     // sides. iPadOS 27 ignores taps in a strip along the screen's leading edge
     // that is wider than that gutter, so a log that starts at the edge (the
-    // compact layout) is tapped in its trailing gutter instead.
+    // compact layout) uses its trailing gutter as the fallback.
     private func chatLogGutterX(
         _ frame: CGRect,
         in app: XCUIApplication
     ) -> CGFloat {
-        let leadingScreenEdgeInset: CGFloat = 24
-        if frame.minX - app.frame.minX < leadingScreenEdgeInset {
+        if frame.minX - app.frame.minX < chatScreenEdgeInset {
             return frame.maxX - 4
         }
         return frame.minX + 4
@@ -623,6 +715,12 @@ class SurroundUITestCase: XCTestCase {
         _ frame: CGRect,
         in app: XCUIApplication
     ) -> CGRect {
+        #if targetEnvironment(macCatalyst)
+        // XCUIApplication.frame can be empty on the Mac. The panel is
+        // already laid out below the toolbar and above its composer.
+        let window = app.windows.matching(identifier: "SceneWindow").firstMatch
+        return frame.intersection(window.exists ? window.frame : app.windows.firstMatch.frame)
+        #else
         let viewport = frame.intersection(app.frame)
         guard !viewport.isNull, !viewport.isEmpty else { return .zero }
 
@@ -660,9 +758,18 @@ class SurroundUITestCase: XCTestCase {
             x: viewport.minX, y: top, width: viewport.width,
             height: max(0, bottom - top)
         )
+        #endif
     }
 
     func chatInputHasKeyboardFocus(in app: XCUIApplication) -> Bool {
+        #if targetEnvironment(macCatalyst)
+        // The debug description includes the surrounding window's focused
+        // group. Query the composer itself.
+        return app.textFields.matching(NSPredicate(
+            format: "identifier == %@ AND hasKeyboardFocus == true",
+            SurroundUITestContract.AccessibilityID.gameChatInput
+        )).firstMatch.exists
+        #else
         let input = app.textFields
             .matching(
                 identifier:
@@ -671,6 +778,7 @@ class SurroundUITestCase: XCTestCase {
             .firstMatch
         return input.exists
             && input.debugDescription.contains("Keyboard Focused")
+        #endif
     }
 
     func softwareKeyboardIsVisible(

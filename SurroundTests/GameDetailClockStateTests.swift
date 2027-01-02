@@ -39,8 +39,20 @@ final class GameDetailClockStateTests: XCTestCase {
         XCTAssertEqual(state.cardDetail(full: true)?.text, "+ 3× " + timeString(timeLeft: 30))
         XCTAssertTrue(state.showsColumnKomiLine)
         XCTAssertFalse(GameDetailClockState(game: game, color: .black).showsColumnKomiLine)
-        // English "+ 3× 00:30 · 0 captures" fits the 126 pt card (scaled).
-        let english = GameDetailColumnDetailLayouts(game: game, fullCards: true, cardWidth: 126, scale: 1)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst's 9 pt system font is wider. Exercise the same one-line
+        // boundary without imposing the Duo's physical width on the Mac.
+        let detail = try XCTUnwrap(state.cardDetail(full: true))
+        let line = detail.text + " · " + String(localized: "\(state.captures) captures")
+        let font = UIFont.systemFont(ofSize: 9, weight: detail.emphasized ? .semibold : .regular)
+        let lineWidth = (line as NSString).size(withAttributes: [.font: font]).width
+        let horizontalPadding: CGFloat = 20
+        let fittingWidth = ceil(lineWidth) + horizontalPadding + 1
+        #else
+        // On the Duo, the English line must fit the actual 126 pt card.
+        let fittingWidth: CGFloat = 126
+        #endif
+        let english = GameDetailColumnDetailLayouts(game: game, fullCards: true, cardWidth: fittingWidth, scale: 1)
         XCTAssertEqual(english, GameDetailColumnDetailLayouts())
         XCTAssertFalse(english.needsGrowth)
         // A narrower card stands in for a longer translation.

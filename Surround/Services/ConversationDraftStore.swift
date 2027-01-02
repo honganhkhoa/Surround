@@ -38,6 +38,9 @@ final class ConversationDraftStore: ObservableObject {
     }
 
     @Published private var drafts: [Key: String] = [:]
+    // A composer or send callback can outlive a change of account. A
+    // subsequent sign-in to the same account gets a new set of bindings.
+    private var bindingIDs: [Int: UUID] = [:]
     /// Scrolling never publishes, so it redraws nothing.
     private var bookmarks: [Key: PrivateMessageScrollBookmark] = [:]
 
@@ -46,11 +49,15 @@ final class ConversationDraftStore: ObservableObject {
     func draft(for peerID: Int, accountID: Int?) -> Binding<String> {
         guard let accountID else { return .constant("") }
         let key = Key(accountID: accountID, peerID: peerID)
+        let id = bindingIDs[accountID] ?? UUID()
+        bindingIDs[accountID] = id
         return Binding(
-            get: { self.drafts[key, default: ""] },
+            get: {
+                guard self.bindingIDs[accountID] == id else { return "" }
+                return self.drafts[key, default: ""]
+            },
             set: { text in
-                // An unchanged value redraws no conversation.
-                guard self.drafts[key, default: ""] != text else { return }
+                guard self.bindingIDs[accountID] == id, self.drafts[key, default: ""] != text else { return }
                 self.drafts[key] = text.isEmpty ? nil : text
             }
         )
@@ -69,6 +76,7 @@ final class ConversationDraftStore: ObservableObject {
     /// After an account change: drops every other account's drafts and
     /// reading positions. Nil, signed out, drops them all.
     func discardDrafts(exceptAccount accountID: Int?) {
+        bindingIDs = bindingIDs.filter { $0.key == accountID }
         let kept = drafts.filter { $0.key.accountID == accountID }
         if kept.count != drafts.count { drafts = kept }
         bookmarks = bookmarks.filter { $0.key.accountID == accountID }

@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import WidgetKit
 import Combine
 
 private struct SurroundAllowsRemoteActivityKey: EnvironmentKey {
@@ -62,9 +61,6 @@ struct MainView: View {
 
     let allowsRemoteActivity: Bool
     
-    @State var backgroundTask: PlatformBackgroundTask?
-    @State var widgetInfos = [WidgetInfo]()
-    @State var firstLaunch = true
     /// Drafts and pending sends survive a popped game route in this window.
     /// Game Detail observes the store; the root need not redraw on each edit.
     @State private var gameChatSessions = GameChatSessionStore()
@@ -78,6 +74,7 @@ struct MainView: View {
     #if targetEnvironment(macCatalyst)
     /// This window's Activity command in the Mac's View menu.
     @State private var activityMenuTarget = ActivityMenuTarget()
+    @Environment(\.openWindow) private var openWindow
     #endif
 
     @EnvironmentObject var nav: NavigationService
@@ -106,11 +103,6 @@ struct MainView: View {
                 SystemPlatformServices.shared.setPreventsDisplaySleep(false, for: window)
             }
         }
-    }
-
-    func endBackgroundTask() {
-        SystemPlatformServices.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = nil
     }
 
     /// Connects the window's Activity stores and producers to its service,
@@ -145,12 +137,10 @@ struct MainView: View {
         }
     }
 
-    /// Another account's list, results, drafts and last-known rows don't
-    /// carry over.
-    private func resetActivity(keepingAccount accountID: Int?) {
+    /// Another account's list, results and last-known rows don't carry over.
+    private func resetActivity() {
         nav.main.activity = nil
         nav.activityResults.reset()
-        nav.conversationDrafts.discardDrafts(exceptAccount: accountID)
         nav.activityLastKnown.reset()
     }
 
@@ -159,34 +149,6 @@ struct MainView: View {
         if nav.rootView == .profile || nav.rootView == .privateMessages {
             nav.select(.home)
         }
-    }
-    
-    func onAppActive(newLaunch: Bool) {
-        guard allowsRemoteActivity else { return }
-        WidgetCenter.shared.getCurrentConfigurations { result in
-            if case .success(let widgetInfos) = result {
-                self.widgetInfos = widgetInfos
-            }
-        }
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        ogs.ensureConnect(thenExecute: {
-            if ogs.isLoggedIn {
-                ogs.updateUIConfig()
-                if newLaunch { ogs.showStoredOverview() }
-                ogs.loadOverview(allowsCache: false, finishCallback: {
-                    ogs.subscribeToSeekGraph()
-                    DispatchQueue.main.asyncAfter(deadline: DispatchTime.now().advanced(by: .seconds(5)), execute: {
-                        // Release Home's short-lived refresh ownership. New
-                        // Game and Preferred Settings keep independent owners
-                        // while their screens remain visible.
-                        ogs.unsubscribeFromSeekGraphWhenDone()
-                    })
-                })
-            }
-            if nav.rootView == .publicGames {
-                ogs.fetchPublicGames()
-            }
-        })
     }
     
     /// The window's environment for content that UIKit hosts outside this
@@ -235,7 +197,9 @@ struct MainView: View {
     /// sidebar's bottom bar on iPad and the Mac, with the window's
     /// environment.
     private func hostedAccessoryContent(_ bar: AnyView) -> AnyView {
-        AnyView(windowEnvironment(bar))
+        // The sidebar's hosting controller sits outside SwiftUI's scene.
+        // Forward this window's action along with the other dependencies.
+        AnyView(windowEnvironment(bar).environment(\.sidebarOpenWindow, environment.openWindow))
     }
 
     @ViewBuilder
@@ -254,6 +218,7 @@ struct MainView: View {
                 accessoryContent: hostedAccessoryContent,
                 closeNowSectionPopover: { nav.closeActivityPopover(openedFrom: .nowSection) }
             )
+            .modifier(IPadTabCommandHost())
             .ignoresSafeArea()
         } else {
             #if canImport(SwiftUI, _version: 8.0)
@@ -317,6 +282,7 @@ struct MainView: View {
                 nav.rootView != .profile
                     && (!ogs.isLoggedIn || horizontalSizeClass == .compact)
             )
+            #if !targetEnvironment(macCatalyst)
             // Compact iPhone tab bars ignore sidebar-only placement.
             // Retain the selected secondary tab and its stack through a
             // fold; hide it only after another destination is selected.
@@ -344,6 +310,7 @@ struct MainView: View {
                         && nav.rootView != .about
                 )
             }
+            #endif
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
                     RootView.browser.navigationView(in: nav).id(identity(of: .browser))
@@ -379,21 +346,13 @@ struct MainView: View {
     }
 
     var body: some View {
-        if firstLaunch {
-            DispatchQueue.main.async {
-                if self.firstLaunch {
-                    self.firstLaunch = false
-                    if allowsRemoteActivity {
-                        self.onAppActive(newLaunch: true)
-                    }
-                }
-            }
-        }
         // Home's sheets stand inside Activity's. Of one host's sheets, SwiftUI
         // lets an inner one take the place of an outer one that is open, while
         // an outer one waits. So Activity's sheet can't take New game's place.
-        return WindowEnvironmentHost { tabNavigation(in: $0) }
-            .modifier(HomeSheets()).modifier(ActivitySheetPresenter())
+        WindowEnvironmentHost { tabNavigation(in: $0) }
+        .modifier(nav.windowCommandHost)
+        .modifier(HomeSheets())
+        .modifier(ActivitySheetPresenter())
         // The popover's anchor, above everything it may be opened from.
         .overlay { ActivityPopoverPresenter() }
         .sheet(item: $nav.main.accountSheet) { destination in
@@ -408,9 +367,7 @@ struct MainView: View {
         .modifier(ThemePageDebugOpener())
         #endif
         .onAppear(perform: attachActivity)
-        .onChange(of: ogs.user?.id) { _, accountID in
-            resetActivity(keepingAccount: accountID)
-        }
+        .onChange(of: ogs.user?.id) { _, _ in resetActivity() }
         .onChange(of: ogs.isLoggedIn, initial: true) { _, _ in
             redirectSignedOutAccountDestination()
         }
@@ -421,38 +378,6 @@ struct MainView: View {
             // The account can change while Home is visible and no game route
             // exists to discard its old drafts or cancel pending callbacks.
             gameChatSessions.discardOtherAccounts(keeping: accountID)
-        }
-        // A friendship action's result shows where the user acted, and is
-        // spoken once from here unless a Messages request row took
-        // VoiceOver focus for it.
-        .onReceive(ogs.$friendshipNotice.compactMap { $0 }) { notice in
-            let ogs = ogs, nav = nav
-            nav.friendshipConfirmations.receive(
-                notice,
-                announce: { [weak nav] in nav?.announce($0) },
-                dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
-            )
-        }
-        .onChange(of: scenePhase, initial: true) { oldPhase, phase in
-            guard allowsRemoteActivity else { return }
-            if phase == .active {
-                self.onAppActive(newLaunch: false)
-            } else if phase == .background {
-                self.backgroundTask = SystemPlatformServices.shared.beginBackgroundTask {
-                    self.endBackgroundTask()
-                }
-                // Not for a window that starts in the background: the tap on
-                // a notification that makes it can be for one of these games.
-                if oldPhase != phase { userDefaults[.cachedOGSGames] = [Int: Data]() }
-                if self.widgetInfos.count > 0 {
-                    WidgetCenter.shared.reloadAllTimelines()
-                    self.endBackgroundTask()
-                } else {
-                    ogs.loadOverview(finishCallback: {
-                        self.endBackgroundTask()
-                    })
-                }
-            }
         }
         // Each window asks for itself; the display sleeps only once no
         // window asks, so one window leaving the foreground cannot let
@@ -471,10 +396,20 @@ struct MainView: View {
         // cover leaves it nothing to open, and signed out there is no
         // Activity.
         .focusedSceneValue(\.activityMenuTarget,
-                           ogs.superchatCover == nil && ogs.isLoggedIn ? activityMenuTarget : nil)
+                           ogs.superchatCover == nil && ogs.isLoggedIn
+                           && (nav.main.activity != nil || nav.canOfferMacPresentation) ? activityMenuTarget : nil)
+        .modifier(MacHelpPresentation())
+        .modifier(MacStorePresentation())
+        .background(MacMainWindowAnchor(ogs: ogs, sgs: sgs, nav: nav))
+        .focusedSceneValue(\.macHelpDemo, ogs.superchatCover == nil ? nav : nil)
+        .onChange(of: nav.requestsMacSettings, initial: true) { _, requested in
+            guard requested else { return }
+            nav.requestsMacSettings = false
+            MacSettingsWindow.shared.show(using: openWindow, from: nav)
+        }
         #endif
         .onOpenURL { url in
-            nav.handle(appURL: url)
+            AppWindowCoordinator.shared.handle(url: url, from: nav, ownGames: ogs.activeGames)
         }
         .handlesExternalEvents(
             preferring: scenePhase == .active

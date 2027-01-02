@@ -6,6 +6,33 @@ final class GameControlRowMetricsTests: XCTestCase {
     /// The showing chip's fixed captions, which every phase reserves.
     private let chipCaptions = ["Variation", "Estimate"]
 
+    func testMacActionFacesKeepFullTargetsAndReserveEveryLabel() {
+        let labels = ["Pass", "Submit move", "Rematch", "Next (999+)", "Reconnecting…"]
+        let mac = GameControlRowMetrics(dynamicTypeSize: .large, localizedLabels: labels,
+                                        localizedChipCaptions: chipCaptions, usesMacLayout: true)
+        let mobile = GameControlRowMetrics(dynamicTypeSize: .large, localizedLabels: labels,
+                                           localizedChipCaptions: chipCaptions)
+        XCTAssertEqual(mac.font.pointSize, 14)
+        XCTAssertEqual(mac.faceHeight, 36)
+        XCTAssertEqual(mac.moreButtonDiameter, 44)
+        XCTAssertEqual(mac.horizontalSize.height, 44)
+        XCTAssertEqual(mobile.font.pointSize, 17)
+        XCTAssertEqual(mobile.faceHeight, mobile.moreButtonDiameter)
+        XCTAssertLessThan(mac.horizontalSize.width, mobile.horizontalSize.width)
+        for label in labels {
+            let width = (label as NSString).size(withAttributes: [.font: mac.font]).width + 28
+            XCTAssertEqual(mac.rowSize(proposedWidth: nil, mainActionWidth: width,
+                                       wrapsMainAction: false), mac.horizontalSize, label)
+        }
+    }
+
+    func testMacActionFacesGrowWithLargerText() {
+        let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5, locale: locale, usesMacLayout: true)
+        XCTAssertGreaterThanOrEqual(metrics.faceHeight, ceil(metrics.font.lineHeight) + 12)
+        XCTAssertGreaterThanOrEqual(metrics.moreButtonDiameter, metrics.faceHeight)
+        XCTAssertEqual(metrics.horizontalSize.height, metrics.moreButtonDiameter)
+    }
+
     func testPlayingAndFinishedReserveOnlyPlayingLabels() {
         let expected = GameControlRowMetrics(
             dynamicTypeSize: .large, locale: locale,
@@ -163,8 +190,14 @@ final class GameControlRowMetricsTests: XCTestCase {
     /// bar, at the largest text size, so that no step needs to cut the text.
     @MainActor
     func testTheAnalyzeChipNeverCutsItsLeadOnTheNarrowestBar() throws {
+        #if targetEnvironment(macCatalyst)
+        // Include Catalyst's native button margins in the 250 pt panel.
+        typealias Bar = AnalyzeControlBarMetrics
+        let budget = MacGamePanels(chat: true, analysis: true).leading
+        #else
         let budget = AnalyzeControlBarMetrics.narrowestEstimateChipWidth
         XCTAssertEqual(budget, 136)
+        #endif
         var cases: [(StoneColor?, String)] = [(.white, "+123.5"), (.black, "+368.5"), (nil, "Even")]
         for language in ["de", "es", "fr", "id", "ja", "ko", "ms", "pt-BR", "pt-PT", "th", "vi", "zh-Hans", "zh-Hant"] {
             cases.append((nil, try Self.catalogValue("Even", language)))
@@ -174,7 +207,23 @@ final class GameControlRowMetricsTests: XCTestCase {
                 let chip = AnalyzeEstimateChipLabel(leader: leader, text: Text(verbatim: text), step: .smallest)
                     .dynamicTypeSize(size)
                     .fixedSize()
+                #if targetEnvironment(macCatalyst)
+                let bar = HStack(spacing: Bar.controlSpacing) {
+                    chip
+                    Spacer(minLength: Bar.spacerMinimum)
+                    ForEach(["chevron.left", "chevron.right"], id: \.self) { icon in
+                        Button {} label: {
+                            Image(systemName: icon).frame(width: Bar.labelSize, height: Bar.labelSize)
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .padding(.horizontal, Bar.padding)
+                .fixedSize()
+                let width = Self.size(of: bar, proposing: CGSize(width: 1000, height: 100)).width
+                #else
                 let width = Self.size(of: chip, proposing: CGSize(width: 1000, height: 100)).width
+                #endif
                 XCTAssertLessThanOrEqual(width, budget, "\(size) '\(text)': \(width)")
             }
         }
@@ -287,7 +336,16 @@ final class GameControlRowMetricsTests: XCTestCase {
                                              phase: .stoneRemoval)
         let longLabels = GameControlRowMetrics(dynamicTypeSize: .accessibility3, locale: locale,
                                                localizedLabels: [String(repeating: "Long action ", count: 12)])
+        #if targetEnvironment(macCatalyst)
+        // The Mac's preferred font can be identical across these categories.
+        for (metrics, category) in [(regular, UIContentSizeCategory.large), (large, .accessibilityExtraLarge)] {
+            let font = UIFont.preferredFont(forTextStyle: .subheadline,
+                compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+            XCTAssertEqual(metrics.twoLineStatusHeight, ceil(2 * font.lineHeight + 8))
+        }
+        #else
         XCTAssertGreaterThan(large.twoLineStatusHeight, regular.twoLineStatusHeight)
+        #endif
         XCTAssertEqual(large.twoLineStatusHeight, scoring.twoLineStatusHeight)
         XCTAssertEqual(large.twoLineStatusHeight, longLabels.twoLineStatusHeight)
     }

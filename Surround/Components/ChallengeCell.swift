@@ -6,16 +6,38 @@
 //
 
 import SwiftUI
-import Combine
+
+private extension View {
+    func challengeContext(_ challenge: any OGSChallenge, viewerID: Int? = nil, hidesRank: Bool) -> some View {
+        let summary = Text(verbatim: challenge.actionSummary(for: viewerID, hidesRank: hidesRank))
+        return accessibilityValue(summary).help(summary)
+    }
+}
+
+#if targetEnvironment(macCatalyst)
+private func rengoTeamName(_ color: StoneColor?) -> String {
+    switch color {
+    case .black: String(localized: "Black")
+    case .white: String(localized: "White")
+    case nil: String(localized: "Unassigned", comment: "Rengo team list on Mac. A player has not yet been assigned to either team.")
+    }
+}
+#endif
 
 struct RengoPlayerCard: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     var challenge: any OGSChallenge
     var player: OGSUser
     var color: StoneColor?
-    @State var playerAsssignCancellable: AnyCancellable?
+    @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
+
+    private var teamChangePending: Bool {
+        guard let challenge = challenge as? OGSSeekgraphChallenge else { return false }
+        return ogs.hasPendingChallengeAction(challenge.id)
+    }
 
     private var canManageTeams: Bool {
         player.id > 0
@@ -35,89 +57,206 @@ struct RengoPlayerCard: View {
         return "draft-\(draftAccessibilityID.uuidString)"
     }
 
+    #if !targetEnvironment(macCatalyst)
+    @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     private var avatar: some View {
-        AsyncImage(url: player.iconURL(ofSize: 40)) { $0.resizable() } placeholder: { Color.gray }
+        AsyncImage(url: allowsRemoteActivity ? player.iconURL(ofSize: 40) : nil) { $0.resizable() } placeholder: { Color.gray }
             .frame(width: 40, height: 40)
     }
+    #endif
     
-    func assignPlayer(to newColor: StoneColor?) {
-        if let challenge = challenge as? OGSSeekgraphChallenge {
-            playerAsssignCancellable = ogs.assignRengoTeam(challenge: challenge, player: player, color: newColor).sink(receiveCompletion: { completion in
-                playerAsssignCancellable = nil
-            }, receiveValue: {
-                playerAsssignCancellable = nil
-            })
-        }
+    private func assignPlayer(to newColor: StoneColor?) {
+        guard canManageTeams, let challenge = challenge as? OGSSeekgraphChallenge else { return }
+        request.perform(using: ogs, ogs.assignRengoTeam(challenge: challenge, player: player, color: newColor))
     }
-    
+
+    private var playerMenu: some View {
+        Menu {
+            if player.id > 0, let openPlayerProfile {
+                Button {
+                    openPlayerProfile(player)
+                } label: {
+                    Text("View Profile")
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+                    Image(systemName: "person.crop.circle")
+                }
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
+            } else {
+                Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+            }
+            if canManageTeams {
+                Divider()
+                Group {
+                    if color != .black {
+                        Button(action: { assignPlayer(to: .black) }) {
+                            Label("Move to Black team", systemImage: "arrow.up")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoMoveToBlack)
+                    }
+                    if color != .white {
+                        Button(action: { assignPlayer(to: .white) }) {
+                            Label("Move to White team", systemImage: color == nil ? "arrow.up" : "arrow.down")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoMoveToWhite)
+                    }
+                    if color != nil {
+                        Button(action: { assignPlayer(to: nil) }) {
+                            Label("Unassign", systemImage: "arrow.down")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rengoUnassign)
+                    }
+                }
+                .disabled(request.isPending || teamChangePending)
+                .requiresChallengeConnection()
+            }
+        } label: {
+            #if targetEnvironment(macCatalyst)
+            // Catalyst renders only the menu arrow for an arbitrary
+            // SwiftUI image hierarchy. Give the menu a native title.
+            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+            #else
+            avatar
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .accessibilityLabel(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
+        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
+        #if targetEnvironment(macCatalyst)
+        .help(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
+        .accessibilityValue(Text(verbatim: rengoTeamName(color)))
+        #endif
+    }
+
     var body: some View {
         HStack(spacing: 1) {
-            if canOpenProfile || canManageTeams {
-                Menu {
-                    if player.id > 0, let openPlayerProfile {
-                        Button {
-                            openPlayerProfile(player)
-                        } label: {
-                            Text("View Profile")
-                            Text(verbatim: player.usernameAndRank)
-                            Image(systemName: "person.crop.circle")
-                        }
-                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
-                    } else {
-                        Text(verbatim: player.usernameAndRank)
-                    }
-                    if canManageTeams {
-                        Divider()
-                        if color != .black {
-                            Button(action: { assignPlayer(to: .black) }) {
-                                Label("Move to Black team", systemImage: "arrow.up")
-                            }
-                        }
-                        if color != .white {
-                            if color == nil {
-                                Button(action: { assignPlayer(to: .white) }) {
-                                    Label("Move to White team", systemImage: "arrow.up")
-                                }
-                            } else {
-                                Button(action: { assignPlayer(to: .white) }) {
-                                    Label("Move to White team", systemImage: "arrow.down")
-                                }
-                            }
-                        }
-                        if color != nil {
-                            Button(action: { assignPlayer(to: nil) }) {
-                                Label("Unassign", systemImage: "arrow.down")
-                            }
-                        }
-                    }
-                } label: {
-                    avatar
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+            #if targetEnvironment(macCatalyst)
+            if canManageTeams {
+                playerMenu
+            } else if player.id > 0, let openPlayerProfile {
+                // A visitor has just one action. Keep the name visible
+                // and open the profile directly, as on a 1v1 card.
+                Button { openPlayerProfile(player) } label: {
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .accessibilityLabel(Text(verbatim: player.usernameAndRank))
-                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
+                .buttonStyle(.bordered)
+                .help(Text("View \(player.username)’s profile"))
+                .accessibilityLabel(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
+                .accessibilityValue(Text(verbatim: rengoTeamName(color)))
+                .accessibilityHint(Text("View Profile"))
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
+            } else {
+                Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+            }
+            #else
+            if canOpenProfile || canManageTeams {
+                playerMenu
             } else {
                 avatar
             }
-            if playerAsssignCancellable == nil {
-                if !Setting(.hidesRank).wrappedValue {
+            #endif
+            if !request.isPending {
+                #if !targetEnvironment(macCatalyst)
+                if !hidesRank {
                     Text(verbatim: "[\(player.formattedRank)]")
                         .font(.caption).bold()
-                        .foregroundColor(player.uiColor)
+                        .foregroundColor(player.nameLabelColor)
                 }
+                #endif
             } else {
                 ProgressView()
             }
         }
+        .gameSetupProblem($request.problem)
+        .appReviewPresentationBlocked(request.isPending)
     }
 }
 
 struct RengoPlayersDetail: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
-    var challenge: any OGSChallenge
+    var challenge: OGSSeekgraphChallenge
     
     @Namespace var playerCards
+
+    private func member(_ id: Int) -> OGSUser? {
+        if let player = ogs.cachedUsersById[id] { return player }
+        if let host = challenge.challenger, host.id == id { return host }
+        if let user = ogs.user, user.id == id { return user }
+        return nil
+    }
+
+    @ViewBuilder
+    private func players(_ ids: [Int], color: StoneColor?) -> some View {
+        ForEach(ids, id: \.self) { id in
+            if let player = member(id) {
+                RengoPlayerCard(challenge: challenge, player: player, color: color)
+                    .matchedGeometryEffect(id: id, in: playerCards)
+            } else {
+                Text("Loading profile…")
+                    .font(.subheadline)
+            }
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    /// An empty team needs only its label and count. Menu titles stay in
+    /// the card even when a player has no avatar or images are offline.
+    private func team(_ ids: [Int], color: StoneColor?) -> some View {
+        GridRow(alignment: .top) {
+            HStack(spacing: 6) {
+                Stone(color: color, shadowRadius: 1)
+                    .frame(width: 16, height: 16)
+                Text(verbatim: rengoTeamName(color))
+                Text(verbatim: ids.count.formatted())
+                    .monospacedDigit()
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 24)
+            .accessibilityElement(children: .combine)
+
+            VStack(alignment: .leading, spacing: 4) {
+                players(ids, color: color)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    #else
+    @ViewBuilder
+    private func team(_ ids: [Int], color: StoneColor?) -> some View {
+        HStack {
+            Stone(color: color, shadowRadius: 2)
+                .frame(width: 15, height: 15)
+            HStack(spacing: 2) {
+                Text(verbatim: "\(ids.count)×")
+                Image(systemName: "person.fill")
+            }
+            .font(.subheadline)
+            Spacer()
+        }
+        ScrollView(.horizontal) {
+            HStack(spacing: 5) {
+                Spacer().frame(width: 0)
+                Rectangle()
+                    .fill(color == .black ? Color.black : color == .white ? Color.white : Color.gray)
+                    .border(.black, width: color == .white ? 0.5 : 0)
+                    .frame(width: 3, height: 40)
+                players(ids, color: color)
+                Spacer()
+            }
+        }
+        .padding(.trailing, -16)
+    }
+    #endif
+
+    @ViewBuilder
+    private func teams(black: [Int], white: [Int], nominees: [Int], showNominees: Bool) -> some View {
+        team(black, color: .black)
+        team(white, color: .white)
+        if showNominees { team(nominees, color: nil) }
+    }
 
     private func casualAttributedNotice() -> AttributedString {
         var casualText = AttributedString(localized: "**Casual**")
@@ -132,113 +271,62 @@ struct RengoPlayersDetail: View {
         if let blackTeam = challenge.game.rengoBlackTeam, let whiteTeam = challenge.game.rengoWhiteTeam, let nominees = challenge.game.rengoNominees, let userId = ogs.user?.id {
             VStack(alignment: .leading, spacing: 0) {
                 Label(challenge.game.name, systemImage: "person.2.fill")
-                .font(.body.bold())
-                .foregroundColor(Color(.systemPurple))
+                    .font(.body.bold())
+                    #if !targetEnvironment(macCatalyst)
+                    .foregroundColor(Color(.systemPurple))
+                    #endif
                 Spacer().frame(height: 10)
                 if challenge.game.rengoCasualMode ?? false {
                     let casualText = casualAttributedNotice()
                     Text(casualText)
                         .leadingAlignedInScrollView()
-                    if let autoStart = challenge.game.rengoAutoStart, autoStart > 0 {
-                        Spacer().frame(height: 5)
-                        Text("Game starts automatically when there are **\(autoStart)** players.")
-                            .font(.subheadline)
-                            .leadingAlignedInScrollView()
-                    }
-                    Spacer().frame(height: 10)
+                    Spacer().frame(height: 5)
                 }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Stone(color: .black, shadowRadius: 2)
-                            .frame(width: 15, height: 15)
-                        HStack(spacing: 2) {
-                            Text(verbatim: "\(blackTeam.count)×")
-                            Image(systemName: "person.fill")
-                        }
+                if let autoStart = challenge.game.rengoAutoStart, autoStart > 0 {
+                    Text("Game starts automatically when there are **\(autoStart)** players.")
                         .font(.subheadline)
-                        Spacer()
-                    }
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 5) {
-                            Spacer().frame(width: 0)
-                            Rectangle().fill(.black).frame(width: 3, height: 40)
-                            ForEach(blackTeam, id: \.self) { playerId in
-                                if let player = ogs.cachedUsersById[playerId] {
-                                    RengoPlayerCard(challenge: challenge, player: player, color: .black)
-                                        .matchedGeometryEffect(id: player.id, in: playerCards)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }.padding(.trailing, -16)
-                    HStack {
-                        Stone(color: .white, shadowRadius: 2)
-                            .frame(width: 15, height: 15)
-                        HStack(spacing: 2) {
-                            Text(verbatim: "\(whiteTeam.count)×")
-                            Image(systemName: "person.fill")
-                        }
+                        .leadingAlignedInScrollView()
+                        .padding(.bottom, 10)
+                } else if challenge.rengoAutoStartWithoutCount {
+                    Text("Game starts automatically.",
+                         comment: "Rengo challenge where OGS reports automatic start without a player count.")
                         .font(.subheadline)
-                        Spacer()
-                    }
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 5) {
-                            Spacer().frame(width: 0)
-                            Rectangle().fill(.white).border(.black, width: 0.5 ).frame(width: 3, height: 40)
-                            ForEach(whiteTeam, id: \.self) { playerId in
-                                if let player = ogs.cachedUsersById[playerId] {
-                                    RengoPlayerCard(challenge: challenge, player: player, color: .white)
-                                        .matchedGeometryEffect(id: player.id, in: playerCards)
-                                }
-                            }
-                            Spacer()
-                        }
-                    }.padding(.trailing, -16)
-                    if nominees.count > 0 || challenge.challenger?.id == userId {
-                        HStack {
-                            Stone(color: nil, shadowRadius: 2)
-                                .frame(width: 15, height: 15)
-                            HStack(spacing: 2) {
-                                Text(verbatim: "\(nominees.count)×")
-                                Image(systemName: "person.fill")
-                            }
-                            .font(.subheadline)
-                            Spacer()
-                        }
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 5) {
-                                Spacer().frame(width: 0)
-                                Rectangle().fill(.gray).frame(width: 3, height: 40)
-                                ForEach(nominees, id: \.self) { playerId in
-                                    if let player = ogs.cachedUsersById[playerId] {
-                                        RengoPlayerCard(challenge: challenge, player: player, color: nil)
-                                            .matchedGeometryEffect(id: player.id, in: playerCards)
-                                    }
-                                }
-                                Spacer()
-                            }
-                        }.padding(.trailing, -16)
-                    }
+                        .leadingAlignedInScrollView()
+                        .padding(.bottom, 10)
                 }
-                .animation(.easeInOut, value: challenge.game.rengoWhiteTeam)
-                .animation(.easeInOut, value: challenge.game.rengoBlackTeam)
-                .animation(.easeInOut, value: challenge.game.rengoNominees)
+                let showNominees = !nominees.isEmpty || challenge.challenger?.id == userId
+                Group {
+                    #if targetEnvironment(macCatalyst)
+                    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                        teams(black: blackTeam, white: whiteTeam, nominees: nominees, showNominees: showNominees)
+                    }
+                    #else
+                    VStack(alignment: .leading, spacing: 5) {
+                        teams(black: blackTeam, white: whiteTeam, nominees: nominees, showNominees: showNominees)
+                    }
+                    #endif
+                }
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoWhiteTeam)
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoBlackTeam)
+                .animation(reduceMotion ? nil : .easeInOut, value: challenge.game.rengoNominees)
             }
         }
     }
 }
 
 struct RengoActions: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var challenge: OGSSeekgraphChallenge
     @EnvironmentObject var ogs: OGSService
-    @State var ogsRequestCancellable: AnyCancellable?
+    @StateObject private var request = ChallengeRequest()
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerConversation) private var openPlayerConversation
     @Environment(\.activityCellActions) private var activityCellActions
 
     /// A request is in flight: the card's own (Join), or Activity's.
     private var isRequesting: Bool {
-        (activityCellActions?.isPending ?? false) || ogsRequestCancellable != nil
+        (activityCellActions?.isPending ?? false) || request.isPending
     }
 
     /// In a card Activity pushed, Cancel, Start and Leave go through the
@@ -264,55 +352,27 @@ struct RengoActions: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    func joinRengoChallenge() {
-        self.ogsRequestCancellable = ogs.joinRengoChallenge(challenge: challenge)
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: {
-                self.ogsRequestCancellable = nil
-            })
+    private func joinRengoChallenge() {
+        request.perform(using: ogs, ogs.joinRengoChallenge(challenge: challenge))
     }
-    
-    func leaveRengoChallenge() {
-        self.ogsRequestCancellable = ogs.leaveRengoChallenge(challenge: challenge)
-            .sink(receiveCompletion: {  completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: {
-                self.ogsRequestCancellable = nil
-            })
+
+    private func leaveRengoChallenge() {
+        request.perform(using: ogs, ogs.leaveRengoChallenge(challenge: challenge))
     }
-    
-    func cancelRengoChallenge() {
-        self.ogsRequestCancellable = ogs.withdrawOrDeclineChallenge(challenge: challenge)
-            .zip(ogs.$hostingRengoChallengeById.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { _ in})
+
+    private func cancelRengoChallenge() {
+        request.perform(using: ogs, ogs.withdrawOrDeclineChallenge(challenge: challenge))
     }
-    
-    func startRengoGame() {
-        self.ogsRequestCancellable = ogs.startRengoGame(challenge: challenge)
-            .zip(ogs.$hostingRengoChallengeById.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { value in
-                let newGameId = value.0
-                self.ogsRequestCancellable?.cancel()
-                self.ogsRequestCancellable = nil
-                // A live game opens. A correspondence game leaves the user
-                // where they are; the challenge goes with the next update.
-                guard ActivityModel.isRealtime(
-                    challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
-                ) else { return }
-                withAnimation {
-                    if let route = AppRoute(
-                        rootView: .home,
-                        ogsGameID: newGameId
-                    ) {
-                        nav.requestGameOpen(route)
-                    }
-                }
-            })
+
+    private func startRengoGame() {
+        let open = nav.openerForChallenge()
+        request.perform(using: ogs, ogs.startRengoGame(challenge: challenge)) { newGameID in
+            // Only a live Rengo game should take the organizer to the board.
+            guard ActivityModel.isRealtime(
+                challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
+            ) else { return }
+            withAnimation(reduceMotion ? nil : .default) { open(newGameID) }
+        }
     }
 
     var body: some View {
@@ -328,12 +388,13 @@ struct RengoActions: View {
                                 Button(role: .destructive, action: { cancel() }) {
                                     Text("Cancel").bold()
                                 }
+                                .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .withdraw)
                                 Spacer()
                                 Button(action: { start() }) {
                                     Text("Start").bold()
                                 }
-                                .disabled(!challenge.game.rengoReadyToStart)
+                                .disabled(!challenge.game.rengoReadyToStart || ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .start)
                             }
                         } else {
@@ -343,11 +404,15 @@ struct RengoActions: View {
                                     Button(action: { joinRengoChallenge() }) {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
+                                    .challengeContext(challenge, hidesRank: hidesRank)
+                                    .disabled(ogs.hasPendingChallengeAction(challenge.id))
+                                    .requiresChallengeConnection()
                                 }
                             } else {
                                 Button(role: .destructive, action: { leave() }) {
                                     Text("Leave", comment: "leaveRengoChallenge").bold()
                                 }
+                                .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                 .activityCardAction(activityCellActions, .leave)
                             }
                         }
@@ -355,9 +420,15 @@ struct RengoActions: View {
                     Spacer()
                 }
                 if userId == host.id {
+                    #if targetEnvironment(macCatalyst)
+                    Text("Use the player menus to assign teams.", comment: "Mac Rengo organizer instruction. Each player's name opens a menu with team assignments.")
+                        .font(.subheadline)
+                        .leadingAlignedInScrollView()
+                    #else
                     Text("Tap on avatars to assign players into teams.")
                         .font(.subheadline)
                         .leadingAlignedInScrollView()
+                    #endif
                 } else if participants.firstIndex(of: userId) != nil {
                     Text("Waiting for players to join and the organizer to start the game.")
                         .font(.subheadline)
@@ -381,23 +452,37 @@ struct RengoActions: View {
                     }
                 }
             }
+            .gameSetupProblem($request.problem)
+            .appReviewPresentationBlocked(request.isPending)
         }
     }
 }
 
-struct ChallengeCell: View {
+struct ChallengeCell<SettingActions: View>: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.activityCellActions) private var activityCellActions
     var challenge: any OGSChallenge
-    var hidePlayerDetails: Bool = false
-    @State var ogsRequestCancellable: AnyCancellable?
+    let hidePlayerDetails: Bool
+    private let settingActions: SettingActions
+
+    init(challenge: any OGSChallenge, hidePlayerDetails: Bool = false,
+         @ViewBuilder settingActions: () -> SettingActions = { EmptyView() }) {
+        self.challenge = challenge
+        self.hidePlayerDetails = hidePlayerDetails
+        self.settingActions = settingActions()
+    }
+
+    @StateObject private var request = ChallengeRequest()
     @State private var draftAccessibilityID = UUID()
 
-    /// A request is in flight: the cell's own, or Activity's.
+    /// The same challenge can also appear in Activity or another window.
     private var isRequesting: Bool {
-        (activityCellActions?.isPending ?? false) || ogsRequestCancellable != nil
+        (activityCellActions?.isPending ?? false) || request.isPending
+            || (challenge as? any OGSSubmittedChallenge).map { ogs.hasPendingChallengeAction($0.id) } == true
     }
 
     /// In a card Activity pushed, Accept, Reject and Withdraw go through the
@@ -446,69 +531,175 @@ struct ChallengeCell: View {
                     comment: "Accessibility label for a button that opens a player's profile"
                 )
             )
-            .accessibilityValue(Text(verbatim: accessibilityValue ?? player.usernameAndRank))
+            .accessibilityValue(Text(verbatim: accessibilityValue ?? player.usernameAndRank(hidesRank: hidesRank)))
             .accessibilityIdentifier(accessibilityIdentifier)
         } else {
             content()
         }
     }
 
-    private func rulesAttributedLabel(for rulesName: String) -> AttributedString {
-        var rulesLabel = AttributedString(String(localized: "Rules: "))
-        rulesLabel.font = .subheadline.bold()
+    private func termText(_ term: ChallengeTerm) -> Text {
+        var label = AttributedString(term.label)
+        label.font = .subheadline.bold()
+        label.append(AttributedString(term.value))
+        return Text(label)
+    }
 
-        var rulesNameLabel = AttributedString(rulesName)
-        rulesNameLabel.font = .subheadline
-        rulesLabel.append(rulesNameLabel)
-
-        return rulesLabel
+    /// Prefer one line. Keep each term intact and wrap at the normal
+    /// type size if the card is narrow or the labels are long.
+    private func detailPair(_ first: Text, _ second: Text) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                first
+                Spacer(minLength: 10)
+                second
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                first
+                second
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
         
-    func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) {
-        self.ogsRequestCancellable = ogs.withdrawOrDeclineChallenge(challenge: challenge)
-            .zip(ogs.$challengesSent.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { _ in
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { _ in})
+    private func withdrawOrDeclineChallenge(challenge: any OGSSubmittedChallenge) {
+        request.perform(using: ogs, ogs.withdrawOrDeclineChallenge(challenge: challenge))
     }
-    
-    func acceptChallenge(challenge: any OGSSubmittedChallenge) {
-        self.ogsRequestCancellable = ogs.acceptChallenge(challenge: challenge)
-            .zip(ogs.$challengesReceived.setFailureType(to: Error.self))
-            .sink(receiveCompletion: { completion in
-                print(completion)
-                self.ogsRequestCancellable = nil
-            }, receiveValue: { value in
-                let newGameId = value.0
-                self.ogsRequestCancellable?.cancel()
-                self.ogsRequestCancellable = nil
-                // An open challenge's game opens, live or correspondence: the
-                // user took it while looking for a game. Of a challenge sent
-                // to the user, a live game opens, and a correspondence game
-                // leaves the user where they are; its row goes when the
-                // overview drops the challenge.
-                guard challenge.challenged == nil || ActivityModel.isRealtime(
-                    challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
-                ) else { return }
-                withAnimation {
-                    if let route = AppRoute(
-                        rootView: .home,
-                        ogsGameID: newGameId
-                    ) {
-                        nav.requestGameOpen(route)
+
+    private func acceptChallenge(challenge: any OGSSubmittedChallenge) {
+        let open = nav.openerForChallenge()
+        request.perform(using: ogs, ogs.acceptChallenge(challenge: challenge)) { newGameID in
+            // Always open an offer the player picked. A direct correspondence
+            // invitation stays on the current screen until the list refreshes.
+            guard challenge.challenged == nil || ActivityModel.isRealtime(
+                challenge.game.timeControl, width: challenge.game.width, height: challenge.game.height
+            ) else { return }
+            withAnimation(reduceMotion ? nil : .default) { open(newGameID) }
+        }
+    }
+
+    @ViewBuilder
+    private func avatar(_ player: OGSUser, size: CGFloat) -> some View {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isCapturingAppStoreScreenshots {
+            AppStoreScreenshotAvatar(player: player, size: size)
+        } else {
+            remoteAvatar(player, size: size)
+        }
+        #else
+        remoteAvatar(player, size: size)
+        #endif
+    }
+
+    @ViewBuilder
+    private func remoteAvatar(_ player: OGSUser, size: CGFloat) -> some View {
+        if let url = player.iconURL(ofSize: max(40, Int(size))) {
+            AsyncImage(url: url) { $0.resizable() } placeholder: { Color.gray }
+                .frame(width: size, height: size)
+                .background(Color.gray)
+        }
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private func playerLine(_ player: OGSUser, color: StoneColor?) -> some View {
+        HStack(spacing: 6) {
+            Stone(color: color, shadowRadius: 1)
+                .frame(width: 16, height: 16)
+            if SurroundUITestContract.isCapturingAppStoreScreenshots || player.iconURL(ofSize: 40) != nil {
+                avatar(player, size: 20)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func invitationActions(_ invitation: any OGSSubmittedChallenge, viewerID: Int) -> some View {
+        if isRequesting {
+            ProgressView()
+                .activityCardPending(activityCellActions)
+        } else if invitation.challenger?.id == viewerID {
+            Button("Withdraw") { withdraw(invitation) }
+                .buttonStyle(.bordered)
+                .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
+                .activityCardAction(activityCellActions, .withdraw)
+        } else if invitation.challenged == nil {
+            Button("Accept") { accept(invitation) }
+                .buttonStyle(.bordered)
+                .challengeContext(invitation, hidesRank: hidesRank)
+                .activityCardAction(activityCellActions, .accept)
+        } else if invitation.challenged?.id == viewerID {
+            HStack(spacing: 10) {
+                Button("Reject") { reject(invitation) }
+                    .buttonStyle(.bordered)
+                    .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
+                    .activityCardAction(activityCellActions, .reject)
+                Button("Accept") { accept(invitation) }
+                    .buttonStyle(.borderedProminent)
+                    .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
+                    .activityCardAction(activityCellActions, .accept)
+            }
+        }
+    }
+
+    /// Keep both names and colors together. When the names or translated
+    /// actions need more room, move the whole action pair below the players.
+    private func invitationHeader(_ invitation: any OGSSubmittedChallenge, from host: OGSUser, viewerID: Int) -> some View {
+        let players = VStack(alignment: .leading, spacing: 3) {
+            profileEntry(
+                for: host,
+                accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeEntry(invitation.id, host.id),
+                accessibilityValue: [
+                    invitation.game.name, host.usernameAndRank(hidesRank: hidesRank),
+                    invitation.game.isPrivate ? String(localized: "Private") : nil,
+                ].compactMap { $0 }.joined(separator: ", ")
+            ) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        if invitation.game.isPrivate {
+                            Image(systemName: "lock.fill")
+                                .accessibilityLabel(Text("Private"))
+                        }
+                        Text(verbatim: invitation.game.name)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .font(.headline)
+                    playerLine(host, color: invitation.challengerColor)
                 }
-            })
+            }
+            if let guest = invitation.challenged {
+                playerLine(guest, color: invitation.challengerColor?.opponentColor())
+            }
+        }
+        let actions = invitationActions(invitation, viewerID: viewerID).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                players
+                Spacer(minLength: 12)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                players
+                actions.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
     }
-    
+    #endif
+
     var playerInfos: some View {
         let challengerStoneColor = challenge.challengerColor
         
         return VStack {
             if hidePlayerDetails {
-                Text(challenge.game.name)
-                    .font(.headline)
-                    .leadingAlignedInScrollView()
+                HStack(spacing: 8) {
+                    Text(verbatim: challenge.game.name)
+                        .font(.headline)
+                        .leadingAlignedInScrollView()
+                    settingActions
+                        .fixedSize()
+                }
                 if challenge.game.isPrivate {
                     Text("Private")
                         .italic()
@@ -537,21 +728,7 @@ struct ChallengeCell: View {
                                 accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeAvatarEntry(challengeAccessibilityID, challenger.id)
                             ) {
                                 ZStack(alignment: .bottomTrailing) {
-                                    Group {
-                                        #if DEBUG && MAIN_APP
-                                        if SurroundUITestContract.isCapturingAppStoreScreenshots {
-                                            AppStoreScreenshotAvatar(player: challenger, size: 64)
-                                        } else if let iconURL = challenger.iconURL(ofSize: 64) {
-                                            AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                        }
-                                        #else
-                                        if let iconURL = challenger.iconURL(ofSize: 64) {
-                                            AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                        }
-                                        #endif
-                                    }
-                                        .frame(width: 64, height: 64)
-                                        .background(Color.gray)
+                                    avatar(challenger, size: 64)
                                     Stone(color: challengerStoneColor, shadowRadius: 1)
                                         .frame(width: 20, height: 20)
                                         .offset(x: 10, y: 10)
@@ -565,7 +742,7 @@ struct ChallengeCell: View {
                             accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeEntry(challengeAccessibilityID, challenger.id),
                             accessibilityValue: [
                                 challenge.game.name,
-                                challenger.usernameAndRank,
+                                challenger.usernameAndRank(hidesRank: hidesRank),
                                 challenge.game.isPrivate ? String(localized: "Private") : nil,
                             ].compactMap { $0 }.joined(separator: ", ")
                         ) {
@@ -579,7 +756,7 @@ struct ChallengeCell: View {
                                         Stone(color: challengerStoneColor, shadowRadius: 1)
                                             .frame(width: 20, height: 20)
                                     }
-                                    Text(verbatim: challenger.usernameAndRank)
+                                    Text(verbatim: challenger.usernameAndRank(hidesRank: hidesRank))
                                 }
                                 if challenge.game.isPrivate {
                                     Text("Private")
@@ -595,10 +772,8 @@ struct ChallengeCell: View {
                                     ProgressView()
                                         .activityCardPending(activityCellActions)
                                 } else {
-                                    Button(action: { withdraw(challenge) }) {
-                                        Text("Withdraw")
-                                            .bold()
-                                            .foregroundColor(.red)
+                                    Button(role: .destructive, action: { withdraw(challenge) }) {
+                                        Text("Withdraw").bold()
                                     }
                                     .activityCardAction(activityCellActions, .withdraw)
                                 }
@@ -611,6 +786,7 @@ struct ChallengeCell: View {
                                         Text("Accept")
                                             .bold()
                                     }
+                                    .challengeContext(challenge, hidesRank: hidesRank)
                                     .activityCardAction(activityCellActions, .accept)
                                 }
                             }
@@ -622,17 +798,15 @@ struct ChallengeCell: View {
                     HStack(alignment: .top) {
                         Spacer()
                         VStack(alignment: .trailing) {
-                            Text(verbatim: challenged.usernameAndRank)
+                            Text(verbatim: challenged.usernameAndRank(hidesRank: hidesRank))
                             if challenged.id == ogs.user?.id {
                                 if isRequesting {
                                     ProgressView()
                                         .activityCardPending(activityCellActions)
                                 } else {
                                     HStack {
-                                        Button(action: { reject(challenge) }) {
-                                            Text("Reject")
-                                                .bold()
-                                                .foregroundColor(.red)
+                                        Button(role: .destructive, action: { reject(challenge) }) {
+                                            Text("Reject").bold()
                                         }
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
@@ -657,21 +831,7 @@ struct ChallengeCell: View {
                             || challenged.iconURL(ofSize: 64) != nil
                         {
                             ZStack(alignment: .bottomLeading) {
-                                Group {
-                                    #if DEBUG && MAIN_APP
-                                    if SurroundUITestContract.isCapturingAppStoreScreenshots {
-                                        AppStoreScreenshotAvatar(player: challenged, size: 64)
-                                    } else if let iconURL = challenged.iconURL(ofSize: 64) {
-                                        AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                    }
-                                    #else
-                                    if let iconURL = challenged.iconURL(ofSize: 64) {
-                                        AsyncImage(url: iconURL) { $0.resizable() } placeholder: { Color.gray }
-                                    }
-                                    #endif
-                                }
-                                    .frame(width: 64, height: 64)
-                                    .background(Color.gray)
+                                avatar(challenged, size: 64)
                                 Stone(color: challengerStoneColor?.opponentColor(), shadowRadius: 1)
                                     .frame(width: 20, height: 20)
                                     .offset(x: -10, y: 10)
@@ -687,59 +847,29 @@ struct ChallengeCell: View {
     var gameDetails: some View {
         let game = challenge.game
         return VStack(alignment: .leading, spacing: 3) {
-            Label{
-                HStack {
-                let rankStatus = game.ranked
-                    ? String(localized: "Ranked", comment: "ChallengeCell rank status")
-                    : String(localized: "Unranked", comment: "ChallengeCell rank status")
-                Text(
-                    String(
-                        localized: "\(game.width)×\(game.height) \(rankStatus)",
-                        comment: "ChallengeCell board size and rank status"
-                    )
-                )
-                        .leadingAlignedInScrollView()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                    Spacer()
-                    Text("Handicap: ").bold()
-                        .offset(x: 8)
-                    if game.handicap == -1 {
-                        Text("Auto")
-                    } else {
-                        Text(verbatim: "\(game.handicap)")
-                    }
-                }
+            Label {
+                detailPair(Text(verbatim: challenge.boardAndRankStatus), termText(challenge.handicapTerm))
             } icon: {
                 Image(systemName: "squareshape.split.3x3")
             }
             Label {
-                HStack {
-                    let rulesLabel = rulesAttributedLabel(for: game.rules.fullName)
-                    Text(rulesLabel)
-                        .leadingAlignedInScrollView()
-                        .minimumScaleFactor(0.7)
-                        .lineLimit(1)
-                    if challenge.useCustomKomi {
-                        Spacer()
-                        Text("Komi: ").bold()
-                            .offset(x: 8)
-                        Text(verbatim: String(format: "%.1f", game.komi!))
-                    }
+                let rules = termText(ChallengeTerm(String(localized: "Rules: "), game.rules.fullName))
+                if let komi = challenge.komiTerm {
+                    detailPair(rules, termText(komi))
+                } else {
+                    rules.fixedSize(horizontal: false, vertical: true)
                 }
             } icon: {
                 Image(systemName: "text.badge.checkmark")
             }
-            let timeControl = game.timeControl
             Label {
-                VStack(alignment: .leading) {
-                    Text(verbatim: "\(timeControl.systemName): \(timeControl.shortDescription)")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: challenge.clockDescription)
                         .leadingAlignedInScrollView()
-                    if (timeControl.pauseOnWeekends ?? false) && timeControl.speed == .correspondence {
+                    if game.pausesOnWeekends {
                         Text("Pause on weekend")
                     }
                 }
-                
             } icon: {
                 Image(systemName: "clock")
             }
@@ -763,7 +893,16 @@ struct ChallengeCell: View {
                 RengoPlayersDetail(challenge: challenge)
                 RengoActions(challenge: challenge)
             } else {
+                #if targetEnvironment(macCatalyst)
+                if !hidePlayerDetails, let invitation = challenge as? any OGSSubmittedChallenge,
+                   let host = invitation.challenger, let viewerID = ogs.user?.id {
+                    invitationHeader(invitation, from: host, viewerID: viewerID)
+                } else {
+                    playerInfos
+                }
+                #else
                 playerInfos
+                #endif
             }
             Divider()
             if challenge.isUnusual {
@@ -773,13 +912,14 @@ struct ChallengeCell: View {
                         Spacer().frame(height: 10)
                     }
                     .font(Font.subheadline.bold())
-                    .foregroundColor(Color(.systemOrange))
+                    .foregroundStyle(Color.readableWarning)
                     Spacer()
                 }
             }
             gameDetails
         }
-        .appReviewPresentationBlocked(ogsRequestCancellable != nil)
+        .gameSetupProblem($request.problem)
+        .appReviewPresentationBlocked(request.isPending)
     }
 }
 
@@ -791,15 +931,15 @@ struct ChallengeWarningLines: View {
     var namesAutomaticHandicap = false
 
     var body: some View {
-        if challenge.useCustomKomi {
-            Label("Custom komi: \(challenge.game.komi!, specifier: "%.1f")", systemImage: "exclamationmark.triangle.fill")
+        if challenge.useCustomKomi, let komi = challenge.game.komi {
+            Label("Custom komi: \(komi, specifier: "%.1f")", systemImage: "exclamationmark.triangle.fill")
         }
         if challenge.hasHandicap {
             Label("Has handicap: \(challenge.game.handicap)", systemImage: "exclamationmark.triangle.fill")
         }
         if namesAutomaticHandicap, challenge.hasAutomaticHandicap {
             // "Handicap: Auto", as the challenge card's details say it.
-            Label(String(localized: "Handicap: ") + String(localized: "Auto"),
+            Label(challenge.handicapTerm.text,
                   systemImage: "exclamationmark.triangle.fill")
         }
         if challenge.game.timeControl.system.isUnusual {

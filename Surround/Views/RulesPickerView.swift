@@ -8,93 +8,82 @@
 import SwiftUI
 
 struct RulesPickerView: View {
-    @Binding var rulesSet: OGSRule
-    @Binding var komi: Double
-    @State var standardKomi = true
-    var isRanked = true
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var draft: ChallengeDraft
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            GameSettingOptions {
                 ForEach(OGSRule.allCases, id: \.self) { rule in
-                    Button(action: { withAnimation { rulesSet = rule }}) {
-                        HStack {
-                            Text(rule.fullName).bold()
-                            Spacer()
-                            if rulesSet == rule {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 10)
-                    }
-                    if rulesSet == rule {
-                        VStack(spacing: 0) {
-                            Toggle(isOn: $standardKomi.animation()) {
-                                if standardKomi {
-                                    Text("Standard komi: **\(komi, specifier: "%.1f")**")
+                    GameSettingChoice(title: rule.fullName, selected: draft.rulesSet == rule) {
+                        draft.rulesSet = rule
+                    } details: {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Toggle(isOn: $draft.standardKomi.animation(reduceMotion ? nil : .default)) {
+                                if draft.standardKomi && draft.handicap >= 0 {
+                                    Text("Standard komi: **\(draft.komi, specifier: "%.1f")**")
                                         .font(.subheadline)
                                 } else {
                                     Text("Standard komi")
                                         .font(.subheadline)
                                 }
                             }
-                            .disabled(isRanked)
-                            if !standardKomi {
+                            #if targetEnvironment(macCatalyst)
+                            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                            #endif
+                            .disabled(!draft.allowsCustomKomi)
+                            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rulesStandardKomi)
+                            if !draft.standardKomi {
                                 Spacer().frame(height: 10)
-                                Stepper(value: $komi, in: -36.5...36.5, step: 0.5) {
-                                    Text("Custom komi: **\(komi, specifier: "%.1f")**")
+                                GameSettingStepper(
+                                    Text("Komi"), value: $draft.komi, in: -36.5...36.5, step: 0.5,
+                                    reading: Text(draft.komi, format: .number.precision(.fractionLength(1))),
+                                    alignValue: true
+                                ) {
+                                    Text("Custom komi: **\(draft.komi, specifier: "%.1f")**")
                                         .font(.subheadline)
                                 }
+                                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.rulesKomi)
                             }
                             Spacer().frame(height: 5)
-                            if isRanked {
+                            if draft.handicap < 0 {
+                                Text("OGS sets komi when the handicap is automatic.")
+                                    .font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else if draft.isRanked {
                                 (Text("**Custom** komi is not available in **ranked** games."))
                                     .font(.caption)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .padding(.horizontal)
-                        .padding(.bottom)
                     }
-                    Divider()
+                    if rule != OGSRule.allCases.last { Divider() }
                 }
             }
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarTitle("Advanced rules settings")
-        .onChange(of: standardKomi) { _, value in
-            if value {
-                withAnimation {
-                    komi = rulesSet.defaultKomi
-                }
-            }
-        }
     }
 }
 
 #if DEBUG
 #Preview("Advanced rules — Japanese") {
-    @Previewable @State var rulesSet = OGSRule.japanese
-    @Previewable @State var komi = OGSRule.japanese.defaultKomi
+    @Previewable @StateObject var draft = ChallengeDraft()
 
-    NavigationStack {
-        RulesPickerView(rulesSet: $rulesSet, komi: $komi)
-    }
+    NavigationStack { RulesPickerView(draft: draft) }
 }
 
 #Preview("Advanced rules — Unranked custom komi") {
-    @Previewable @State var rulesSet = OGSRule.aga
-    @Previewable @State var komi = 0.5
+    @Previewable @StateObject var draft: ChallengeDraft = {
+        let draft = ChallengeDraft()
+        draft.isRanked = false
+        draft.rulesSet = .aga
+        draft.komi = 0.5
+        return draft
+    }()
 
-    NavigationStack {
-        RulesPickerView(
-            rulesSet: $rulesSet,
-            komi: $komi,
-            standardKomi: false,
-            isRanked: false
-        )
-    }
+    NavigationStack { RulesPickerView(draft: draft) }
 }
 #endif

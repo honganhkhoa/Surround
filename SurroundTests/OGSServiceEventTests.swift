@@ -178,6 +178,8 @@ final class OGSServiceEventTests: XCTestCase {
         var latency = 0.0
         var emissions = [Emission]()
         var gamelistResults: [[String: Any]]?
+        var holdGameList = false
+        var gameListReplies: [OGSWebsocketResultCallback] = []
         private(set) var closeThenReconnectCount = 0
         var onCloseThenReconnect: (() -> Void)?
         private(set) var connectCount = 0
@@ -242,7 +244,9 @@ final class OGSServiceEventTests: XCTestCase {
                 data: data,
                 hasResultCallback: resultCallback != nil
             ))
-            if command == "gamelist/query", let gamelistResults {
+            if command == "gamelist/query", holdGameList, let resultCallback {
+                gameListReplies.append(resultCallback)
+            } else if command == "gamelist/query", let gamelistResults {
                 resultCallback?(["results": gamelistResults], nil)
             } else {
                 resultCallback?(nil, nil)
@@ -1900,6 +1904,113 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(socket.emissions.map(\.command), ["game/disconnect", "chat/part"])
     }
 
+    func testWelcomeAndPublicGamesShareOneFeedAndOneCountAcrossWindows() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.welcome, for: b)
+        service.showPublicGames(.list, for: c)
+        service.showPublicGames(.list, for: d)
+        service.showPublicGames(nil, for: a)
+        service.showPublicGames(nil, for: c)
+        let queries = { socket.emissions.filter { $0.command == "gamelist/query" }.compactMap {
+            ($0.data as? [String: Any])?["limit"] as? Int
+        } }
+        XCTAssertEqual(queries(), [10, 30])
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/subscribe" }.count, 1)
+        XCTAssertFalse(socket.emissions.contains { $0.command == "gamelist/count/unsubscribe" })
+        service.showPublicGames(nil, for: d)
+        XCTAssertEqual(queries(), [10, 30, 10])
+        service.showPublicGames(nil, for: b)
+        service.showPublicGames(nil, for: b)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/unsubscribe" }.count, 1)
+    }
+
+    func testPublicFeedReconcilesOnlyTheSurvivingViewersOnReconnect() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let a = UUID(), b = UUID()
+        socket.dropSocket()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(nil, for: a)
+        socket.openSocket()
+        XCTAssertFalse(socket.emissions.contains { $0.command.hasPrefix("gamelist/") })
+        service.showPublicGames(.welcome, for: b)
+        socket.emissions.removeAll()
+        socket.dropSocket()
+        socket.openSocket()
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/count/subscribe" }.count, 1)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "gamelist/query" }.count, 1)
+        service.showPublicGames(nil, for: b)
+    }
+
+    func testPublicRefreshKeepsBoardsOnFailureAndDistinguishesAnEmptyResponse() throws {
+        let socket = FakeWebsocket()
+        socket.holdGameList = true
+        let service = makeService(socket: socket, cachedUsers: try makePublicGameUsers())
+        let owner = UUID(), other = UUID()
+        service.showPublicGames(.list, for: owner)
+        service.showPublicGames(.list, for: other)
+        service.refreshPublicGameList()
+        XCTAssertEqual(socket.gameListReplies.count, 1)
+        XCTAssertEqual(service.publicGameLoad, .loading)
+        let sample = makeShortGameData(id: 62, phase: "play")
+        try XCTUnwrap(socket.gameListReplies.last)(["results": [sample, sample]], nil)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        XCTAssertEqual(service.publicGameLoad, .loaded)
+        service.refreshPublicGameList()
+        let failed = try XCTUnwrap(socket.gameListReplies.last)
+        failed(nil, ["code": "timeout"])
+        XCTAssertEqual(service.publicGameLoad, .failed)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        service.showPublicGames(nil, for: owner)
+        service.refreshPublicGameList()
+        service.refreshPublicGameList()
+        XCTAssertEqual(socket.gameListReplies.count, 3)
+        failed(["results": []], nil)
+        XCTAssertEqual(service.publicGameLoad, .loading)
+        try XCTUnwrap(socket.gameListReplies.last)(["results": [["id": -1]]], nil)
+        XCTAssertEqual(service.publicGameLoad, .failed)
+        XCTAssertTrue(service.publicGames[62] != nil)
+        service.refreshPublicGameList()
+        try XCTUnwrap(socket.gameListReplies.last)(["results": []], nil)
+        XCTAssertEqual(service.publicGameLoad, .loaded)
+        XCTAssertTrue(service.sortedPublicGames.isEmpty)
+        service.showPublicGames(nil, for: other)
+        service.refreshPublicGameList()
+        XCTAssertEqual(service.publicGameLoad, .idle)
+        XCTAssertEqual(socket.gameListReplies.count, 4)
+    }
+
+    func testLatePublicQueriesCannotReplaceTheListOrReconnectClosedWindows() throws {
+        let socket = FakeWebsocket()
+        socket.holdGameList = true
+        let service = makeService(socket: socket, cachedUsers: try makePublicGameUsers())
+        let a = UUID(), b = UUID()
+        service.showPublicGames(.welcome, for: a)
+        service.showPublicGames(.list, for: b)
+        XCTAssertEqual(socket.gameListReplies.count, 2)
+        let answer = try XCTUnwrap(socket.gameListReplies.last)
+        answer(["results": [makeShortGameData(id: 62, phase: "play")]], nil)
+        let delayed = try XCTUnwrap(socket.gameListReplies.first)
+        delayed(["results": [makeShortGameData(id: 61, phase: "play")]], nil)
+        XCTAssertEqual(service.sortedPublicGames.compactMap(\.ogsID), [62])
+        let owner = UUID()
+        let game = try XCTUnwrap(service.publicGames[62])
+        service.connect(to: game, withChat: true, owner: .detail(owner))
+        service.showPublicGames(nil, for: b)
+        let final = try XCTUnwrap(socket.gameListReplies.last)
+        socket.emissions.removeAll()
+        service.showPublicGames(nil, for: a)
+        final(["results": [makeShortGameData(id: 63, phase: "play")]], nil)
+        XCTAssertFalse(socket.emissions.contains { $0.command == "game/disconnect" || $0.command == "game/connect" })
+        XCTAssertNil(service.publicGames[63])
+        service.releaseConnection(gameID: 62, owner: .detail(owner))
+        XCTAssertEqual(socket.emissions.filter { $0.command == "game/disconnect" }.count, 1)
+    }
+
     func testPublicGameRefreshReleasesOnlyPublicListOwners() throws {
         let socket = FakeWebsocket()
         let service = makeService(
@@ -3412,6 +3523,134 @@ final class OGSServiceEventTests: XCTestCase {
             Set(service.sortedActiveCorrespondenceGamesNotOnUserTurn.compactMap(\.ogsID)), [324, 325]
         )
         XCTAssertEqual(service.unclassifiedActiveGames.compactMap(\.ogsID), [326])
+    }
+
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testDockReappliesOnlyTheFirstPositiveLaunchCount() {
+        var writes = [Int]()
+        let badge = MacDockBadge { count, done in
+            writes.append(count)
+            done()
+        }
+        badge.update(2)
+        badge.update(2)
+        badge.update(1)
+        badge.update(0)
+        badge.update(1)
+        XCTAssertEqual(writes, [0, 2, 2, 1, 0, 1])
+
+        writes.removeAll()
+        let initiallyEmpty = MacDockBadge { count, done in
+            writes.append(count)
+            done()
+        }
+        initiallyEmpty.update(0)
+        initiallyEmpty.update(1)
+        XCTAssertEqual(writes, [0, 1])
+    }
+
+    @MainActor
+    func testNewerDockCountWinsDuringResetAndPendingWrites() throws {
+        var writes = [Int]()
+        var finish: (@MainActor () -> Void)?
+        let badge = MacDockBadge { count, done in
+            XCTAssertNil(finish, "Badge writes must be serialized.")
+            writes.append(count)
+            finish = done
+        }
+        @MainActor func complete() throws {
+            let done = try XCTUnwrap(finish)
+            finish = nil
+            done()
+        }
+        badge.update(3)
+        badge.update(2)
+        XCTAssertEqual(writes, [0])
+        try complete()
+        XCTAssertEqual(writes, [0, 2], "A move during startup replaced the older count.")
+        badge.update(1)
+        badge.update(0)
+        try complete()
+        try complete()
+        XCTAssertNil(finish)
+        XCTAssertEqual(writes, [0, 2, 0], "Logout must not be followed by a stale turn count.")
+    }
+
+    @MainActor
+    func testDockBadgeWaitsForActualGamesWhenRestoringAnAccount() async throws {
+        let beforeOverview = expectation(description: "No badge write from the initial empty dictionary")
+        beforeOverview.isInverted = true
+        var waiting = true
+        var badges = [Int]()
+        let service = makeService(
+            socket: FakeWebsocket(), installsObservers: true,
+            restoredAccount: try makeUIConfig(jwt: "test", userID: 1),
+            setApplicationBadge: { count in
+                if waiting { beforeOverview.fulfill() }
+                badges.append(count)
+            }
+        )
+        XCTAssertTrue(service.isLoggedIn)
+        // Let the one-second sorting batch run with the overview still outstanding.
+        await fulfillment(of: [beforeOverview], timeout: 1.5)
+        waiting = false
+        service.reapplyKnownBadge()
+        XCTAssertTrue(badges.isEmpty)
+        service.processOverview(overview: ["active_games": [[String: Any]]()])
+        XCTAssertEqual(badges, [0], "An empty response clears the badge.")
+    }
+    #endif
+
+    func testApplicationBadgeRestoresTheCorrespondenceCountAfterEachOverviewAndClearsOnLogout() throws {
+        var badges = [Int]()
+        let service = makeService(socket: FakeWebsocket(), setApplicationBadge: { badges.append($0) })
+        let players = try makeEmptyGameData(id: 100).players
+        service.ogsUIConfig = try makeUIConfig(jwt: "test", userID: players.black.id)
+        service.user = players.black
+        badges.removeAll()
+        let live = try makeOverviewGameData(id: 101, speed: "live", currentPlayerID: players.black.id)
+        let mine = try makeOverviewGameData(id: 102, speed: "correspondence", currentPlayerID: players.black.id)
+        let theirs = try makeOverviewGameData(id: 103, speed: "correspondence", currentPlayerID: players.white.id)
+        let mixed = ["active_games": [live, mine, theirs]]
+        service.processOverview(overview: mixed)
+        // A delivered notification can set a different count between two
+        // identical overviews. The app must restore its count both times.
+        service.processOverview(overview: mixed)
+        service.processOverview(overview: ["active_games": [live, theirs]])
+        service.processOverview(overview: mixed)
+        service.reapplyKnownBadge()
+        service.logout()
+        service.reapplyKnownBadge()
+        XCTAssertEqual(badges, [1, 1, 0, 1, 1, 0])
+    }
+
+    func testApplicationBadgeUsesScoreAcceptanceEvenWhenTheClockPointsElsewhere() throws {
+        var badges = [Int]()
+        let service = makeService(socket: FakeWebsocket(), setApplicationBadge: { badges.append($0) })
+        let players = try makeEmptyGameData(id: 100).players
+        service.user = players.black
+        func scoring(_ id: Int, clock: Int, accepted: String?) throws -> [String: Any] {
+            var row = try makeOverviewGameData(id: id, speed: "correspondence", currentPlayerID: clock)
+            var game = try XCTUnwrap(row["json"] as? [String: Any])
+            var seats = try XCTUnwrap(game["players"] as? [String: Any])
+            var black = try XCTUnwrap(seats["black"] as? [String: Any])
+            black["accepted_stones"] = accepted
+            seats["black"] = black
+            game["players"] = seats
+            game["phase"] = "stone removal"
+            game["removed"] = "aa"
+            row["json"] = game
+            row["phase"] = "stone removal"
+            return row
+        }
+        let review = try scoring(112, clock: players.white.id, accepted: nil)
+        let accepted = try scoring(113, clock: players.black.id, accepted: "aa")
+        let changed = try scoring(114, clock: players.white.id, accepted: "bb")
+        service.processOverview(overview: ["active_games": [review, accepted, changed]])
+        XCTAssertEqual(Set(service.sortedActiveCorrespondenceGamesOnUserTurn.compactMap(\.ogsID)), [112, 114])
+        service.processOverview(overview: ["active_games": [accepted]])
+        XCTAssertEqual(badges, [2, 0])
     }
 
     func testOverviewSortsTiedCorrespondenceGamesByGameID() throws {
@@ -6038,6 +6277,33 @@ final class OGSServiceEventTests: XCTestCase {
         )
     }
 
+    func testAvailabilityEndsOnWindowClosureOrLossOfViewState() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let first = ChallengeScreenSubscription(.availability)
+        let a = StackRouter(), b = StackRouter()
+        first.appear(using: service, in: a)
+        do {
+            let second = ChallengeScreenSubscription(.availability)
+            second.appear(using: service, in: b)
+            second.appear(using: service, in: b)
+            a.windowClosed()
+            first.disappear()
+            XCTAssertFalse(socket.emissions.contains { $0.command == "automatch/available/unsubscribe" })
+            socket.dropSocket()
+            socket.openSocket(authenticate: true)
+            XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 2)
+            withExtendedLifetime(second) {}
+        }
+        drainMainQueue()
+        b.windowClosed()
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/unsubscribe" }.count, 1)
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 2)
+        withExtendedLifetime(service) {}
+    }
+
     func testAutomatchAvailabilitySubscriptionReconnectsAndCleansUp() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)
@@ -6049,7 +6315,11 @@ final class OGSServiceEventTests: XCTestCase {
             upperRankDifference: 3
         )
 
-        service.subscribeToAutomatchAvailability()
+        let first = UUID(), second = UUID()
+        service.subscribeToAutomatchAvailability(for: first)
+        service.subscribeToAutomatchAvailability(for: first)
+        service.subscribeToAutomatchAvailability(for: second)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 1)
         XCTAssertEqual(
             socket.emissions.last?.command,
             "automatch/available/subscribe"
@@ -6074,7 +6344,12 @@ final class OGSServiceEventTests: XCTestCase {
             2
         )
 
-        service.unsubscribeFromAutomatchAvailability()
+        socket.deliver(name: "automatch/available/add", data: payload)
+        service.unsubscribeFromAutomatchAvailability(for: first)
+        service.unsubscribeFromAutomatchAvailability(for: first)
+        XCTAssertNotNil(service.automatchAvailableEntryByID["available-live"])
+        XCTAssertFalse(socket.emissions.contains { $0.command == "automatch/available/unsubscribe" })
+        service.unsubscribeFromAutomatchAvailability(for: second)
         XCTAssertEqual(
             socket.emissions.last?.command,
             "automatch/available/unsubscribe"
@@ -6109,6 +6384,7 @@ final class OGSServiceEventTests: XCTestCase {
     }
 
     func testQuickMatchPopularityRequestLifecycle() throws {
+        let owner = UUID()
         QuickMatchStatsURLProtocol.reset()
         let monitor = QuickMatchStatsEventMonitor()
         let socket = FakeWebsocket()
@@ -6117,7 +6393,7 @@ final class OGSServiceEventTests: XCTestCase {
             urlProtocolClass: QuickMatchStatsURLProtocol.self,
             eventMonitors: [monitor]
         )
-        service.subscribeToAutomatchAvailability()
+        service.subscribeToAutomatchAvailability(for: owner)
 
         // These are deadlines, not sleeps: normal completions return early.
         // Each completion travels roughly eight queue hops, one of them
@@ -6127,7 +6403,7 @@ final class OGSServiceEventTests: XCTestCase {
         let requestTimeout: TimeInterval = 30
         let normalRanks = "26,27,28,29"
         var publishedTotals = [Int]()
-        let updates = service.$quickMatchPopularityStats.dropFirst().sink {
+        let updates = service.$quickMatchPopularityByOwner.compactMap { $0[owner] }.removeDuplicates().sink {
             publishedTotals.append($0.totalAcrossBoardSizes)
         }
         defer { updates.cancel() }
@@ -6167,12 +6443,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let validUpdate = completion("valid stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([validUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 4)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 4)
         XCTAssertEqual(publishedTotals, [4])
 
         let request = try XCTUnwrap(
@@ -6194,12 +6471,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let emptyUpdate = completion("valid empty stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([emptyUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
         XCTAssertEqual(publishedTotals, [4, 0])
 
         QuickMatchStatsURLProtocol.enqueue(.response(
@@ -6208,12 +6486,13 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: normalRanks)
         let replacementUpdate = completion("replacement stats processed", ranks: normalRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
         )
         guard waitForRequests([replacementUpdate]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 7)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 7)
         XCTAssertEqual(publishedTotals, [4, 0, 7])
 
         for (description, plan) in [
@@ -6226,6 +6505,7 @@ final class OGSServiceEventTests: XCTestCase {
             QuickMatchStatsURLProtocol.enqueue(plan, ranks: normalRanks)
             let processed = completion(description, ranks: normalRanks)
             service.refreshQuickMatchPopularityStats(
+                for: owner,
                 userRank: 28,
                 lowerRankDifference: 2,
                 upperRankDifference: 1
@@ -6234,7 +6514,7 @@ final class OGSServiceEventTests: XCTestCase {
             // letting an inverted timeout pass before the response is handled.
             guard waitForRequests([processed]) else { return }
             XCTAssertEqual(publishedTotals, [4, 0, 7])
-            XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 7)
+            XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 7)
         }
 
         let supersededRanks = "19,20,21"
@@ -6247,6 +6527,7 @@ final class OGSServiceEventTests: XCTestCase {
             "superseded cancellation processed", ranks: supersededRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 20,
             lowerRankDifference: 1,
             upperRankDifference: 1
@@ -6264,6 +6545,7 @@ final class OGSServiceEventTests: XCTestCase {
         ), ranks: supersedingRanks)
         let supersedingUpdate = completion("newer response processed", ranks: supersedingRanks)
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 21,
             lowerRankDifference: 1,
             upperRankDifference: 1
@@ -6273,7 +6555,22 @@ final class OGSServiceEventTests: XCTestCase {
         // through a URLProtocol after cancellation.
         guard waitForRequests([firstStopped, firstCompleted, supersedingUpdate]) else { return }
         XCTAssertEqual(publishedTotals, [4, 0, 7, 9])
-        XCTAssertEqual(service.quickMatchPopularityStats.totalAcrossBoardSizes, 9)
+        let other = UUID()
+        service.subscribeToAutomatchAvailability(for: other)
+        QuickMatchStatsURLProtocol.enqueue(.response(
+            statusCode: 200,
+            body: Data(#"{"9x9":{"rapid":{"fischer":3}}}"#.utf8)
+        ), ranks: normalRanks)
+        let secondForm = completion("independent rank range", ranks: normalRanks)
+        service.refreshQuickMatchPopularityStats(
+            for: other, userRank: 28, lowerRankDifference: 2, upperRankDifference: 1
+        )
+        guard waitForRequests([secondForm]) else { return }
+        XCTAssertEqual(service.quickMatchPopularityStats(for: other).totalAcrossBoardSizes, 3)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 9)
+        service.unsubscribeFromAutomatchAvailability(for: other)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: other), .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner).totalAcrossBoardSizes, 9)
 
         QuickMatchStatsURLProtocol.enqueue(.hold, ranks: normalRanks)
         let cancellationStarted = XCTestExpectation(description: "request before unsubscribe")
@@ -6284,6 +6581,7 @@ final class OGSServiceEventTests: XCTestCase {
             "unsubscribe cancellation processed", ranks: normalRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
@@ -6293,11 +6591,11 @@ final class OGSServiceEventTests: XCTestCase {
         QuickMatchStatsURLProtocol.observeNextStop(ranks: normalRanks) {
             unsubscribeCancelled.fulfill()
         }
-        service.unsubscribeFromAutomatchAvailability()
+        service.unsubscribeFromAutomatchAvailability(for: owner)
         guard waitForRequests([unsubscribeCancelled, unsubscribeCompleted]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
 
-        service.subscribeToAutomatchAvailability()
+        service.subscribeToAutomatchAvailability(for: owner)
         QuickMatchStatsURLProtocol.enqueue(.hold, ranks: normalRanks)
         let accountRequestStarted = XCTestExpectation(description: "request before account switch")
         QuickMatchStatsURLProtocol.observeNextRequest(ranks: normalRanks) {
@@ -6307,6 +6605,7 @@ final class OGSServiceEventTests: XCTestCase {
             "account switch cancellation processed", ranks: normalRanks, cancelled: true
         )
         service.refreshQuickMatchPopularityStats(
+            for: owner,
             userRank: 28,
             lowerRankDifference: 2,
             upperRankDifference: 1
@@ -6318,7 +6617,7 @@ final class OGSServiceEventTests: XCTestCase {
         }
         service.ogsUIConfig = try makeUIConfig(jwt: "new-account", userID: 2)
         guard waitForRequests([accountSwitchCancelled, accountSwitchCompleted]) else { return }
-        XCTAssertEqual(service.quickMatchPopularityStats, .empty)
+        XCTAssertEqual(service.quickMatchPopularityStats(for: owner), .empty)
     }
 
     func testSeekGraphSubscriptionWaitsForAuthenticationAndReconnects() {
@@ -6363,6 +6662,201 @@ final class OGSServiceEventTests: XCTestCase {
             socket.emissions.last?.command,
             "seek_graph/disconnect"
         )
+    }
+
+    func testChallengeTermsRejectMalformedKomiAndUnknownRulesInEveryFormat() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = JSONDecoder()
+        json.keyDecodingStrategy = .convertFromSnakeCase
+        func check<T: OGSChallenge>(_ type: T.Type, _ row: [String: Any],
+                                    expected: Double?, valid: Bool) throws {
+            let data = try JSONSerialization.data(withJSONObject: row)
+            if valid {
+                XCTAssertEqual(try decoder.decode(type, from: row).game.komi, expected)
+                XCTAssertEqual(try json.decode(type, from: data).game.komi, expected)
+            } else {
+                XCTAssertThrowsError(try decoder.decode(type, from: row))
+                XCTAssertThrowsError(try json.decode(type, from: data))
+            }
+        }
+
+        let samples: [(Any?, String, Double?, Bool)] = [
+            (nil, "aga", nil, true), (NSNull(), "japanese", nil, true),
+            (5.5, "chinese", 5.5, true), ("-0.5", "nz", -0.5, true),
+            (" 7 ", "ing", 7, true), ("", "aga", nil, false),
+            ("invalid", "korean", nil, false), ("NaN", "aga", nil, false),
+            ("-inf", "aga", nil, false), (6.5, "unrecognized", nil, false),
+        ]
+        for (komi, rules, expected, valid) in samples {
+            var row = seekGraphChallengePayload(id: 5)
+            row["komi"] = komi
+            row["rules"] = rules
+            try check(OGSSeekgraphChallenge.self, row, expected: expected, valid: valid)
+            row["id"] = row["game_id"]
+            var envelope: [String: Any] = ["id": 5, "game": row, "challenger_color": "automatic"]
+            try check(OGSChallengeTemplate.self, envelope, expected: expected, valid: valid)
+            let clock = try XCTUnwrap(row["time_control_parameters"])
+            row["time_control_parameters"] = String(decoding: try JSONSerialization.data(withJSONObject: clock), as: UTF8.self)
+            envelope["game"] = row
+            try check(OGSDirectChallenge.self, envelope, expected: expected, valid: valid)
+        }
+    }
+
+    func testAccountChangesClearBothDirectionsOfDirectChallengesImmediately() throws {
+        let service = makeService(socket: FakeWebsocket())
+        func direct(_ id: Int, from sender: Int, to recipient: Int) throws -> [String: Any] {
+            var game = seekGraphChallengePayload(id: id, challengerID: sender)
+            game["id"] = game["game_id"]
+            let clock = try XCTUnwrap(game["time_control_parameters"])
+            game["time_control_parameters"] = String(decoding: try JSONSerialization.data(withJSONObject: clock), as: UTF8.self)
+            return ["id": id, "game": game, "challenger_color": "automatic",
+                    "challenger": ["id": sender, "username": "sender"],
+                    "challenged": ["id": recipient, "username": "recipient"]]
+        }
+        service.ogsUIConfig = try makeUIConfig(jwt: "original", userID: 1)
+        service.user = OGSUser(username: "player", id: 1)
+        let challenges = try [direct(11, from: 1, to: 3), direct(12, from: 3, to: 1)]
+        service.processOverview(overview: ["challenges": challenges])
+        service.ogsUIConfig = try makeUIConfig(jwt: "refresh", userID: 1)
+        XCTAssertEqual(service.challengesSent.map(\.id), [11])
+        XCTAssertEqual(service.challengesReceived.map(\.id), [12])
+        service.ogsUIConfig = try makeUIConfig(jwt: "next", userID: 2)
+        XCTAssertTrue(service.challengesSent.isEmpty)
+        XCTAssertTrue(service.challengesReceived.isEmpty)
+        XCTAssertEqual(service.waitingLiveGames, 0)
+
+        service.processOverview(overview: ["challenges": challenges])
+        XCTAssertFalse(service.challengesReceived.isEmpty)
+        service.logout()
+        XCTAssertTrue(service.challengesReceived.isEmpty)
+        XCTAssertTrue(service.challengesSent.isEmpty)
+    }
+
+    func testSeekGraphReadsBothRankAndRengoStartFormats() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let json = JSONDecoder()
+        json.keyDecodingStrategy = .convertFromSnakeCase
+        var row = seekGraphChallengePayload(id: 1)
+        row["rank"] = nil
+        row["ranking"] = 38.25
+        row["professional"] = true
+        row["rengo"] = true
+        func read() throws -> OGSSeekgraphChallenge {
+            let value = try decoder.decode(OGSSeekgraphChallenge.self, from: row)
+            let data = try JSONSerialization.data(withJSONObject: row)
+            XCTAssertEqual(try json.decode(OGSSeekgraphChallenge.self, from: data), value)
+            return value
+        }
+        row["rengo_auto_start"] = true
+        let automatic = try read()
+        XCTAssertEqual(automatic.challenger?.rank, 38.25)
+        XCTAssertEqual(automatic.challenger?.professional, true)
+        XCTAssertTrue(automatic.rengoAutoStartWithoutCount)
+        XCTAssertNil(automatic.game.rengoAutoStart)
+
+        row["rank"] = 21
+        row["pro"] = 0
+        row["rengo_auto_start"] = false
+        let manual = try read()
+        XCTAssertEqual(manual.challenger?.rank, 21)
+        XCTAssertEqual(manual.challenger?.professional, false)
+        XCTAssertFalse(manual.rengoAutoStartWithoutCount)
+        row["rengo_auto_start"] = 6
+        let six = try read()
+        XCTAssertEqual(six.game.rengoAutoStart, 6)
+        XCTAssertFalse(six.rengoAutoStartWithoutCount)
+    }
+
+    func testSeekGraphRetiresStartedOrUnreadableOffersWithoutDroppingOtherGames() {
+        let service = makeService(socket: FakeWebsocket())
+        service.user = OGSUser(username: "current", id: 1, rank: 25)
+        service.subscribeToSeekGraph()
+        var first = seekGraphChallengePayload(id: 10)
+        var second = seekGraphChallengePayload(id: 11)
+        second["rank"] = nil
+        second["ranking"] = 26.75
+        var team = seekGraphChallengePayload(id: 12, challengerID: 1)
+        team["rengo"] = true
+        team["rengo_participants"] = [1, 2]
+        service.onSeekGraphEvent(data: [first, second, team, seekGraphChallengePayload(id: 13, challengerID: 1)])
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 11])
+        XCTAssertNotNil(service.hostingRengoChallengeById[12])
+        XCTAssertNotNil(service.participatingRengoChallengeById[12])
+        XCTAssertNotNil(service.openChallengeSentById[13])
+
+        first["rules"] = "unrecognized"
+        let updates: [[String: Any]] = [
+            first, ["challenge_id": 12, "game_started": true, "game_id": 1012],
+            ["challenge_id": 13, "delete": true], seekGraphChallengePayload(id: 14),
+        ]
+        service.onSeekGraphEvent(data: updates)
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [11, 14])
+        XCTAssertTrue(service.hostingRengoChallengeById.isEmpty)
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertTrue(service.openChallengeSentById.isEmpty)
+
+        second["komi"] = "not a number"
+        service.onSeekGraphEvent(data: [second, seekGraphChallengePayload(id: 10)])
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 14])
+    }
+
+    func testSeekGraphReplacementsKeepOnlyCurrentChallengeRoles() {
+        let (service, _) = seekGraphHoldService()
+        service.subscribeToSeekGraph()
+        let mine = seekGraphChallengePayload(id: 10, challengerID: 1)
+        var team = mine
+        team["rengo"] = true
+        team["rengo_participants"] = [1, 2]
+        service.onSeekGraphEvent(data: [mine, team, seekGraphChallengePayload(id: 11)])
+        XCTAssertTrue(service.openChallengeSentById.isEmpty)
+        XCTAssertNotNil(service.hostingRengoChallengeById[10])
+        XCTAssertNotNil(service.participatingRengoChallengeById[10])
+        XCTAssertEqual(service.pendingRengoGames, 1, "A host who is playing counts once.")
+
+        team["user_id"] = 2
+        team["username"] = "player-2"
+        service.onSeekGraphEvent(data: [team])
+        XCTAssertTrue(service.hostingRengoChallengeById.isEmpty)
+        XCTAssertNotNil(service.participatingRengoChallengeById[10])
+        XCTAssertEqual(service.pendingRengoGames, 1)
+
+        service.onSeekGraphEvent(data: [seekGraphChallengePayload(id: 10)])
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertEqual(service.pendingRengoGames, 0)
+        XCTAssertEqual(Set(service.eligibleOpenChallengeById.keys), [10, 11])
+        service.unsubscribeFromSeekGraphWhenDone()
+    }
+
+    func testSeekGraphKeepsAHostedGameWithoutTeamMembershipUntilItEnds() {
+        let (service, socket) = seekGraphHoldService()
+        let send = SeekGraphSendHold(service: service)
+        service.onSeekGraphEvent(data: [])
+        send.challengeSent(id: 21, isOpen: true)
+        var team = seekGraphChallengePayload(id: 21, challengerID: 1)
+        team["rengo"] = true
+        team["rengo_participants"] = [2, 3]
+        service.onSeekGraphEvent(data: [team])
+        drainMainQueue()
+        XCTAssertFalse(send.isHeld)
+        XCTAssertNotNil(service.hostingRengoChallengeById[21])
+        XCTAssertTrue(service.participatingRengoChallengeById.isEmpty)
+        XCTAssertEqual(service.pendingRengoGames, 1)
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        service.onSeekGraphEvent(data: [team])
+        drainMainQueue()
+        XCTAssertEqual(seekGraphConnects(socket), 2)
+        XCTAssertEqual(service.pendingRengoGames, 1)
+
+        let end: [String: Any] = ["challenge_id": 21, "game_started": true, "game_id": 1021]
+        service.onSeekGraphEvent(data: [end])
+        drainMainQueue()
+        XCTAssertEqual(service.pendingRengoGames, 0)
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
     }
 
     func testSeekGraphReconnectReplacesThePreviousSnapshot() {
@@ -6634,6 +7128,26 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(scheduler.pendingDelays, [1])
     }
 
+    func testUnconfirmedChallengeIDsCannotStartAKeepaliveOrDismissAForm() throws {
+        for body in [
+            #"{"status":"ok","challenge":true,"game":12}"#,
+            #"{"status":"ok","challenge":54,"game":{"id":false}}"#,
+            #"{"status":"ok","challenge":54,"game":0}"#,
+            #"{"status":"ok","challenge":-54,"game":12}"#,
+        ] {
+            let (service, socket, scheduler) = try challengePostService(challengeID: 54)
+            service.subscribeToSeekGraph()
+            service.onSeekGraphEvent(data: [])
+            let initial = seekGraphDisconnects(socket)
+            ChallengePostURLProtocol.body = body
+            XCTAssertNil(sendOpenChallenge(using: service))
+            service.unsubscribeFromSeekGraphWhenDone()
+            XCTAssertEqual(seekGraphDisconnects(socket), initial + 1)
+            XCTAssertTrue(keptAliveChallengeIDs(socket).isEmpty)
+            XCTAssertTrue(scheduler.pendingDelays.isEmpty)
+        }
+    }
+
     func testSendChallengeAcceptsTheGameAsAnObject() throws {
         ChallengePostURLProtocol.body = #"{"status":"ok","challenge":54,"game":{"id":1054}}"#
         let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
@@ -6653,6 +7167,29 @@ final class OGSServiceEventTests: XCTestCase {
         wait(for: [finished], timeout: 2)
         XCTAssertEqual(try outcome?.get(), 54)
         request.cancel()
+    }
+
+    @MainActor
+    func testChallengeCreationAnswersOnlyTheSendingSession() async throws {
+        for direct in [false, true] {
+            let (service, _, _) = try challengePostService(challengeID: 54)
+            let reply = expectation(description: "Challenge reply")
+            let recipient = direct ? OGSUser(username: "other", id: 3, rank: 25) : nil
+            let request = service.sendChallenge(opponent: recipient, challenge: liveChallengeTemplate()).sink(
+                receiveCompletion: { result in
+                    defer { reply.fulfill() }
+                    guard case .failure(let error) = result, case .staleAuthenticationContext? = error as? OGSServiceError else {
+                        return XCTFail("Discard a challenge reply from the old sign-in")
+                    }
+                },
+                receiveValue: { _ in XCTFail("The previous sign-in cannot close the current challenge editor") }
+            )
+            // Alamofire delivers on main, after both local sign-in changes.
+            service.ogsUIConfig = try makeUIConfig(jwt: "other", userID: 2)
+            service.ogsUIConfig = try makeUIConfig(jwt: "again", userID: 1)
+            await fulfillment(of: [reply], timeout: 2)
+            request.cancel()
+        }
     }
 
     /// A signed-in service whose challenge POST answers with `challengeID`.
@@ -6753,6 +7290,63 @@ final class OGSServiceEventTests: XCTestCase {
     /// The live count and the keepalive share one rule. OGS's tag decides
     /// when present; without one the clock and board size do, and a clock
     /// system the client does not know counts as live.
+    func testOpenChallengesChooseAnAvailableCategoryOnceAndKeepEachClockGroupInOrder() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func offer(_ id: Int, team: Bool, correspondence: Bool) throws -> OGSSeekgraphChallenge {
+            var row = seekGraphChallengePayload(id: id)
+            row["rengo"] = team
+            row["time_control_parameters"] = ["system": "simple", "per_move": correspondence ? 172_800 : 30] as [String: Any]
+            return try decoder.decode(OGSSeekgraphChallenge.self, from: row)
+        }
+
+        let standard = try offer(57, team: false, correspondence: false)
+        let team = try offer(58, team: true, correspondence: true)
+        let another = try offer(14, team: true, correspondence: true)
+        let fast = try offer(90, team: true, correspondence: false)
+        XCTAssertEqual(OpenChallengeGroups([], selection: nil).kind, .standard)
+        XCTAssertEqual(OpenChallengeGroups([team], selection: nil).kind, .rengo)
+        let mixed = [team, standard, fast, another]
+        let initial = OpenChallengeGroups(mixed, selection: nil)
+        XCTAssertEqual(initial.kind, .standard)
+        XCTAssertEqual(initial.standardCount, 1)
+        XCTAssertEqual(initial.rengoCount, 3)
+        XCTAssertEqual(initial.live.map(\.id), [57])
+        XCTAssertTrue(initial.correspondence.isEmpty)
+        let teams = OpenChallengeGroups(mixed, selection: .rengo)
+        XCTAssertEqual(teams.live.map(\.id), [90])
+        XCTAssertEqual(teams.correspondence.map(\.id), [58, 14])
+
+        let updated = OpenChallengeGroups([standard], selection: teams.kind)
+        XCTAssertEqual(updated.kind, .rengo, "A disappearing offer must not switch the actions under the pointer.")
+        XCTAssertEqual(updated.standardCount, 1)
+        XCTAssertTrue(updated.live.isEmpty && updated.correspondence.isEmpty)
+        XCTAssertEqual(OpenChallengeGroups([fast], selection: .standard).kind, .standard)
+    }
+
+    func testChallengeCardsGroupUntaggedClocksAndShowWeekendPausesOnlyForCorrespondence() throws {
+        let decoder = DictionaryDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func details(_ size: Int, pause: Bool = true, speed: String? = nil) throws -> OGSSeekgraphChallenge.GameDetail {
+            var payload = seekGraphChallengePayload(id: 66)
+            payload["width"] = size
+            payload["height"] = size
+            var clock: [String: Any] = [
+                "system": "absolute", "total_time": 200_000, "pause_on_weekends": pause,
+            ]
+            clock["speed"] = speed
+            payload["time_control_parameters"] = clock
+            return try decoder.decode(OGSSeekgraphChallenge.self, from: payload).game
+        }
+        XCTAssertTrue(try details(9).isCorrespondence)
+        XCTAssertTrue(try details(9).pausesOnWeekends)
+        XCTAssertFalse(try details(9, pause: false).pausesOnWeekends)
+        XCTAssertFalse(try details(9, speed: "live").pausesOnWeekends)
+        XCTAssertFalse(try details(19).isCorrespondence)
+        XCTAssertFalse(try details(19).pausesOnWeekends)
+        XCTAssertTrue(try details(19, speed: "correspondence").pausesOnWeekends)
+    }
+
     func testTheWaitingLiveRuleReadsUntaggedClocksAndKeepsUnknownOnesLive() {
         let decoder = DictionaryDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -6803,13 +7397,155 @@ final class OGSServiceEventTests: XCTestCase {
             XCTAssertEqual(try outcome?.get(), expected, body)
             request.cancel()
         }
-        XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": "1079"]))
+        XCTAssertEqual(OGSService.gameID(inChallengeResponse: ["game": 1]), 1)
+        XCTAssertEqual(OGSService.gameID(inChallengeResponse: ["game": ["id": Int.max]]), Int.max)
+        for raw: Any in [NSNumber(value: true), false, 0, -1, 1.5, UInt64.max, "1079", NSNull()] {
+            XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": raw]))
+            XCTAssertNil(OGSService.gameID(inChallengeResponse: ["game": ["id": raw]]))
+        }
         XCTAssertNil(OGSService.gameID(inChallengeResponse: [:]))
     }
 
+    private func hostedRengoPayload(id: Int = 80, white: [Int] = [3, 4]) -> [String: Any] {
+        var row = seekGraphChallengePayload(id: id, challengerID: 1)
+        row["rengo"] = true
+        row["rengo_black_team"] = [1, 2]
+        row["rengo_white_team"] = white
+        row["rengo_participants"] = [1, 2] + white
+        return row
+    }
+
+    /// Use the actual REST request, with URLProtocol supplying the reply.
+    /// A second window shares the organizer's reservation on this service.
+    private func teamChangeService() throws -> OGSService {
+        let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
+        service.ogsUIConfig = try makeUIConfig(jwt: "jwt", userID: 1)
+        service.user = OGSUser(username: "current", id: 1, rank: 25)
+        service.onSeekGraphEvent(data: [hostedRengoPayload(), hostedRengoPayload(id: 81)])
+        ChallengePostURLProtocol.statusCode = 200
+        ChallengePostURLProtocol.body =
+            #"{"challenge":80,"rengo_black_team":[1,2,4],"rengo_white_team":[3],"rengo_nominees":[]}"#
+        return service
+    }
+
+    private func organizerResult<T>(_ publisher: AnyPublisher<T, Error>) throws -> T {
+        let done = expectation(description: "Organizer reply")
+        var output: Result<T, Error>?
+        let subscription = publisher.sink(receiveCompletion: { end in
+            if case .failure(let error) = end { output = .failure(error) }
+            done.fulfill()
+        }, receiveValue: { output = .success($0) })
+        wait(for: [done], timeout: 3)
+        subscription.cancel()
+        return try XCTUnwrap(output).get()
+    }
+
+    func testHostCanRetryRengoWithdrawalAfterAJoinOrLostReply() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        defer { ChallengePostURLProtocol.statusCode = 200 }
+        ChallengePostURLProtocol.statusCode = 503
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original)))
+        service.onSeekGraphEvent(data: [hostedRengoPayload(white: [3, 4, 5])])
+        ChallengePostURLProtocol.statusCode = 200
+        try organizerResult(service.withdrawOrDeclineChallenge(challenge: original))
+        service.onSeekGraphEvent(data: [["challenge_id": 80, "delete": true]])
+        ChallengePostURLProtocol.statusCode = 404
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original))) { error in
+            XCTAssertEqual((error as? AFError)?.responseCode, 404, "Activity needs the server's answer to resolve Retry")
+        }
+        service.user = OGSUser(username: "another", id: 3)
+        ChallengePostURLProtocol.statusCode = 200
+        XCTAssertThrowsError(try organizerResult(service.withdrawOrDeclineChallenge(challenge: original)))
+    }
+
+    func testRengoChangeWaitsAcrossWindowsAndAppliesTheConfirmedOrder() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let move = service.assignRengoTeam(challenge: original, player: player, color: .black)
+        XCTAssertTrue(service.hasPendingChallengeAction(80))
+        XCTAssertFalse(service.hasPendingChallengeAction(81))
+        XCTAssertEqual(service.hostingRengoChallengeById[80], original)
+        let overlap = service.assignRengoTeam(challenge: original, player: player, color: nil)
+        let start = service.startRengoGame(challenge: original)
+        let withdraw = service.withdrawOrDeclineChallenge(challenge: original)
+        try organizerResult(move)
+        XCTAssertThrowsError(try organizerResult(overlap))
+        XCTAssertThrowsError(try organizerResult(start))
+        XCTAssertThrowsError(try organizerResult(withdraw))
+        let updated = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        XCTAssertEqual(updated.game.rengoBlackTeam, [1, 2, 4])
+        XCTAssertEqual(updated.game.rengoWhiteTeam, [3])
+        XCTAssertEqual(service.participatingRengoChallengeById[80], updated)
+        XCTAssertFalse(service.hasPendingChallengeAction(80))
+        XCTAssertThrowsError(try organizerResult(service.startRengoGame(challenge: original)),
+                             "An old card must not start a different lineup.")
+    }
+
+    func testRengoChangeCannotUndoAStreamUpdateOrRecreateAGoneChallenge() throws {
+        for state in ["joined", "reverted", "deleted", "confirmed", "account"] {
+            let service = try teamChangeService()
+            let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+            let player = OGSUser(username: "four", id: 4, rank: 25)
+            let move = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            var next = hostedRengoPayload(white: [3, 4, 5])
+            if state == "confirmed" {
+                next["rengo_black_team"] = [4, 1, 2]
+                next["rengo_white_team"] = [3, 5]
+            }
+            service.onSeekGraphEvent(data: [next])
+            if state == "reverted" { service.onSeekGraphEvent(data: [hostedRengoPayload()]) }
+            if state == "deleted" { service.onSeekGraphEvent(data: [["challenge_id": 80, "delete": true]]) }
+            if state == "account" {
+                service.ogsUIConfig = try makeUIConfig(jwt: "other", userID: 2)
+                service.ogsUIConfig = try makeUIConfig(jwt: "again", userID: 1)
+                XCTAssertFalse(service.hasPendingChallengeAction(80))
+            }
+            let latest = service.hostingRengoChallengeById[80]
+            if state == "confirmed" {
+                try organizerResult(move)
+            } else {
+                XCTAssertThrowsError(try organizerResult(move), state)
+            }
+            XCTAssertEqual(service.hostingRengoChallengeById[80], latest, state)
+            XCTAssertFalse(service.hasPendingChallengeAction(80), state)
+        }
+    }
+
+    func testClosingTheRosterPreservesThePendingAssignmentUntilOGSAnswers() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let updated = expectation(description: "The shared account still received its reply")
+        let subscriber = service.$hostingRengoChallengeById.sink { challenges in
+            if challenges[80]?.game.rengoBlackTeam == [1, 2, 4] { updated.fulfill() }
+        }
+        let window = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            .sink(receiveCompletion: { _ in XCTFail("Closed card") }, receiveValue: { XCTFail("Closed card") })
+        window.cancel()
+        XCTAssertTrue(service.hasPendingChallengeAction(80))
+        wait(for: [updated], timeout: 3)
+        subscriber.cancel()
+    }
+
+    func testRengoChangeRejectsAnUnrelatedOrIncompleteReply() throws {
+        let service = try teamChangeService()
+        let original = try XCTUnwrap(service.hostingRengoChallengeById[80])
+        let player = OGSUser(username: "four", id: 4, rank: 25)
+        let correct = ChallengePostURLProtocol.body
+        for pair in [("80", "81"), ("2,4", "4"), ("2,4", "2,4,4"), ("2,4", "2,4,5"),
+                     ("2,4", "2,3"), ("1,2", "true,2"), ("[3]", "[3,4]"), ("[]", "[4]")] {
+            ChallengePostURLProtocol.body = correct.replacingOccurrences(of: pair.0, with: pair.1)
+            let change = service.assignRengoTeam(challenge: original, player: player, color: .black)
+            XCTAssertThrowsError(try organizerResult(change), ChallengePostURLProtocol.body)
+            XCTAssertEqual(service.hostingRengoChallengeById[80], original)
+            XCTAssertFalse(service.hasPendingChallengeAction(80))
+        }
+    }
+
     func testStartingRengoTakesTheGameFromTheReplyOrElseFromTheChallenge() throws {
-        var challenge = OGSChallengeSampleData.sampleRengoChallenge
-        challenge.game.id = 1_080
+        defer { ChallengePostURLProtocol.statusCode = 200 }
         let replies: [(status: Int, body: String, game: Int)] = [
             (200, #"{"game":1079}"#, 1_079),
             (200, #"{"game":{"id":1079}}"#, 1_079),
@@ -6822,6 +7558,11 @@ final class OGSServiceEventTests: XCTestCase {
             ChallengePostURLProtocol.body = reply.body
             let service = makeService(socket: FakeWebsocket(), urlProtocolClass: ChallengePostURLProtocol.self)
             service.ogsUIConfig = try makeUIConfig(jwt: "jwt", userID: 1)
+
+            service.user = OGSUser(username: "current", id: 1, rank: 25)
+            service.onSeekGraphEvent(data: [hostedRengoPayload(id: 80)])
+            let challenge = try XCTUnwrap(service.hostingRengoChallengeById[80])
+            XCTAssertEqual(challenge.game.id, 1_080)
 
             let finished = expectation(description: "Rengo game started")
             var outcome: Result<Int, Error>?
@@ -6910,6 +7651,67 @@ final class OGSServiceEventTests: XCTestCase {
 
     private func seekGraphDisconnects(_ socket: FakeWebsocket) -> Int {
         socket.emissions.filter { $0.command == "seek_graph/disconnect" }.count
+    }
+
+    func testClosingANewGameWindowReleasesOnlyItsOwnSeekGraphSubscription() {
+        let (service, socket) = seekGraphHoldService()
+        let newGame = ChallengeScreenSubscription(.seekGraph), preferred = ChallengeScreenSubscription(.seekGraph)
+        let first = StackRouter(), second = StackRouter()
+        newGame.appear(using: service, in: first)
+        newGame.appear(using: service, in: first)
+        preferred.appear(using: service, in: second)
+        service.onSeekGraphEvent(data: [])
+        XCTAssertEqual(seekGraphConnects(socket), 1)
+
+        first.windowClosed()
+        newGame.disappear()
+        newGame.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        service.onSeekGraphEvent(data: [])
+        XCTAssertEqual(seekGraphConnects(socket), 2)
+
+        second.windowClosed()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        preferred.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+    }
+
+    func testReplacingAChallengeSheetIgnoresTheOldWindowAndReleasesDroppedState() {
+        let (service, socket) = seekGraphHoldService()
+        let old = StackRouter(), replacement = StackRouter()
+        weak var released: ChallengeScreenSubscription?
+        do {
+            let screen = ChallengeScreenSubscription(.seekGraph)
+            released = screen
+            screen.appear(using: service, in: old)
+            service.onSeekGraphEvent(data: [])
+            screen.appear(using: service, in: replacement)
+            old.windowClosed()
+            XCTAssertEqual(seekGraphConnects(socket), 1)
+            XCTAssertEqual(seekGraphDisconnects(socket), 0)
+            withExtendedLifetime(screen) {}
+        }
+        XCTAssertNil(released)
+        drainMainQueue()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        replacement.windowClosed()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
+        withExtendedLifetime(service) {}
+    }
+
+    func testClosingAWindowDuringAChallengeSendCannotReleaseTheSendsHold() {
+        let (service, socket) = seekGraphHoldService()
+        let screen = ChallengeScreenSubscription(.seekGraph), stack = StackRouter()
+        screen.appear(using: service, in: stack)
+        let send = SeekGraphSendHold(service: service)
+        service.onSeekGraphEvent(data: [])
+        stack.windowClosed()
+        screen.disappear()
+        XCTAssertEqual(seekGraphDisconnects(socket), 0)
+        send.release()
+        XCTAssertEqual(seekGraphDisconnects(socket), 1)
     }
 
     func testSendHoldKeepsTheSeekGraphUntilItsOpenChallengeArrives() {
@@ -7103,21 +7905,10 @@ final class OGSServiceEventTests: XCTestCase {
         func play(_ haptic: AppAnnouncement.Haptic) {}
     }
 
-    /// Two windows, each with its own service and socket. makeService keeps
-    /// one preferences suite for tearDown, so the first one is removed here.
-    private func twoWindowServices() throws -> (OGSService, FakeWebsocket, OGSService, FakeWebsocket) {
-        let socketA = FakeWebsocket()
-        let serviceA = makeService(socket: socketA)
-        let suiteA = try XCTUnwrap(preferenceSuite)
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteA) }
-        let socketB = FakeWebsocket()
-        return (serviceA, socketA, makeService(socket: socketB), socketB)
-    }
-
-    /// Every window's socket delivers a search's cancellation. With New game
-    /// open in both windows, Search cancelled is spoken once.
+    /// Two windows listening to one account announce each cancellation once.
     func testTwoWindowsSpeakOneSearchCancellationOnce() throws {
-        let (serviceA, socketA, serviceB, socketB) = try twoWindowServices()
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
         let windows = AppAnnouncerWindowRegistry()
         let windowA = UUID(), windowB = UUID()
         windows.update(windowA, owner: UUID(), activation: .active)
@@ -7136,18 +7927,18 @@ final class OGSServiceEventTests: XCTestCase {
             }
         }
         let subscriptions = [
-            announceCancellations(serviceA, from: windowA),
-            announceCancellations(serviceB, from: windowB),
+            announceCancellations(service, from: windowA),
+            announceCancellations(service, from: windowB),
         ]
         defer { subscriptions.forEach { $0.cancel() } }
 
-        socketA.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
         time += 0.3
-        socketB.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-1"])
         XCTAssertEqual(output.texts, ["Search cancelled"])
 
-        socketB.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
-        socketA.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
+        socket.deliver(name: "automatch/cancel", data: ["uuid": "search-2"])
         XCTAssertEqual(output.texts, ["Search cancelled", "Search cancelled"],
                        "Another search is another event.")
     }
@@ -7155,38 +7946,43 @@ final class OGSServiceEventTests: XCTestCase {
     /// Only the window that searched learns it found a game, even when the
     /// user is in the other window; Activity's later Game started is the
     /// same event.
+    @MainActor
     func testOnlyTheWindowThatSearchedSaysGameFoundAndOnlyOnce() throws {
-        let (serviceA, socketA, serviceB, socketB) = try twoWindowServices()
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let first = NavigationService(), other = NavigationService()
+        first.home.showingNewGameView = true
+        other.home.showingNewGameView = true
+        let draft = other.home.newGamePresentation
         let windows = AppAnnouncerWindowRegistry()
-        let windowA = UUID(), windowB = UUID()
+        let windowA = first.announcerWindow, windowB = other.announcerWindow
         windows.update(windowA, owner: UUID(), activation: .active)
         windows.update(windowB, owner: UUID(), activation: .active)
         XCTAssertEqual(windows.frontmostWindow, windowB)
         let output = SpokenText()
         let announcer = AppAnnouncer(now: { 100 }, scenes: windows, output: output)
 
-        // What HomeView does with the event, in each window.
-        func announceGameFound(_ service: OGSService, from window: UUID) -> AnyCancellable {
-            service.automatchLifecycleEvents.sink { event in
-                guard case .started(_, let gameID?, requestedLocally: true) = event.kind else { return }
-                announcer.post(.init(
-                    .gameStarted(gameID), audience: .anyWindow, speech: "Game found"
-                ), from: window)
-            }
+        let open = first.openerForLiveMatch { _ in
+            XCTFail("The original window is ready")
+            return false
         }
-        let subscriptions = [
-            announceGameFound(serviceA, from: windowA),
-            announceGameFound(serviceB, from: windowB),
-        ]
-        defer { subscriptions.forEach { $0.cancel() } }
-
+        var openings = 0
         let entry = OGSQuickMatchDraft(
             mode: .exact, boardSize: 9, speed: .rapid, system: .fischer
         ).makeAutomatchEntry(uuid: "found-search")
-        XCTAssertTrue(serviceA.findAutomatch(entry: entry))
-        for socket in [socketA, socketB] {
+        XCTAssertTrue(service.findAutomatch(entry: entry) { gameID in
+            guard open(gameID) else { return XCTFail("Open the match exactly once") }
+            openings += 1
+            announcer.post(.init(.gameStarted(gameID), audience: .anyWindow, speech: "Game found"), from: windowA)
+        })
+        for _ in 0..<2 {
             socket.deliver(name: "automatch/start", data: ["uuid": entry.uuid, "game_id": 901])
         }
+        XCTAssertEqual(openings, 1)
+        XCTAssertEqual(first.gameLoading(in: .home), 901)
+        XCTAssertFalse(other.isLoadingTabGame)
+        XCTAssertTrue(other.home.showingNewGameView)
+        XCTAssertEqual(other.home.newGamePresentation, draft)
         XCTAssertEqual(output.texts, ["Game found"])
         XCTAssertEqual(
             announcer.post(.init(.gameStarted(901), audience: .frontmostWindow, speech: "Game started"),
@@ -7201,6 +7997,8 @@ final class OGSServiceEventTests: XCTestCase {
         urlProtocolClass: AnyClass = RejectingURLProtocol.self,
         eventMonitors: [EventMonitor] = [],
         installsObservers: Bool = false,
+        restoredAccount: OGSUIConfig? = nil,
+        setApplicationBadge: @escaping (Int) -> Void = { _ in },
         gameResynchronizationTimeout: TimeInterval = 15,
         conditionalMoveSubmissionTimeout: TimeInterval = 10,
         automatchReconciliationTimeout: TimeInterval = 5,
@@ -7228,14 +8026,20 @@ final class OGSServiceEventTests: XCTestCase {
             )
             initialState = state
         }
+        let preferences = UserDefaults(suiteName: preferenceSuite)!
+        if let restoredAccount {
+            preferences[.ogsUIConfig] = restoredAccount
+            preferences[.ogsSessionId] = "fixture"
+        }
         return OGSService(
             environment: environment,
             httpClient: httpClient,
-            preferences: UserDefaults(suiteName: preferenceSuite)!,
+            preferences: preferences,
             ogsWebsocket: socket,
             connectsAutomatically: false,
             usesSurroundOverviewService: false,
             enablesAppSideEffects: false,
+            setApplicationBadge: setApplicationBadge,
             startsTimers: false,
             installsObservers: installsObservers,
             gameResynchronizationTimeout: gameResynchronizationTimeout,

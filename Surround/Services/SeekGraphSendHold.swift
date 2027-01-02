@@ -2,11 +2,55 @@
 //  SeekGraphSendHold.swift
 //  Surround
 //
-//  One challenge send's own hold on the seek graph.
+//  The separate lifetimes of challenge screens and their sends.
 //
 
 import Combine
 import Foundation
+
+/// Each subscription belongs to one challenge screen. Closing a window can
+/// bypass onDisappear, and a late disappearance must not release the
+/// subscription of another screen or a challenge still being sent.
+final class ChallengeScreenSubscription {
+    enum Feed { case seekGraph, availability }
+    let owner = UUID()
+    private let feed: Feed
+    private let lifetime = ViewLifetime()
+    private weak var service: OGSService?
+    private weak var stack: StackRouter?
+    private var closing: AnyCancellable?
+
+    init(_ feed: Feed) {
+        self.feed = feed
+    }
+
+    func appear(using service: OGSService, in stack: StackRouter) {
+        guard self.service !== service || self.stack !== stack else { return }
+        if self.service !== service {
+            disappear()
+            self.service = service
+            switch feed {
+            case .seekGraph:
+                service.subscribeToSeekGraph()
+                lifetime.release = { [weak service] in service?.unsubscribeFromSeekGraphWhenDone() }
+            case .availability:
+                service.subscribeToAutomatchAvailability(for: owner)
+                lifetime.release = { [weak service, owner] in service?.unsubscribeFromAutomatchAvailability(for: owner) }
+            }
+        }
+        self.stack = stack
+        closing = stack.windowCloses.sink { [weak self] in self?.disappear() }
+    }
+
+    func disappear() {
+        closing = nil
+        stack = nil
+        service = nil
+        let release = lifetime.release
+        lifetime.release = nil
+        release?()
+    }
+}
 
 /// An open challenge reaches the waiting list, and a live one its keepalive,
 /// only through the seek graph, which the screen that sent it may already

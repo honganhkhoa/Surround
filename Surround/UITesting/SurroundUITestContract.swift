@@ -14,6 +14,7 @@ enum SurroundUITestContract {
     /// socket and network path (in-app notices). Production root only.
     static let connectionStatusProbeLaunchArgument = "--surround-connection-status-probe"
     static let keyboardIdleProbeLaunchArgument = "--surround-keyboard-idle-probe"
+    static let denyMacNotifications = "--surround-ui-deny-mac-notifications"
     static let messagesSearchProbeLaunchArgument = "--surround-messages-search-probe"
     static let animationDiagnosticsLaunchArgument =
         "--surround-animation-diagnostics"
@@ -55,6 +56,18 @@ enum SurroundUITestContract {
         "--surround-catalyst-window-size"
     static let catalystDefaultWindowSizeLaunchArgument =
         "--surround-catalyst-default-window-size"
+    static let catalystAccessibilityLaunchArgument =
+        "--surround-catalyst-accessibility-traits"
+    static let replayMainWindowLaunchArgument =
+        "--surround-ui-replay-main-window"
+    static let scoringReviewLaunchArgument =
+        "--surround-ui-scoring-review"
+    static let boardReadingLaunchArgument =
+        "--surround-ui-read-board"
+    static let boardTextProbeLaunchArgument =
+        "--surround-ui-board-text-probe"
+    static let incomingGameChatLaunchArgument =
+        "--surround-ui-incoming-game-chat"
     static let appStoreScreenshotWidgetProofTokenLaunchArgument =
         "--surround-app-store-screenshot-widget-proof-token"
     static let screenshotWidgetFixtureCleanupLaunchArgument =
@@ -137,6 +150,8 @@ enum SurroundUITestContract {
     /// Caps Home's Appearance popover at this many points, as a short screen
     /// or window does: `--surround-ui-appearance-popover-height 360`.
     static let appearancePopoverHeightLaunchArgument = "--surround-ui-appearance-popover-height"
+    /// Keep the Quick Match fixture’s activity indicators but open New Game from Home.
+    static let quickMatchFromHomeLaunchArgument = "--surround-quick-match-from-home"
     static let holdQuickMatchAcknowledgementsLaunchArgument =
         "--surround-hold-quick-match-acknowledgements"
     static let analysisDisabledLaunchArgument =
@@ -164,7 +179,7 @@ enum SurroundUITestContract {
     /// OGS" (`HeldOutageClock`), so what a journey reads there never depends
     /// on how long its launch and its steps took;
     /// `ConnectionCommand.passUnreachableDelay` passes the wait at once. The
-    /// 2 s rules keep real time. The iOS journeys launch with it.
+    /// 2 s rules keep real time. The iOS and Mac journeys launch with it.
     static let connectionOutageHeldLaunchArgument = "--surround-connection-outage-held"
     static let widgetDeepLinkRoutingLaunchArgument =
         "--surround-widget-deep-link-routing"
@@ -372,6 +387,7 @@ enum SurroundUITestContract {
         case gameStarted = "game-started", gameStartedCorrespondence = "game-started-correspondence"
         case challengeReceived = "challenge-received"
         case unusualChallenge = "unusual-challenge", searching, waiting
+        case hostingRengo = "hosting-rengo"
         case correspondenceYourMove = "correspondence-your-move", nothingLeads = "nothing-leads"
         case several, superchat, rematchOffered = "rematch-offered", rematchBothAsked = "rematch-both-asked"
         case unusualRematch = "unusual-rematch"
@@ -1144,6 +1160,18 @@ enum SurroundUITestContract {
             "messages.row.\(playerID)"
         }
 
+        static func gameMenuOpen(_ gameID: Int) -> String {
+            "game.menu.open.\(gameID)"
+        }
+
+        static func gameMenuWindow(_ gameID: Int) -> String {
+            "game.menu.window.\(gameID)"
+        }
+
+        static func gameMenuBrowser(_ gameID: Int) -> String {
+            "game.menu.browser.\(gameID)"
+        }
+
         static func profileGameMenuEntry(_ gameID: Int, _ playerID: Int) -> String {
             "profile.entry.game-menu.\(gameID).\(playerID)"
         }
@@ -1163,6 +1191,11 @@ enum SurroundUITestContract {
         static func profileRengoMenu(_ challengeID: some CustomStringConvertible, _ playerID: Int) -> String {
             "\(profileRengoMenuPrefix)\(challengeID).\(playerID)"
         }
+
+        // Only one player's menu is open at a time.
+        static let rengoMoveToBlack = "rengo.team.black"
+        static let rengoMoveToWhite = "rengo.team.white"
+        static let rengoUnassign = "rengo.team.unassign"
 
         static func profileMessageToolbarEntry(_ playerID: Int) -> String {
             "profile.entry.message-toolbar.\(playerID)"
@@ -1184,7 +1217,15 @@ enum SurroundUITestContract {
         /// `query="Bamboo" result=none request=no`.
         static let opponentSearchState = "opponent.search.state"
         static let customGameName = "customGame.name"
+        static let customGameRanked = "customGame.ranked"
+        static let customGameAutoColor = "customGame.autoColor"
+        static let customGameColor = "customGame.color"
+        static let rulesStandardKomi = "rules.standardKomi"
+        static let rulesKomi = "rules.komi"
+        static let customGameBoardSize = "customGame.boardSize"
         static let customGameSpeed = "customGame.speed"
+        static let customGameEstimatedSpeed = "customGame.estimatedSpeed"
+        static let timePeriods = "time.periods"
         static let customGameOpponentMode = "customGame.opponent-mode"
         static let customGameOpponent = "customGame.opponent"
 
@@ -1250,6 +1291,7 @@ enum SurroundUITestContract {
         static let screenCustomGame = "screen.customGame"
         static let screenGameOptions = "screen.gameOptions"
         static let screenPreferredSettings = "screen.preferredSettings"
+        static let preferredSettingsDone = "preferredSettings.done"
 
         static func themeOption(_ theme: String) -> String {
             "theme.option.\(theme)"
@@ -1278,6 +1320,8 @@ enum SurroundUITestContract {
         static let themeLapseLine = "theme.lapseLine"
         /// Home's card after a theme in use locked again.
         static let themeLapseCard = "home.themeLapse"
+        static let themeLapseDetails = "home.themeLapse.details"
+        static let themeSavedSelection = "theme.savedSelection"
 
         static func homeGame(_ id: Int) -> String {
             "home.game.\(id)"
@@ -1325,7 +1369,9 @@ enum SurroundUITestContract {
         static let homeNewGame = "home.newGame"
         /// Home's Appearance button.
         static let homeAppearance = "home.appearance"
-        /// The Compact/Large display mode inside Appearance's popover.
+        /// Opens the Mac theme browser directly from Home.
+        static let homeThemes = "home.themes"
+        /// Compact/Large in Appearance, or Boards/List on the Mac.
         static let homeDisplayMode = "home.displayMode"
         static let homeFirstRun = "home.firstRun"
         static let homeSkeleton = "home.skeleton"
@@ -1352,6 +1398,8 @@ enum SurroundUITestContract {
         static let quickMatchSearching = "quickMatch.searching"
         static let quickMatchConnectionReason = "quickMatch.connectionReason"
         static let quickMatchWaitingBanner = "quickMatch.waitingBanner"
+        static let quickMatchWaitingLegend = "quickMatch.legend.waiting"
+        static let quickMatchPopularLegend = "quickMatch.legend.popular"
         static let quickMatchAdvanced = "quickMatch.advanced"
         static let quickMatchClockSystem = "quickMatch.clockSystem"
         static let quickMatchGameCount = "quickMatch.gameCount"
@@ -1692,6 +1740,30 @@ extension SurroundUITestContract {
         guard arguments.contains(activityStateLaunchArgument) else { throw ActivityActionsError.needsActivityState }
         return actions
     }
+
+    static let restoreWindowsLaunchArgument =
+        "--surround-ui-restore-windows"
+
+    /// Only the plain Home fixture can opt into a system quit and relaunch.
+    /// Captures and the single-process replay must start from known windows.
+    static func restoresWindows(in arguments: [String]) -> Bool {
+        guard arguments.contains(launchArgument),
+              arguments.contains(homeStatesLaunchArgument),
+              arguments.contains(restoreWindowsLaunchArgument) else { return false }
+        let incompatible = [
+            replayMainWindowLaunchArgument, catalystDefaultWindowSizeLaunchArgument,
+            screenshotLaunchArgument, compatibilityScreenshotLaunchArgument,
+            screenshotWidgetFixtureCleanupLaunchArgument, appReviewPresentationLaunchArgument,
+            signedOutOfflineLaunchArgument, activityStateLaunchArgument, demoGameLaunchArgument,
+        ]
+        return !incompatible.contains(where: arguments.contains)
+    }
+
+    #if targetEnvironment(macCatalyst)
+    static let restoresOfflineWindows = restoresWindows(in: ProcessInfo.processInfo.arguments)
+    #else
+    static let restoresOfflineWindows = false
+    #endif
 
     /// Starts a plain offline launch signed out, with every window's socket
     /// down (`.reconnecting`), as after the connection is lost: root screens

@@ -14,7 +14,7 @@ final class DemoGameUITests: SurroundJourneyUITestCase {
 
     private func skipUnlessCompactPhone() throws {
         #if targetEnvironment(macCatalyst)
-        throw XCTSkip("Settings opens from the sidebar on Mac.")
+        throw XCTSkip("Settings has its own window on Mac.")
         #else
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone,
                       "Settings opens from the avatar menu on the compact iPhone layout.")

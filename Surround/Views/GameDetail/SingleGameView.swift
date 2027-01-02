@@ -8,6 +8,38 @@
 import SwiftUI
 import Combine
 
+#if targetEnvironment(macCatalyst)
+private struct MacGamePanelHeading: ViewModifier {
+    let title: LocalizedStringKey
+    let panel: MacGamePanelMove.Panel
+    var side = true
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if side {
+            titled(content)
+        } else {
+            content
+        }
+    }
+
+    private func titled(_ content: Content) -> some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 36)
+                .modifier(MacGamePanelHandle(panel: panel))
+            Divider()
+            content
+        }
+        .background(GameDetailAppearance.panel)
+    }
+}
+#endif
+
 struct SingleGameView: View {
     var compact: Bool
     @ObservedObject var game: Game
@@ -25,6 +57,7 @@ struct SingleGameView: View {
     @ObservedObject var connection = ConnectionStatusSource.neverOffline
     /// A remembered Chat panel opens once Game Detail has measured its width.
     var restoresChatPanel = false
+    var macArrangement: MacGameArrangement = .chatRight
 
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -39,6 +72,12 @@ struct SingleGameView: View {
     @ScaledMetric(relativeTo: .body) private var clockScale: CGFloat = 1
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.appReviewCoordinator) private var appReviewCoordinator
+    @Environment(\.gameToolbarActions) private var toolbarActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.initialWindowStudy) private var initialWindowStudy
+    @Environment(\.attachedGameWindows) private var attachedGameWindows
+    @Environment(\.openWindow) private var openWindow
     @State private var isVisibleForAppReview = false
     @State private var reviewObservationOwnerID = UUID()
     @State private var observedReviewGameID: Int?
@@ -51,11 +90,23 @@ struct SingleGameView: View {
     #endif
     @State var pendingMove: Move? = nil
     @State var pendingPosition: BoardPosition? = nil
+    @State private var editOwner = UUID()
+    @StateObject private var editLifetime = ViewLifetime()
+
+    private var gameEdit: StackRouter.GameEdit? {
+        guard WindowCommandHost.isSupported,
+              pendingMove != nil || analysisEntry != nil || currentGameVariationShareDraft.wrappedValue != nil
+                || windowStudy.hasEdits(in: game.moveTree),
+              let route = owningStackRoute, let page = stackRouter.pages[route],
+              page.game?.ID == game.ID else { return nil }
+        return .init(ticket: page.ticket, kind: pendingMove != nil ? .stone : .study)
+    }
+
     @State var stoneRemovalSelectedPoints = Set<[Int]>()
     @State var stoneRemovalOption = StoneRemovalOption.toggleGroup
     var attachedKeyboardVisible = false
     var keyboardOverlap: CGFloat = 0
-    @State private var messageComposerHeight: CGFloat = 50
+    @State private var messageComposerHeight = GameChatMetrics.minimumComposerHeight
     @State private var variationComposerHeight: CGFloat = 188
     #if DEBUG && MAIN_APP
     /// Every size the conversation laid out at since it appeared, for UI tests.
@@ -77,17 +128,20 @@ struct SingleGameView: View {
     var showsCompactChatBoard: Binding<Bool> = .constant(true)
     var variationShareDraft: Binding<VariationShareDraft?> = .constant(nil)
     var selectedChatChannel: Binding<OGSChatSendChannel> = .constant(.main)
-    @Setting(.showsBoardCoordinates) var showsBoardCoordinates: Bool
-    @Setting(.soundOnStonePlacement) var soundOnStonePlacement: Bool
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(SettingKey<Bool>.showsBoardCoordinates.name, store: userDefaults)
+    private var showsBoardCoordinates = SettingKey<Bool>.showsBoardCoordinates.defaultValue
+    @AppStorage(.soundOnStonePlacement) var soundOnStonePlacement: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
 
     @State private var selectedChatItem: ChatLogSelection?
+    @State private var hoveredChatItem: ChatLogSelection?
     
     @State var analyticsPosition: BoardPosition?
     
     @State var analyticsPendingMove: Move? = nil
     @State var analyticsPendingPosition: BoardPosition? = nil
     @State private var analyzeBoardTool = AnalyzeBoardTool.moves
+    @State private var analysisEntry: AnalysisCoordinateRequest?
     @State private var analyzeMarkupsByPosition =
         [ObjectIdentifier: BoardMarkups]()
     
@@ -143,11 +197,13 @@ struct SingleGameView: View {
         Binding(
             get: { selectedChatItem },
             set: { newSelection in
+                hoveredChatItem = nil
                 selectedChatItem = newSelection
                 if newSelection != nil {
                     interaction.beginChatPreview()
                     if newSelection?.preview.position != nil {
                         showsCompactChatBoard.wrappedValue = true
+                        if interaction.isAnalyzing { analysisEstimate.clear() }
                         // One thing at a time: a variation or a move on the
                         // board ends an estimate of the game's position, one
                         // that is still on its way too.
@@ -162,12 +218,13 @@ struct SingleGameView: View {
         Binding(
             get: { stoneRemovalSelectedPoints },
             set: { points in
-                guard !gameControlState.blocksGameActions else { return }
+                guard !blocksLiveGameActions else { return }
                 stoneRemovalSelectedPoints = points
                 // A board commit is an action even when the same group remains
                 // selected after an unconfirmed request and explicit refresh.
+                let selection = $stoneRemovalSelectedPoints
                 gameControlState.toggleRemovedStones(points, game: game, using: ogs) {
-                    stoneRemovalSelectedPoints.removeAll()
+                    selection.wrappedValue.removeAll()
                 }
             }
         )
@@ -194,7 +251,7 @@ struct SingleGameView: View {
     private var analysisPositionSelection: Binding<BoardPosition?> {
         Binding(get: { analyticsPosition }, set: { position in
             interaction.setAnalyzing(true)
-            selectedChatItem = nil
+            clearChatPreview()
             analyticsPosition = position
         })
     }
@@ -202,6 +259,7 @@ struct SingleGameView: View {
     private var analysisToolSelection: Binding<AnalyzeBoardTool> {
         Binding(get: { analyzeBoardTool }, set: { tool in
             interaction.setAnalyzing(true)
+            clearChatPreview()
             analyzeBoardTool = tool
         })
     }
@@ -227,16 +285,18 @@ struct SingleGameView: View {
         )
     }
 
-    private func pruneAnalyzeMarkups() {
-        let registeredPositions = Set(game.moveTree.indexByBoardPosition.keys)
-        let retainedMarkups = analyzeMarkupsByPosition.filter {
-            registeredPositions.contains($0.key)
+    private func reconcileStudy() {
+        let retained = windowStudy.reconciled(in: game.moveTree, live: game.currentPosition)
+        if retained.markups.count != analyzeMarkupsByPosition.count { analyzeMarkupsByPosition = retained.markups }
+        if retained.preferred.count != preferredNextPositionByPosition.count {
+            preferredNextPositionByPosition = retained.preferred
         }
-        if retainedMarkups.count != analyzeMarkupsByPosition.count {
-            analyzeMarkupsByPosition = retainedMarkups
+        if retained.position !== analyticsPosition {
+            analyticsPendingMove = nil
+            analyticsPendingPosition = nil
+            analyticsPosition = retained.position
         }
     }
-
     private var reviewGamePhase: AppReviewGamePhase? {
         AppReviewGameActivity.phase(
             game.gamePhase,
@@ -283,22 +343,48 @@ struct SingleGameView: View {
         !zenMode && interaction.isAnalyzing
     }
 
+    private func clearChatPreview() {
+        hoveredChatItem = nil
+        selectedChatItem = nil
+    }
+
+    private var hasBoardEdits: Bool {
+        // A scoring tap sends immediately. Any retained points are for
+        // an explicit retry. The scoring session blocks actions until
+        // the request or its refresh settles.
+        pendingMove != nil || analyticsPendingMove != nil
+    }
+
+    /// Passing over Chat must not cover a staged stone or take its Escape
+    /// and Submit commands away. Clicking to pin a message is still explicit.
+    private var allowsChatHover: Bool {
+        showsChatPanel && isChatRouteActive && !hasBoardEdits && !blocksLiveGameActions
+            && !analysisEstimate.isActive && game.currentPosition.estimatedScores == nil
+            && gameControlState.confirmation == nil && gameControlState.coordinateRequest == nil && analysisEntry == nil
+    }
+
+    private var displayedChatItem: ChatLogSelection? {
+        guard !zenMode else { return nil }
+        if let hoveredChatItem, allowsChatHover { return hoveredChatItem }
+        return selectedChatItem
+    }
+
     private var showsChatPreview: Bool {
-        !zenMode && selectedChatItem?.preview.position != nil
+        displayedChatItem?.preview.position != nil
     }
 
     /// What the chip in the main action's place says while a chat variation
     /// or move is on the board.
     private var chatPreviewShowing: GameBoardShowing? {
         guard showsChatPreview else { return nil }
-        if case let .move(number) = selectedChatItem?.target {
+        if case let .move(number) = displayedChatItem?.target {
             return .chatMove(number)
         }
         return .chatVariation
     }
 
     var boardView: some View {
-        let selectedChatPreview = zenMode ? nil : selectedChatItem?.preview
+        let selectedChatPreview = displayedChatItem?.preview
         return ZStack {
             if let selectedChatPosition = selectedChatPreview?.position {
                 BoardView(
@@ -324,35 +410,33 @@ struct SingleGameView: View {
                     playable: game.analysisAvailable && !analysisEstimate.isActive,
                     newMove: $analyticsPendingMove,
                     newPosition: $analyticsPendingPosition,
-                    allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
+                    placementRule: game.placementRule(from: analyticsPosition),
                     surfaceIsInScene: theme.usesSceneBoardSurface,
+                    highlightCoordinates: selectedChatPreview?.coordinates ?? [],
                     boardTool: analysisToolSelection,
                     markups: analyzeMarkupsBinding(for: analyticsPosition),
                     showsEstimate: estimateBoard != nil
                 )
-                .onChange(of: analyticsPendingMove) { _, newMove in
-                    if let newMove = newMove {
-                        interaction.setAnalyzing(true)
-                        if let newPosition = try? game.makeMove(move: newMove, fromAnalyticsPosition: analyticsPosition) {
-                            self.analyticsPosition = newPosition
-                            analyticsPendingMove = nil
-                            analyticsPendingPosition = nil
-                            // Analysis moves stay silent; the stone still
-                            // lands with the commit's impact.
-                            SystemMoveCommitHaptics.shared.playCommit()
-                        }
+                .onChange(of: analyticsPendingMove) { _, move in
+                    guard let move else { return }
+                    guard let next = try? game.makeMove(move: move, fromAnalyticsPosition: analyticsPosition) else {
+                        analyticsPendingMove = nil
+                        analyticsPendingPosition = nil
+                        return
                     }
+                    selectAnalysisMove(next)
                 }
             } else {
                 BoardView(
                     boardPosition: game.currentPosition,
                     showsCoordinate: showsBoardCoordinates,
-                    playable: game.isUserTurn && !gameControlState.blocksGameActions && ogs.socketStatus == .connected,
-                    stoneRemovable: game.isUserPlaying && game.gamePhase == .stoneRemoval && !gameControlState.blocksGameActions && ogs.socketStatus == .connected,
+                    playable: game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
+                        && !blocksLiveGameActions && ogs.socketStatus == .connected,
+                    stoneRemovable: game.isUserPlaying && game.gamePhase == .stoneRemoval && !blocksLiveGameActions && ogs.socketStatus == .connected,
                     stoneRemovalOption: stoneRemovalOption,
                     newMove: $pendingMove,
                     newPosition: $pendingPosition,
-                    allowsSelfCapture: game.gameData?.allowSelfCapture ?? false,
+                    placementRule: game.placementRule(from: game.currentPosition),
                     stoneRemovalSelectedPoints: stoneRemovalSelection,
                     surfaceIsInScene: theme.usesSceneBoardSurface,
                     highlightCoordinates: selectedChatPreview?.coordinates ?? [],
@@ -360,36 +444,91 @@ struct SingleGameView: View {
                 )
             }
             if game.gameData == nil {
-                Color(UIColor.systemBackground).opacity(0.65)
+                Color(UIColor.systemBackground).opacity(reduceTransparency ? 1 : 0.65)
                 ProgressView("Loading game…")
             }
-            #if DEBUG && MAIN_APP
-            if SurroundUITestContract.isEnabled {
-                // Canvas does not otherwise expose a stable element to XCTest.
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "Go board"))
-                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameBoard)
-                    .accessibilityValue(
-                        Text(verbatim: boardUITestAccessibilityValue)
-                    )
-                    // The board's window frame at each size, in the hosts' log.
-                    .background {
-                        if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker() }
-                    }
-            }
-            #endif
+            boardReading
+                .background {
+                    #if DEBUG && MAIN_APP
+                    if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker() }
+                    #endif
+                }
         }
         // Only the primary board anchors board-aligned garden or summit art. A detailed
         // variation thumbnail in chat must not reposition the scene when it hides.
         .transformEnvironment(\.excludesBoardsFromSceneShadows) { $0 = $0 || theme == .summitMist || theme == .dahliaNursery || theme == .festivalDeck }
     }
 
+    // An editor for a local variation never occupies the live game's
+    // coordinate request, pending stone or submission state.
+    private var editableAnalysisPosition: BoardPosition? {
+        guard WindowCommandHost.isSupported, showsAnalysisPanel, isChatRouteActive,
+              !showsChatPreview, !analysisEstimate.isActive,
+              game.analysisAvailable, game.gameData != nil, ogs.superchatCover == nil,
+              !hasBoardEdits, !blocksLiveGameActions, !conditionalMoveRequest.isBusy,
+              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
+              gameControlState.coordinateRequest == nil, let analyticsPosition,
+              game.moveTree.contains(analyticsPosition) else { return nil }
+        return analyticsPosition
+    }
+
+    private var analysisTools: AnalysisBoardTools {
+        AnalysisBoardTools(tool: analyzeBoardTool, markups: analyticsPosition.map { analyzeMarkups(for: $0) } ?? [:])
+    }
+
+    private var enterAnalysisCoordinate: (() -> Void)? {
+        guard analysisEntry == nil, let selected = editableAnalysisPosition else { return nil }
+        let account = ogs.user?.id
+        return {
+            guard analysisEntry == nil, selected === editableAnalysisPosition, account == ogs.user?.id else { return }
+            analysisEntry = AnalysisCoordinateRequest(game: game, account: account, selected: selected,
+                                                      tools: analysisTools)
+        }
+    }
+
+    private var analysisEntryApplies: Bool {
+        analysisEntry?.matches(game, account: ogs.user?.id, selected: editableAnalysisPosition,
+                               tools: analysisTools) ?? true
+    }
+
+    private func selectAnalysisMove(_ position: BoardPosition) {
+        interaction.setAnalyzing(true)
+        analyticsPosition = position
+        analyticsPendingMove = nil
+        analyticsPendingPosition = nil
+        // Local moves are silent, with the same impact for a click or Return.
+        SystemMoveCommitHaptics.shared.playCommit()
+    }
+
+    private var boardReading: BoardReading {
+        let chat = displayedChatItem?.preview
+        let preview = chat?.position ?? (showsAnalysisPanel ? analyticsPosition : nil)
+        let marks = chat?.position != nil ? chat?.variation?.markups : (showsAnalysisPanel ? analysisTools.markups : nil)
+        let controls = gameActions.playControls(using: ogs, review: appReviewCoordinator)
+        var enter = enterAnalysisCoordinate
+        if WindowCommandHost.isSupported, preview == nil, controls.availability.actions.contains(.enterCoordinate) {
+            enter = { controls.perform(.enterCoordinate) }
+        }
+        return BoardReading(position: preview ?? pendingPosition ?? game.currentPosition,
+                            pending: preview == nil ? pendingMove : nil, showsPreview: preview != nil,
+                            testValue: testBoardValue,
+                            enterCoordinate: enter,
+                            scoring: preview == nil && game.gamePhase == .stoneRemoval, markups: marks ?? [:])
+    }
+
+    private var testBoardValue: String? {
+        #if DEBUG && MAIN_APP
+        if SurroundUITestContract.isEnabled,
+           !ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.boardReadingLaunchArgument) {
+            return boardUITestAccessibilityValue
+        }
+        #endif
+        return nil
+    }
+
     #if DEBUG && MAIN_APP
     private var boardUITestAccessibilityValue: String {
-        if !zenMode, let preview = selectedChatItem?.preview,
+        if let preview = displayedChatItem?.preview,
            let position = preview.position {
             return boardUITestAccessibilityValue(
                 position: position,
@@ -451,11 +590,31 @@ struct SingleGameView: View {
     private func showConditionalVariation(
         _ branch: ConditionalMoveBranch
     ) {
-        selectedChatItem = nil
+        clearChatPreview()
         analyticsPosition = branch.position
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             zenMode = false
             displayedPanel = .analyze
+        }
+    }
+
+    private var openChatVariation: ((OGSChatLine) -> Void)? {
+        guard Self.isCatalyst || UIDevice.current.userInterfaceIdiom == .pad,
+              game.analysisAvailable else { return nil }
+        return { line in
+            guard isChatRouteActive, showsChatPanel, let variation = line.variation,
+                  let position = game.openChatVariationInAnalysis(line) else { return }
+            chatSession.dismissInput()
+            resetAnalyzeBoardTool()
+            analysisEstimate.clear()
+            gameControlState.endOwnEstimate(of: game)
+            // Keep the reader's existing annotations when a line is shared
+            // again. Bring in marks on any points they haven't edited.
+            if !variation.markups.isEmpty {
+                analyzeMarkupsByPosition[ObjectIdentifier(position), default: [:]]
+                    .merge(variation.markups) { existing, _ in existing }
+            }
+            analysisPositionSelection.wrappedValue = position
         }
     }
 
@@ -507,7 +666,7 @@ struct SingleGameView: View {
 
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
-        selectedChatItem = nil
+        clearChatPreview()
         variationShareDraft.wrappedValue = VariationShareDraft(
             gameID: game.ID,
             variation: variation
@@ -518,7 +677,7 @@ struct SingleGameView: View {
             focusRequestID: variationShareDraft.wrappedValue?.focusRequestID
         )
         #endif
-        withAnimation {
+        withAnimation(reduceMotion ? nil : .default) {
             showsCompactChatBoard.wrappedValue = false
             interaction.beginChatInteraction()
         }
@@ -568,6 +727,7 @@ struct SingleGameView: View {
         }
         analyticsPendingMove = nil
         analyticsPendingPosition = nil
+        clearChatPreview()
         analysisEstimate.estimate(analyticsPosition, on: game.computeQueue)
     }
 
@@ -601,7 +761,8 @@ struct SingleGameView: View {
             currentPosition: game.currentPosition,
             estimate: analysisEstimateChip,
             estimateScore: estimateSelectedPosition,
-            clearEstimate: { analysisEstimate.clear() }
+            clearEstimate: { analysisEstimate.clear() },
+            enterCoordinate: enterAnalysisCoordinate
         )
     }
 
@@ -745,8 +906,8 @@ struct SingleGameView: View {
                 }
                 return
             }
-            pruneAnalyzeMarkups()
             analyticsPosition = destination
+            reconcileStudy()
         } else if game.moveTree.contains(parentPosition) {
             analyticsPosition = parentPosition
         }
@@ -788,7 +949,7 @@ struct SingleGameView: View {
     /// keeps: never from what a layout drew.
     private var connectionPlacement: GameConnectionPlacement {
         GameConnectionPlacement(GameConnectionPlacement.Input(
-            game: game, blocksActions: gameControlState.blocksGameActions, panel: interaction.panel,
+            game: game, blocksActions: blocksLiveGameActions, panel: interaction.panel,
             restoresChatPanel: restoresChatPanel, showsChatPreview: showsChatPreview,
             isVerticalToolbar: isVerticalToolbar, isZen: zenMode, isCatalyst: Self.isCatalyst
         ))
@@ -802,10 +963,13 @@ struct SingleGameView: View {
         )
     }
 
+    private var usesMacLayout: Bool { Self.isCatalyst && !compact }
+
     private func actionRow(horizontal: Bool = true, columnRow: Bool = false, wrapsMainAction: Bool = false,
                            alignsControlsToBottom: Bool = false, alignsControlsToLeading: Bool = false,
                            alignsMoreToTrailing: Bool = false) -> GameControlRow {
         GameControlRow(game: game, state: gameControlState,
+                       usesMacLayout: usesMacLayout,
                        horizontal: horizontal, columnRow: columnRow, wrapsMainAction: wrapsMainAction,
                        alignsControlsToBottom: alignsControlsToBottom,
                        alignsControlsToLeading: alignsControlsToLeading,
@@ -816,12 +980,74 @@ struct SingleGameView: View {
                        connectionWords: connection.status.gameActionWords(hasConnected: connection.hasConnected,
                                                                           socket: ogs.socketStatus),
                        chatPreview: chatPreviewShowing,
-                       endChatPreview: { selectedChatItem = nil })
+                       endChatPreview: clearChatPreview,
+                       previewOnly: showsAnalysisPanel, windowActions: windowActions)
     }
 
 
     private var gameActions: GameControlRow {
         actionRow()
+    }
+
+    private var blocksLiveGameActions: Bool {
+        gameControlState.blocksGameActions || ogs.hasPendingMove(in: game)
+    }
+
+    private var canLeavePage: Bool {
+        !hasBoardEdits
+            && !chatSession.hasUnsentDraft && !chatSession.isSending && variationShareDraft.wrappedValue == nil
+            && !blocksLiveGameActions && !conditionalMoveRequest.isBusy
+            && gameControlState.confirmation == nil && gameControlState.rematchPresentation == nil
+            && gameControlState.coordinateRequest == nil && analysisEntry == nil
+    }
+
+    private var windowStudy: GameWindowStudy {
+        GameWindowStudy(position: analyticsPosition, preferred: preferredNextPositionByPosition,
+                        markups: analyzeMarkupsByPosition)
+    }
+
+    private var windowMode: GameWindowMode {
+        GameWindowMode(chat: interaction.isChatVisible, analysis: interaction.isAnalyzing, zen: zenMode)
+    }
+
+    private var windowActions: GameWindowActions? {
+        guard AppWindowCoordinator.supportsGameWindows, navigation.gameWindow == nil,
+              let id = game.ogsID, id > 0 else { return nil }
+        let finish = navigation.moveCompletion(for: game, on: stackRouter, route: owningStackRoute)
+        let canMove = !attachedGameWindows.values.contains(.game(id)) && finish != nil && canLeavePage
+        return GameWindowActions(canMove: canMove) { move in
+            guard isVisibleForAppReview, isChatRouteActive, ogs.superchatCover == nil,
+                  !move || (canMove && canLeavePage) else { return }
+            let mode = windowMode, study = windowStudy
+            guard let request = GameWindowRequest(game: game, mode: mode, study: study, accountID: ogs.user?.id,
+                                                  finish: {
+                // Another click or markup while UIKit creates the scene
+                // belongs to the source. Leave that page open too.
+                if move && canLeavePage && windowStudy == study && windowMode == mode { finish?() }
+            }) else { return }
+            AppWindowCoordinator.shared.show(request, using: openWindow)
+        }
+    }
+
+    private var commandTarget: GameCommandTarget? {
+        guard let toolbarActions, isChatRouteActive, isVisibleForAppReview,
+              gameControlState.confirmation == nil, gameControlState.rematchPresentation == nil,
+              gameControlState.coordinateRequest == nil, analysisEntry == nil else { return nil }
+        let analysis = showsAnalysisPanel && !showsChatPreview ? AnalysisNavigation(
+            moveTree: game.moveTree, selectedPosition: analysisPositionSelection,
+            preferredNextPositionByPosition: $preferredNextPositionByPosition,
+            currentPosition: game.currentPosition
+        ) : nil
+        return GameCommandTarget(
+            nav: navigation, controls: gameActions.playControls(using: ogs, review: appReviewCoordinator),
+            toolbar: toolbarActions, session: chatSession, analysis: analysis,
+            enterAnalysisCoordinate: enterAnalysisCoordinate,
+            setCoordinates: { showsBoardCoordinates = $0 },
+            estimateAnalysis: estimateSelectedPosition,
+            isVisible: { isVisibleForAppReview && isChatRouteActive && analysisEntry == nil },
+            windowActions: windowActions,
+            coordinates: showsBoardCoordinates
+        )
     }
 
     private var recoveryHeight: CGFloat {
@@ -855,7 +1081,7 @@ struct SingleGameView: View {
         // also take the stack's 10 pt spacing, which your name needs (iPhone
         // 15 Pro: "Submit move" left it 105 of its 110 pt).
         return layout {
-            if !showsAnalysisPanel {
+            if !showsAnalysisPanel || showsChatPreview {
                 actionRow(horizontal: !plan.verticalActions || plan.horizontalActionsInColumn,
                           columnRow: plan.columnActionRow,
                           wrapsMainAction: plan.wrapsMainAction,
@@ -864,6 +1090,14 @@ struct SingleGameView: View {
                           alignsMoreToTrailing: plan.trailsMoreInColumn)
                     .layoutPriority(stacksCorner ? 1 : 0)
             }
+            #if targetEnvironment(macCatalyst)
+            if !compact && !zenMode {
+                // In Analysis the preview stands alone. Give its label the
+                // space left by the player name before expanding the gap.
+                Spacer(minLength: 0)
+                    .layoutPriority(showsAnalysisPanel && showsChatPreview && !stacksCorner ? -1 : 0)
+            }
+            #endif
             if !plan.hidesActionIdentity {
                 GameDetailPlayerIdentity(game: game, color: topLeftPlayerColor.opponentColor(),
                                          vertical: stacksCorner && plan.verticalOpponentIdentity,
@@ -873,7 +1107,8 @@ struct SingleGameView: View {
                                          columnPadding: columnStyle.padding,
                                          compactColumn: plan.compactColumnIdentity,
                                          columnSecondLine: columnChipSecondLine(plan),
-                                         wrapsName: plan.wrapsColumnNames)
+                                         wrapsName: plan.wrapsColumnNames,
+                                         showsCaptures: Self.isCatalyst && plan.clocksInHeader)
                     .frame(maxWidth: stacksCorner ? .infinity : nil,
                            alignment: stacksCorner && !plan.compactColumnIdentity ? .leading : .trailing)
                     .layoutPriority(stacksCorner ? 0 : 1)
@@ -896,12 +1131,18 @@ struct SingleGameView: View {
     // the field is tapped. Sharing a variation still requests focus itself.
     private var conversationPanel: some View {
         ChatLog(game: game, session: chatSession, page: chatPage, selection: chatSelection,
+                pointerPreview: Binding(get: { hoveredChatItem }, set: { item in
+                    // Recheck after the hover delay. A blocked preview must
+                    // not spring up when the player clears the stone.
+                    hoveredChatItem = allowsChatHover ? item : nil
+                }),
                 selectedChannel: selectedChatChannel,
                 variationShareDraft: currentGameVariationShareDraft,
                 showsComposer: false,
                 onInteraction: chatInteractionOccurred,
                 onVariationShared: finishVariationSharing,
-                onCancelVariationSharing: cancelVariationSharing)
+                onCancelVariationSharing: cancelVariationSharing,
+                openInAnalysis: openChatVariation)
             .background(GameDetailAppearance.panel)
             #if DEBUG && MAIN_APP
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -929,10 +1170,10 @@ struct SingleGameView: View {
                      onVariationShared: finishVariationSharing,
                      onCancelVariationSharing: cancelVariationSharing)
             .id(chatSession.composerPresentationID)
-            .frame(minHeight: 50)
+            .frame(minHeight: GameChatMetrics.minimumComposerHeight)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
-                let height = max(50, height)
+                let height = max(GameChatMetrics.minimumComposerHeight, height)
                 if currentGameVariationShareDraft.wrappedValue == nil {
                     if messageComposerHeight != height { messageComposerHeight = height }
                 } else if variationComposerHeight != height {
@@ -947,8 +1188,43 @@ struct SingleGameView: View {
     private func analysisPanel(plan: GameDetailLayoutPlan) -> some View {
         AnalyzeTreeView(game: game, selectedPosition: analysisPositionSelection,
                         vertical: plan.verticalAnalysisTree)
+            #if targetEnvironment(macCatalyst)
+            .id(plan.verticalAnalysisTree)
+            .modifier(MacGamePanelHeading(title: game.analysisAvailable ? "Analysis" : "Playback",
+                                          panel: .analysis, side: plan.verticalAnalysisTree))
+            #else
             .background(GameDetailAppearance.panel, in: RoundedRectangle(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            #endif
+    }
+
+    @ViewBuilder private func analysisTools(plan: GameDetailLayoutPlan) -> some View {
+        #if targetEnvironment(macCatalyst)
+        if usesMacLayout && !plan.verticalAnalysisTree {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(game.analysisAvailable ? "Analysis" : "Playback")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    if let position = analyticsPosition {
+                        Text("Move \(position.lastMoveNumber)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(theme.detailSecondaryForeground)
+                    }
+                }
+                .padding(.horizontal, GameChatMetrics.horizontalInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .modifier(MacGamePanelHandle(panel: .analysis))
+                analyzeControlBar(verticalTree: false)
+            }
+            .background(GameDetailAppearance.panel)
+            .overlay(alignment: .trailing) { Divider() }
+        } else {
+            analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+        }
+        #else
+        analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+        #endif
     }
 
     /// The display's fold across the game's content, divided or not (Book and
@@ -992,7 +1268,8 @@ struct SingleGameView: View {
     private func layoutPlan(in geometry: GeometryProxy, columnStyle: ColumnIdentityStyle) -> GameDetailLayoutPlan {
         let actionMetrics = GameControlRowMetrics(dynamicTypeSize: dynamicTypeSize, locale: locale,
                                                  phase: game.gamePhase,
-                                                 relabelsOffline: connectionPlacement.action == .relabelled)
+                                                 relabelsOffline: connectionPlacement.action == .relabelled,
+                                                 usesMacLayout: usesMacLayout)
         // v149: the Duo Closed landscape column's detail lines, measured for
         // the values the cards show (the disconnect snapshot while offline).
         let connected = ogs.socketStatus == .connected
@@ -1037,7 +1314,8 @@ struct SingleGameView: View {
                 dynamicTypeSize: dynamicTypeSize, secondLine: false),
             columnDetail: columnDetail(fullCards: true), compactColumnDetail: columnDetail(fullCards: false),
             chromeBandTop: chromeBandTop, boardDepth: boardDepthPlacement,
-            alignsPlayerChipsToGrid: theme == .reefLight)
+            alignsPlayerChipsToGrid: theme == .reefLight,
+            usesMacLayout: usesMacLayout, macArrangement: macArrangement)
         if let top = festivalViewport?.top, top != 0 {
             plan.frames = plan.frames.mapValues { $0.isEmpty ? .zero : $0.offsetBy(dx: 0, dy: top) }
         }
@@ -1102,7 +1380,7 @@ struct SingleGameView: View {
                                     showsCurrentPlayerOnly: plan.showsCurrentPlayerClockOnly,
                                     fullCardScale: plan.fullClockScale,
                                     showsRoleNames: plan.hidesIdentity && !zenMode && dynamicTypeSize.isAccessibilitySize,
-                                    blocksGameActions: gameControlState.blocksGameActions,
+                                    blocksGameActions: blocksLiveGameActions,
                                     showsStatus: true, connection: clockConnection)
                     .gameDetailSlot(.clocks, plan: plan)
                 recoveryBanner
@@ -1115,7 +1393,8 @@ struct SingleGameView: View {
                                              columnPadding: columnStyle.padding,
                                              compactColumn: plan.compactColumnIdentity,
                                              columnSecondLine: columnChipSecondLine(plan),
-                                             wrapsName: plan.wrapsColumnNames)
+                                             wrapsName: plan.wrapsColumnNames,
+                                             showsCaptures: Self.isCatalyst && plan.clocksInHeader)
                         .sceneControlReservation(theme.usesSceneControlReservations && !plan[.opponent].isEmpty)
                         .layoutPriority(1)
                 }
@@ -1131,7 +1410,7 @@ struct SingleGameView: View {
                 }
                 GameDetailPanelSlot(slot: .analysisControls, plan: plan, isShown: showsAnalysisPanel,
                                     transition: analysisTransition, leavesAtOnce: zenMode) {
-                    analyzeControlBar(verticalTree: plan.verticalAnalysisTree)
+                    analysisTools(plan: plan)
                         .modifier(SummitMistAtmosphereExclusion())
                 }
                 // On Book the scroll view fills the pane, but a short card
@@ -1141,7 +1420,12 @@ struct SingleGameView: View {
                     .gameDetailSlot(.information, plan: plan)
                 GameDetailPanelSlot(slot: .chat, plan: plan, isShown: showsChatPanel,
                                     transition: chatTransition, leavesAtOnce: zenMode) {
-                    conversationPanel.clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                    conversationPanel
+                        #if targetEnvironment(macCatalyst)
+                        .modifier(MacGamePanelHeading(title: "Chat", panel: .chat))
+                        #else
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                        #endif
                         .modifier(SummitMistAtmosphereExclusion())
                 }
                 GameDetailPanelSlot(slot: .composer, plan: plan, isShown: showsChatPanel && ogs.user != nil,
@@ -1162,6 +1446,10 @@ struct SingleGameView: View {
                         value: plan.clocksInHeader && plan.showsCurrentPlayerClockOnly)
             .preference(key: GameDetailOpponentHeaderPreferenceKey.self,
                         value: plan.hidesOpponentIdentity)
+            #if targetEnvironment(macCatalyst)
+            .modifier(MacGamePanelArea(game: ObjectIdentifier(game), size: geometry.size))
+            .preference(key: MacStagedStoneKey.self, value: pendingMove != nil)
+            #endif
             #if DEBUG && MAIN_APP
             .overlay(alignment: .topLeading) {
                 if SurroundUITestContract.isEnabled {
@@ -1169,13 +1457,13 @@ struct SingleGameView: View {
                         Color.clear.frame(width: 1, height: 1)
                             .allowsHitTesting(false)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Game layout geometry")
+                            .accessibilityLabel(Text(verbatim: "Game layout geometry"))
                             .accessibilityIdentifier("game.layout.geometry")
                             .accessibilityValue(Text(verbatim: layoutDiagnostic(in: geometry, plan: plan)))
                         Color.clear.frame(width: 1, height: 1)
                             .allowsHitTesting(false)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Chat panel layout sizes")
+                            .accessibilityLabel(Text(verbatim: "Chat panel layout sizes"))
                             .accessibilityIdentifier("game.chat.layoutSizes")
                             .accessibilityValue(Text(verbatim: chatPanelLayoutSizes.joined(separator: ";")))
                         // The shared model clock, which keeps ticking locally
@@ -1183,7 +1471,7 @@ struct SingleGameView: View {
                         Color.clear.frame(width: 1, height: 1)
                             .allowsHitTesting(false)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Clock model")
+                            .accessibilityLabel(Text(verbatim: "Clock model"))
                             .accessibilityIdentifier("game.clock.model")
                             .accessibilityValue(Text(verbatim: clockModelDiagnostic))
                     }
@@ -1225,11 +1513,32 @@ struct SingleGameView: View {
 
     private var presentedGameContent: some View {
         gameContent
+        .modifier(GameCommandFocus(target: commandTarget, moveTree: game.moveTree))
+        .sheet(item: $analysisEntry) { request in
+            BoardCoordinateEntry(request: request.board) { coordinate in
+                guard analysisEntry?.id == request.id, analysisEntryApplies else { return }
+                if request.board.editsMarks {
+                    guard let marks = request.board.updatedMarks(coordinate) else { return }
+                    analysisEntry = nil
+                    analyzeMarkupsBinding(for: request.board.position).wrappedValue = marks
+                } else if let next = request.add(coordinate, in: game, account: ogs.user?.id,
+                                                  selected: editableAnalysisPosition, tools: analysisTools) {
+                    analysisEntry = nil
+                    selectAnalysisMove(next)
+                }
+            }
+        }
+        .onChange(of: analysisEntryApplies) { _, applies in
+            if !applies { analysisEntry = nil }
+        }
         .modifier(GameControlPresentation(
             state: gameControlState,
             game: game,
             pendingMove: $pendingMove,
-            pendingPosition: $pendingPosition
+            pendingPosition: $pendingPosition,
+            showsLivePosition: isChatRouteActive && !showsAnalysisPanel && !showsChatPreview,
+            stoneRemovalOption: stoneRemovalOption,
+            stoneRemovalSelection: stoneRemovalSelection
         ))
         .onChange(of: isChatRouteActive) { _, _ in tellChatWhetherItShows() }
         #if SURROUND_ANIMATION_DIAGNOSTICS
@@ -1248,6 +1557,16 @@ struct SingleGameView: View {
 
     private var observedGameContent: some View {
         presentedGameContent
+        .onChange(of: gameEdit, initial: true) { _, edit in
+            guard edit != nil || editLifetime.release != nil else { return }
+            stackRouter.reportGameEdit(edit, owner: editOwner)
+            if editLifetime.release == nil {
+                let stack = stackRouter, owner = editOwner
+                editLifetime.release = { [weak stack] in
+                    stack?.reportGameEdit(nil, owner: owner)
+                }
+            }
+        }
         .onReceive(game.$currentPosition) { [game] newPosition in
             // Snapshots and undo change the board without a move.
             stoneSoundPlayer.boardChanged(to: newPosition)
@@ -1273,8 +1592,17 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             isVisibleForAppReview = true
             stoneSoundPlayer.prepare(theme: theme, enabled: soundOnStonePlacement)
+            if let incoming = initialWindowStudy.wrappedValue {
+                let study = incoming.reconciled(in: game.moveTree, live: game.currentPosition)
+                analyticsPosition = study.position
+                preferredNextPositionByPosition = study.preferred
+                analyzeMarkupsByPosition = study.markups
+                initialWindowStudy.wrappedValue = nil
+            } else {
+                reconcileStudy()
+            }
             #if DEBUG && MAIN_APP
-            if !hasAppliedUITestScene {
+            if !hasAppliedUITestScene, navigation.gameWindow == nil {
                 hasAppliedUITestScene = true
                 OGSService.beginPreviewOpening(game, pendingMove: $pendingMove,
                                                pendingPosition: $pendingPosition, zen: $zenMode)
@@ -1321,6 +1649,7 @@ struct SingleGameView: View {
         }
         .onDisappear {
             isVisibleForAppReview = false
+            hoveredChatItem = nil
             stopReviewGameObservation()
             stoneSoundPlayer.reset()
             // This owner survives adaptive layout changes. Leaving its route
@@ -1336,8 +1665,11 @@ struct SingleGameView: View {
             #endif
         }
         .onReceive(game.moveTree.objectWillChange) {
+            // The tree publishes before removing nodes. Wait for the edit,
+            // leaving a later selection or a different game alone.
+            let selected = analyticsPosition
             DispatchQueue.main.async {
-                pruneAnalyzeMarkups()
+                if analyticsPosition === selected { reconcileStudy() }
             }
         }
     }
@@ -1350,9 +1682,9 @@ struct SingleGameView: View {
             guard game.conditionalMoveBranches.contains(where: { $0.id == branch.id }) else { return }
             showConditionalVariation(branch)
         }
-        .onChange(of: displayedPanel) { oldValue, newValue in
-            if oldValue == .chat && newValue != .chat {
-                selectedChatItem = nil
+        .onChange(of: interaction.isChatVisible) { _, visible in
+            if !visible {
+                clearChatPreview()
                 // A task switch dismisses input; replacing its adaptive host
                 // during rotation still preserves focus through the session.
                 chatSession.dismissInput()
@@ -1367,7 +1699,7 @@ struct SingleGameView: View {
             // One thing at a time: Analyze takes the board from a chat
             // variation. This screen's estimate of the game ends with
             // `showsAnalysisPanel` below.
-            selectedChatItem = nil
+            clearChatPreview()
             if analyticsPosition == nil {
                 analyticsPosition = game.currentPosition
             }
@@ -1389,10 +1721,13 @@ struct SingleGameView: View {
         .onChange(of: game.currentPosition.estimatedScores != nil) { _, estimated in
             // One thing at a time: an estimate that arrives, from this window
             // or another one on the game, ends a chat variation on the board.
-            if estimated { selectedChatItem = nil }
+            if estimated { clearChatPreview() }
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
             if visible && !chatSession.isWithAnotherPage(than: chatPage) { game.markAllChatAsRead() }
+        }
+        .onChange(of: allowsChatHover) { _, allowed in
+            if !allowed { hoveredChatItem = nil }
         }
         .onChange(of: interaction.analysisResetRevision) { _, _ in
             // Account and game-speed changes reset the session. Panel switches,
@@ -1435,7 +1770,7 @@ struct SingleGameView: View {
             pendingMove = nil
             pendingPosition = nil
             stoneRemovalSelectedPoints.removeAll()
-            selectedChatItem = nil
+            clearChatPreview()
             analysisEstimate.clear()
             analyzeMarkupsByPosition.removeAll()
             resetAnalyzeBoardTool()
@@ -1447,6 +1782,9 @@ struct SingleGameView: View {
             // An estimate this screen left on the game it comes back to ends
             // when Analyze shows it, as on entering Analyze.
             if showsAnalysisPanel { gameControlState.endOwnEstimate(of: game) }
+        }
+        .onChange(of: game.gamePhase) { _, phase in
+            if phase != .stoneRemoval { stoneRemovalSelectedPoints.removeAll() }
         }
         .onChange(of: reviewGamePhase) { _, _ in
             updateReviewGameObservation()
@@ -1467,10 +1805,12 @@ struct SingleGameView: View {
             tellChatWhetherItShows()
             conditionalMoveRequest.updateContext(gameID: game.ID, accountID: ogs.user?.id)
             showingConditionalMoveSubmissionError = false
-            selectedChatItem = nil
+            clearChatPreview()
             analysisEstimate.clear()
+            analyzeMarkupsByPosition.removeAll()
             pendingMove = nil
             pendingPosition = nil
+            stoneRemovalSelectedPoints.removeAll()
             stopReviewGameObservation()
             updateReviewGameObservation()
         }
@@ -1484,11 +1824,7 @@ struct SingleGameView: View {
             }
         }
         .onChange(of: game.conditionalMoveBranches.map(\.id)) {
-            pruneAnalyzeMarkups()
-            if let analyticsPosition,
-               !game.moveTree.contains(analyticsPosition) {
-                self.analyticsPosition = game.currentPosition
-            }
+            reconcileStudy()
         }
         .alert(
             "Couldn’t update conditional moves",

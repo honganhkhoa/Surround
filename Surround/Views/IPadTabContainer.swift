@@ -165,6 +165,9 @@ private struct IPadSidebarToggle: ViewModifier {
 /// compact, and the Now section in the sidebar's bottom bar.
 @available(iOS 18.0, *)
 struct IPadTabContainer: UIViewControllerRepresentable {
+    @Environment(\.hostedGameCommands) private var gameCommands
+    @Environment(\.hostedPageDismiss) private var pageDismiss
+    @Environment(\.tabCommandTarget) private var commandTarget
     @Binding var selection: RootView
     let isLoggedIn: Bool
     var messagesBadgeCount = 0
@@ -197,6 +200,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UITabBarController, context: Context) {
+        (controller as? IPadTabBarController)?.updateBoardKeys(gameCommands?.wrappedValue, in: commandTarget)
         context.coordinator.persistsSidebarChoice = context.environment.surroundAllowsLocalPersistence
         context.coordinator.update(
             self, regularWidth: context.environment.horizontalSizeClass == .regular,
@@ -210,6 +214,7 @@ struct IPadTabContainer: UIViewControllerRepresentable {
     /// that has closed would so go on drawing that tab's stack, beside the
     /// views of the window as it comes back.
     static func dismantleUIViewController(_ controller: UITabBarController, coordinator: Coordinator) {
+        (controller as? IPadTabBarController)?.updateBoardKeys(nil, in: nil)
         coordinator.releaseTabContent()
     }
 
@@ -431,7 +436,10 @@ struct IPadTabContainer: UIViewControllerRepresentable {
         }
 
         private func hostedContent(_ root: RootView) -> AnyView {
-            AnyView(parent.content(root).environment(\.iPadTabContext, contexts[root]))
+            AnyView(parent.content(root)
+                .environment(\.iPadTabContext, contexts[root])
+                .environment(\.hostedPageDismiss, parent.pageDismiss)
+                .environment(\.hostedGameCommands, parent.gameCommands))
         }
 
         private func nowSectionRoot() -> AnyView {
@@ -1209,6 +1217,19 @@ private extension UIViewController {
 
 @available(iOS 18.0, *)
 private final class IPadTabBarController: UITabBarController {
+    private let boardKeys = IPadBoardKeys()
+
+    func updateBoardKeys(_ game: PublishedGameCommands?, in scene: WindowCommandTarget?) {
+        boardKeys.update(game, in: scene, on: self, action: #selector(handleBoardKey(_:)))
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(handleBoardKey(_:)) { return boardKeys.resolve(sender) != nil }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc private func handleBoardKey(_ sender: UIKeyCommand) { boardKeys.resolve(sender)?() }
+
     var onHorizontalSizeClassChange: ((Bool) -> Void)?
     var onLayout: (() -> Void)?
     /// The view is in a window, with its traits, before its first layout.

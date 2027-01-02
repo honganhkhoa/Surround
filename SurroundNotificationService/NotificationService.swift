@@ -22,11 +22,19 @@ class NotificationService: UNNotificationServiceExtension {
         self.contentHandler = contentHandler
         self.notificationContent = (request.content.mutableCopy() as? UNMutableNotificationContent)
 
+        guard let account = OverviewAccount(userDefaults) else {
+            triggerContentHandler()
+            return
+        }
         overviewLoadingCancellable = SurroundService.shared.getOGSOverview(allowsCache: true).sink(receiveCompletion: { result in
             if case .failure = result {
                 self.triggerContentHandler()
             }
         }, receiveValue: { overviewValue in
+            guard OverviewAccount(userDefaults) == account else {
+                self.triggerContentHandler()
+                return
+            }
             if let overviewData = try? JSONSerialization.data(withJSONObject: overviewValue) {
                 userDefaults.updateLatestOGSOverview(overviewData: overviewData)
                 WidgetCenter.shared.reloadAllTimelines()
@@ -39,7 +47,7 @@ class NotificationService: UNNotificationServiceExtension {
                 return
             }
 
-            self.activeOGSGamesByIdFromOverview = SurroundNotificationService.shared.activeOGSGamesById(from: overviewValue)
+            self.activeOGSGamesByIdFromOverview = SurroundNotificationService.activeOGSGamesById(from: overviewValue)
             guard self.activeOGSGamesByIdFromOverview[ogsGameId] == nil else {
                 self.triggerContentHandler()
                 return
@@ -61,7 +69,7 @@ class NotificationService: UNNotificationServiceExtension {
             Session.default.sessionConfiguration.httpCookieStorage?.setCookie(csrfCookie)
             Session.default.sessionConfiguration.httpCookieStorage?.setCookie(sessionIdCookie)
             AF.request("\(OGSService.ogsRoot)/api/v1/games/\(ogsGameId)").validate().responseJSON { response in
-                if let responseData = response.value as? [String: Any] {
+                if OverviewAccount(userDefaults) == account, let responseData = response.value as? [String: Any] {
                     userDefaults.saveNotifiedGame(ogsGameId, from: responseData)
                 }
                 self.triggerContentHandler()

@@ -92,6 +92,38 @@ final class ActivityBarFitTests: XCTestCase {
         NowRow(name: "Mac Now row", width: 200, decidesAt: 200),
     ]
 
+    #if targetEnvironment(macCatalyst)
+    // UIFontMetrics on Catalyst keeps its default metrics when given a
+    // synthetic content-size category. Its localized string widths also
+    // differ from the iOS simulator's. Check both requests and both row
+    // widths here, and keep the iOS expectations below independent.
+    private static func bothRequests(_ names: [String]) -> Set<String> {
+        Set(names.flatMap { name in ["L", "XXL"].map { name.replacingOccurrences(of: "#", with: $0) } })
+    }
+
+    private static let macRowSymbols = bothRequests([
+        "de # challenge", "de # open challenge", "de # search", "de # sent challenge", "de # started",
+        "en # open challenge", "en # search", "en # sent challenge", "en # started",
+        "es # started", "fr # started",
+        "id # open challenge", "id # search", "id # sent challenge", "id # started",
+        "ms # search", "ms # sent challenge", "ms # started",
+        "pt-BR # search", "pt-BR # started", "pt-PT # started",
+    ])
+    private static let iPadRowSymbols = bothRequests([
+        "de # open challenge", "de # search", "de # sent challenge", "fr # started",
+        "id # started", "ms # started",
+    ])
+    private static let nowFailedResultShortRows = bothRequests([
+        "ja # Mac Now row Couldn’t accept", "ja # Mac Now row Couldn’t leave",
+        "ja # Mac Now row Couldn’t start", "ja # Mac Now row Couldn’t withdraw",
+    ])
+    private static let macTallStatusRows: Set<String> = []
+    private static let suddenDeathShortRows: Set<String> = []
+    private static let usesLargerCap = false
+    #else
+    private static let usesLargerCap = true
+    private static let suddenDeathShortRows = Set(languages.map { "\($0) XXL Mac Now row" })
+
     /// Where a Now row's action is drawn as its symbol, decided at each
     /// platform's narrowest row: its words don't leave line one its first
     /// ten characters, or all of it, even with the hourglass, the tile and
@@ -146,6 +178,7 @@ final class ActivityBarFitTests: XCTestCase {
     private static let macTallStatusRows: Set<String> = [
         "es XXL unreachable", "id XXL unreachable", "ms XXL unreachable", "pt-BR XXL unreachable",
     ]
+    #endif
 
     // MARK: The content
 
@@ -377,9 +410,9 @@ final class ActivityBarFitTests: XCTestCase {
                           size.rawValue)
         }
         let cap = ActivityBarMetrics(form: .expanded, sizeCategory: .accessibilityExtraExtraExtraLarge)
-        XCTAssertFalse(cap.showsLineTwo(in: .uiKitAccessory))
-        XCTAssertFalse(cap.showsLineTwo(in: .uiKitAccessory, container: .duoTabContainer))
-        XCTAssertFalse(cap.showsLineTwo(in: .swiftUIAccessory))
+        XCTAssertEqual(cap.showsLineTwo(in: .uiKitAccessory), !Self.usesLargerCap)
+        XCTAssertEqual(cap.showsLineTwo(in: .uiKitAccessory, container: .duoTabContainer), !Self.usesLargerCap)
+        XCTAssertEqual(cap.showsLineTwo(in: .swiftUIAccessory), !Self.usesLargerCap)
         XCTAssertTrue(cap.showsLineTwo(in: .customBar))
         XCTAssertTrue(cap.showsLineTwo(in: .uiKitAccessory, container: .iPadTabContainer),
                       "The iPad's accessory is 48 pt, so its lead keeps line two, and its status badge, at the cap.")
@@ -391,7 +424,14 @@ final class ActivityBarFitTests: XCTestCase {
     // MARK: The Now section's rows
 
     func testEveryNowRowKeepsItsNameAndItsTrailingPartInEveryLanguage() throws {
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(ActivityNowRowMetrics.narrowestRowWidth, 200, "The Mac uses its 220 pt sidebar minus insets")
+        #else
         XCTAssertEqual(ActivityNowRowMetrics.narrowestRowWidth, 232, "The iPad decides at its narrowest row, 26.5's")
+        #endif
+        let standard = ActivityNowRowMetrics(sizeCategory: .large)
+        let capped = ActivityNowRowMetrics(sizeCategory: .accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(capped.lineOneFont.pointSize > standard.lineOneFont.pointSize, Self.usesLargerCap)
         let cases: [(name: String, lead: ActivityBarLead, lineOne: (Words) -> String, clock: GameControlClock?,
                      hasRank: Bool)] = [
             ("live 1:30:00", .liveGame(gameID: 1), { _ in "HarborMist" }, Self.clock, true),
@@ -409,6 +449,11 @@ final class ActivityBarFitTests: XCTestCase {
         ]
         var report = [String]()
         var symbols = [String: Set<String>]()
+        #if targetEnvironment(macCatalyst)
+        var expectedMacSymbols = Self.macRowSymbols
+        #else
+        let expectedMacSymbols = Self.macRowSymbols
+        #endif
         var ranksDropped = [String]()
         for language in Self.languages {
             let words = try Words(language: language, bundle: try appBundle())
@@ -422,7 +467,7 @@ final class ActivityBarFitTests: XCTestCase {
                         // Beside a clock of an hour or more, the Mac's 200 pt
                         // row at the cap leaves a name seven characters, with
                         // the hourglass, the tile and the rank dropped.
-                        let short = row.isMac && size != .large && item.clock == Self.clock
+                        let short = Self.usesLargerCap && row.isMac && size != .large && item.clock == Self.clock
                         let floor = short ? Self.prefix(lineOne, 7) : ActivityNowRowMetrics.floor(of: lineOne)
                         var drawsSymbol = [Bool]()
                         for direction in Self.directions {
@@ -444,6 +489,21 @@ final class ActivityBarFitTests: XCTestCase {
                                                "\(label): only seven characters fit, so the case stays exact")
                             }
                             guard direction == .leftToRight else { continue }
+                            #if targetEnvironment(macCatalyst)
+                            // The Japanese name and Withdraw take 199 pt on macOS 26
+                            // and 201 pt on macOS 27. Measure the two required
+                            // parts separately and check the exact transition.
+                            if row.isMac && language == "ja" && item.name == "sent challenge" {
+                                let required = metrics.spacing.width(of: [.lineOne, .action(.withdraw)]) {
+                                    metrics.width(of: $0, text)
+                                }
+                                XCTAssertFalse(metrics.actionDrawsSymbol(parts, in: required, text: text), label)
+                                XCTAssertTrue(metrics.actionDrawsSymbol(parts, in: required - 1, text: text), label)
+                                if required > row.decidesAt {
+                                    expectedMacSymbols.insert("ja \(sizeName) sent challenge")
+                                }
+                            }
+                            #endif
                             if symbol {
                                 symbols[row.isMac ? "Mac" : "iPad", default: []]
                                     .insert("\(language) \(sizeName) \(item.name)")
@@ -463,7 +523,7 @@ final class ActivityBarFitTests: XCTestCase {
         }
         attach("Now rows", report.joined(separator: "\n"))
         attach("Now rows that drop the rank", ranksDropped.joined(separator: "\n"))
-        XCTAssertEqual(symbols["Mac"] ?? [], Self.macRowSymbols, "The Mac's 200 pt Now rows whose action is its symbol")
+        XCTAssertEqual(symbols["Mac"] ?? [], expectedMacSymbols, "The Mac's 200 pt Now rows whose action is its symbol")
         XCTAssertEqual(symbols["iPad"] ?? [], Self.iPadRowSymbols, "The iPad's Now rows whose action is its symbol")
     }
 
@@ -494,7 +554,7 @@ final class ActivityBarFitTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(short, Set(Self.languages.map { "\($0) XXL Mac Now row" }),
+        XCTAssertEqual(short, Self.suddenDeathShortRows,
                        "Where a sudden-death row's name truncates below its floor")
     }
 
@@ -518,11 +578,23 @@ final class ActivityBarFitTests: XCTestCase {
                         let label = "\(language) \(size == .large ? "L" : "XXL") \(row.name) \(key)"
                         XCTAssertTrue(fit.parts.contains(.action(.retry)), "\(label): Retry stays")
                         if !fit.fits { short.insert(label) }
+                        if row.isMac {
+                            // The Mac lets the entire failure wrap, as it does
+                            // for a connection error. Check the actual fallback.
+                            var full = text
+                            full.lineOneMinimum = words.word(key)
+                            let layout = metrics.statusLayout(parts, text: full, in: row.width)
+                            let wrapped = metrics.fit(parts, in: row.width, text: full,
+                                                      actionAsSymbol: layout.actionAsSymbol,
+                                                      lineOneLines: layout.lines)
+                            XCTAssertTrue(wrapped.fits, label)
+                            XCTAssertTrue(wrapped.parts.contains(.action(.retry)), label)
+                        }
                     }
                 }
             }
         }
-        XCTAssertEqual(short, Self.nowFailedResultShortRows, "Where a failed result's words truncate below their floor")
+        XCTAssertEqual(short, Self.nowFailedResultShortRows, "Where a single line falls below the name floor")
     }
 
     /// The status row says the window's status where nothing else on screen

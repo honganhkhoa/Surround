@@ -14,10 +14,9 @@
 //  follow the layout they find; its own two journeys ask the run for the
 //  poses they need. The Mac has no bar, so these journeys skip
 //  there; its own, signed and under Automation Mode, check its sidebar's
-//  Now section, its status and View > Activity. The waits are the app's: a
-//  status shows 2 s into an outage, a result stays 4 s, an unconfirmed
-//  withdrawal fails after 8 s, and Can’t reach OGS comes 30 s in. Each is
-//  polled for with the shortest bound that proves it.
+//  Now section, its status and View > Activity. A status shows 2 s into
+//  an outage, a result stays 4 s and an unconfirmed withdrawal fails after
+//  8 s. Journeys advance the held 30 s wait for Can’t reach OGS.
 //
 
 import XCTest
@@ -933,6 +932,59 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's Now section and its Activity command
 
+    func testMacLiveGameMenusKeepNowAndActivityInTheirWindow() {
+        let app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.several.rawValue],
+                            size: CGSize(width: 1040, height: 680))
+        let game = FixtureID.harborMistGameID
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let showingGame = scenes.containing(.any, identifier: ID.gameDetail(game))
+        let home = scenes.containing(.any, identifier: ID.screenHome)
+        let now = element(ID.activityNowRow(harborMist), in: app)
+        now.rightClick()
+        requiredMenuButton(ID.gameMenuBrowser(game), title: "Open in browser", in: app)
+        requiredMenuButton("game.menu.copyLink", title: "Copy Game Link", in: app)
+        requiredMenuButton(ID.gameMenuWindow(game), title: "Open in New Window", in: app).click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && showingGame.count == 1 && home.count == 1 })
+        keepWindowScreenshots("Live game opened from Now", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { scenes.count == 1 && home.count == 1 && now.exists })
+
+        click(element(ID.activityNowAll, in: app), name: "All activity")
+        assertPopover("All activity", in: app)
+        element(ID.activityRow(harborMist), in: app).rightClick()
+        requiredMenuButton(ID.gameMenuWindow(game), title: "Open in New Window", in: app)
+        requiredMenuButton(ID.gameMenuOpen(game), title: "Open game", in: app).click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 1 && showingGame.count == 1 && !self.query(ID.activityList, in: app).exists
+        })
+        goBack(in: app)
+        XCTAssertTrue(now.exists(within: 8))
+    }
+
+    /// Keep the native control and the geometry used by its popover in
+    /// sync when the clocks enter the toolbar and the mode labels shrink.
+    func testTheMacsGameActivityPopoverTracksItsToolbarItem() {
+        let app = launchMac([SurroundUITestContract.homeStatesLaunchArgument],
+                            size: CGSize(width: 1180, height: 760))
+        let current = SurroundUITestContract.fixtureGameID
+        click(element(ID.homeGame(current), in: app, matching: .button), name: "Live game")
+        element(ID.gameDetail(current), in: app)
+        let activity = macToolbarItem("Active games", identifier: ID.gameActiveGamesButton, in: mainWindow(app))
+        XCTAssertTrue(activity.exists(within: 10), "The game’s Activity button is in the toolbar")
+        let next = element("game.mac.nextTurn", in: app)
+        for (width, inset) in [(1180, 531), (900, 291)] {
+            if width == 900 { resizeMacWindow(toContent: CGSize(width: width, height: 600), in: app) }
+            let window = mainWindow(app).frame
+            let button = activity.frame
+            XCTAssertEqual(window.maxX - button.midX, CGFloat(inset), accuracy: 4)
+            XCTAssertLessThanOrEqual(button.maxX, next.frame.minX)
+            XCTAssertEqual(button.midY - window.minY, 26, accuracy: 4)
+            let list = openPopover(byClicking: activity, name: "Game Activity at \(width)", in: app)
+            XCTAssertTrue((list.minX...list.maxX).contains(button.midX))
+            XCTAssertTrue(activity.exists)
+        }
+    }
+
     /// The Mac's sidebar ends in the Now section: HarborMist's game, then
     /// CedarWave's challenge with View, and All activity, below the last tab
     /// row at 900 × 600 and at the window's bottom through a live resize to
@@ -957,7 +1009,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(query(ID.activityNowRowAction(harborMist), in: app).exists, "A live game's row has no action")
         attach("label \(all.label)\nvalue \(String(describing: all.value))", name: "All activity")
         assertNowSection(at: "900 × 600", rows: [game, challenge], all: all, in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's Now section at 900 × 600", in: app)
 
         openPopover(byClicking: all, name: "All activity", in: app)
@@ -976,6 +1028,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
         click(game, name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        showGameSidebar(in: app)
         XCTAssertTrue(waitForAbsence(game, timeout: stateSettleTimeout), "Over its game the section leaves it out")
         XCTAssertTrue(challenge.exists && all.exists, "The section keeps the rest over the game")
         keepWindowScreenshots("The Now section over HarborMist's game", in: app)
@@ -1020,6 +1073,15 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
 
         click(query(ID.activityNowRow(harborMist), in: app), name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        // The last measured row frame survives a sidebar collapse. It
+        // cannot be used as the anchor for this window's Activity.
+        app.typeKey("a", modifierFlags: [.command, .shift])
+        let hiddenSidebar = assertPopover("⇧⌘A with the sidebar hidden", in: app)
+        XCTAssertEqual(hiddenSidebar.midX, mainWindow(app).frame.midX, accuracy: 12,
+                       "With the sidebar hidden the popover hangs from the middle of the title bar.")
+        XCTAssertFalse(query(ID.activityRow(harborMist), in: app).exists)
+        closeWithEscape("the popover above the board", in: app)
+        showGameSidebar(in: app)
         app.typeKey("a", modifierFlags: [.command, .shift])
         assertPopover("⇧⌘A over a game", in: app)
         XCTAssertFalse(query(ID.activityRow(harborMist), in: app).exists, "The game on screen isn't listed")
@@ -1030,7 +1092,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingWaiting.rawValue],
                         size: CGSize(width: 900, height: 600))
         assertNoNowSection("Nothing waiting", in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("No Now section with nothing waiting", in: app)
         chooseActivityInViewMenu(in: app)
         closeSheet("View > Activity with nothing waiting", in: app)
@@ -1089,26 +1151,28 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertEqual(Int((all.value as? String ?? "").prefix { $0.isNumber }), 3,
                        "All activity counts the challenge the status row displaced: \(String(describing: all.value))")
         assertNowSection(at: "900 × 600, offline", rows: [status, game], all: all, in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's status row: Reconnecting", in: app)
 
-        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status, timeout: 40), "30 s in, Can’t reach OGS")
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status), "30 s in, Can’t reach OGS")
         let retry = query(ID.rootConnectionStatusRetry, in: app)
         XCTAssertTrue(retry.exists(within: 10), "Can’t reach OGS offers Retry")
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("The Mac's status row: Can’t reach OGS with Retry", in: app)
         click(retry, name: "Retry")
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: status, timeout: 10), "Retry says Reconnecting again")
 
         click(game, name: "HarborMist's game")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+        showGameSidebar(in: app)
         XCTAssertTrue(waitForAbsence(status, timeout: stateSettleTimeout), "Over a game no status row shows")
         XCTAssertTrue(all.exists, "The section keeps its rows over the game")
         keepWindowScreenshots("No status row over HarborMist's game", in: app)
         goBack(in: app)
         element(ID.screenHome, in: app)
         XCTAssertTrue(status.exists(within: 10), "Back on Home, the status row shows again")
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         app.terminate()
 
         app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingWaiting.rawValue] + offline,
@@ -1116,38 +1180,26 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: query(ID.rootConnectionStatus, in: app)),
                       "With nothing waiting, offline, the section shows its status row")
         assertNoNowSection("Nothing waiting, offline", in: app)
-        assertWindowTitle("Active games", in: app)
+        assertWindowTitle("Home", in: app)
         keepWindowScreenshots("Nothing waiting, offline: the status row alone", in: app)
+    }
+
+    private func showGameSidebar(in app: XCUIApplication) {
+        let window = mainWindow(app)
+        let sidebar = macToolbarItem("Toggle sidebar", identifier: ID.gameSidebarToggle, in: window)
+        let board = element(ID.gameBoard, in: app)
+        let left = board.frame.minX
+        click(sidebar, name: "Show game sidebar")
+        XCTAssertTrue(pollUntil(timeout: 10) { board.frame.minX > left + 100 })
+        XCTAssertTrue(query(ID.activityNowAll, in: app).exists(within: 5))
     }
 
     /// The roots the desktop capture contract pins, with their window titles
     /// (CompatibilityScreenshotTests), Home last.
     private static let macRootTitles: [(entry: String, title: String)] = [
         (ID.navigationPublicGames, "Public live games"), (ID.navigationMessages, "Messages"),
-        (ID.navigationSettings, "Settings"), (ID.navigationAbout, "About"),
-        (ID.navigationBrowser, "Web version"), (ID.navigationHome, "Active games"),
+        (ID.navigationBrowser, "Web version"), (ID.navigationHome, "Home"),
     ]
-
-    /// A launch whose window content has `size`, at Home or `screen`.
-    private func launchMac(_ arguments: [String], size: CGSize, screen: String? = ID.screenHome,
-                           file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
-        let app = launchApp(additionalLaunchArguments: arguments + [
-            SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
-        ])
-        XCTAssertTrue(pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) },
-                      "The window's content is \(size): \(String(describing: contentSize(in: app)))",
-                      file: file, line: line)
-        if let screen { element(screen, in: app, file: file, line: line) }
-        return app
-    }
-
-    /// The window's content size, as the app's window geometry element says
-    /// it ("900x600|…").
-    private func contentSize(in app: XCUIApplication) -> CGSize? {
-        let value = query(ID.catalystWindowGeometry, in: app).value as? String ?? ""
-        let size = value.split(separator: "|").first?.split(separator: "x").compactMap { Double($0) } ?? []
-        return size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil
-    }
 
     /// The section in the sidebar's 220 pt column: its rows in order below
     /// the last tab row, then All activity at the window's bottom.
@@ -1183,8 +1235,7 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         XCTAssertFalse(pollUntil(timeout: 3) { section.exists }, "\(name): no Now section", file: file, line: line)
     }
 
-    /// The main window's title, exactly as the desktop capture contract pins
-    /// it: no subtitle joins it.
+    /// Use the desktop capture contract for the main window's title.
     private func assertWindowTitle(_ expected: String, in app: XCUIApplication,
                                    file: StaticString = #filePath, line: UInt = #line) {
         var title = ""
@@ -1279,30 +1330,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
     }
 
-    /// Drags the window's bottom right corner until its content is `size`,
-    /// as a person resizes it: a live resize.
-    private func resizeMacWindow(toContent size: CGSize, in app: XCUIApplication,
-                                 file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 {
-            guard let current = contentSize(in: app), !contentSize(in: app, isAbout: size) else { break }
-            let delta = CGVector(dx: size.width - current.width, dy: size.height - current.height)
-            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-                .withOffset(CGVector(dx: -2, dy: -2))
-            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta))
-            _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
-        }
-        XCTAssertTrue(contentSize(in: app, isAbout: size),
-                      "A live resize brings the window's content to \(size): \(String(describing: contentSize(in: app)))",
-                      file: file, line: line)
-    }
-
-    /// The window's content is `size` to within 6 points either way: a live
-    /// resize stops a few points short, as it gave 1198 × 759 and 1196 × 758
-    /// for 1200 × 760, and a corrective drag that small doesn't take.
-    private func contentSize(in app: XCUIApplication, isAbout size: CGSize) -> Bool {
-        guard let measured = contentSize(in: app) else { return false }
-        return abs(measured.width - size.width) <= 6 && abs(measured.height - size.height) <= 6
-    }
     #endif
 
     // MARK: The minimized tab bar

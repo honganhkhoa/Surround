@@ -9,7 +9,14 @@ import SwiftUI
 import Combine
 
 struct MainViewWrapper: View {
-    @SceneStorage("sceneID") var sceneID = UUID().uuidString
+    private let gameWindow: GameWindowID?
+
+    init(gameWindow: GameWindowID? = nil) {
+        self.gameWindow = gameWindow
+        #if DEBUG && MAIN_APP
+        previewDependencies = nil
+        #endif
+    }
 
     #if DEBUG && MAIN_APP
     private struct PreviewDependencies {
@@ -20,15 +27,12 @@ struct MainViewWrapper: View {
 
     private let previewDependencies: PreviewDependencies?
 
-    init() {
-        previewDependencies = nil
-    }
-
     init(
         previewOGS: OGSService,
         previewSGS: SurroundService,
         previewNavigation: NavigationService
     ) {
+        gameWindow = nil
         previewDependencies = PreviewDependencies(
             ogs: previewOGS,
             sgs: previewSGS,
@@ -43,55 +47,13 @@ struct MainViewWrapper: View {
         if let previewDependencies {
             previewRootView(using: previewDependencies)
         } else if SurroundUITestContract.isEnabled {
-            OfflineUITestRootView()
+            OfflineUITestRootView(gameWindow: gameWindow)
         } else {
-            productionRootView
+            LiveAccountWindow(gameWindow: gameWindow)
         }
         #else
-        productionRootView
+        LiveAccountWindow(gameWindow: gameWindow)
         #endif
-    }
-
-    private var productionRootView: some View {
-        let ogs = OGSService.instance(forSceneWithID: sceneID)
-        let sgs = SurroundService.shared
-        let nav = NavigationService.instance(forSceneWithID: sceneID)
-        // Links and the app's own opens wait while this window's account is
-        // covered; set before the first body returns, so a cold launch from a
-        // link is held too.
-        nav.holdNavigationWhileCovered(by: ogs, store: .shared)
-        // Ties the window to its account, once: Messages' and Profile's stacks
-        // follow it, and the window's game pages load through it.
-        nav.attach(ogs)
-        return Group {
-            #if OGS_BETA
-            MainView()
-            #else
-            AppReviewScene {
-                MainView()
-            }
-            #endif
-        }
-            .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
-            // The window's connection source, width class and shape, around
-            // the cover's mount so the cover shares the source.
-            .modifier(ConnectionStatusHost(ogs: ogs, path: SystemNetworkPathMonitor.shared, navigation: nav))
-            .environmentObject(ogs)
-            .environmentObject(sgs)
-            .environmentObject(nav)
-            .environment(\.demoGames, nav.demoGames)
-            #if DEBUG && OGS_BETA && MAIN_APP && targetEnvironment(simulator)
-            .onAppear { BetaSimulatorLoginBridge.startIfRequested(service: ogs) }
-            #endif
-            #if DEBUG && MAIN_APP
-            .overlay(alignment: .top) {
-                if ProcessInfo.processInfo.arguments.contains(
-                    SurroundUITestContract.connectionStatusProbeLaunchArgument
-                ) {
-                    ConnectionStatusProbe(ogs: ogs)
-                }
-            }
-            #endif
     }
 
     #if DEBUG && MAIN_APP
@@ -111,8 +73,90 @@ struct MainViewWrapper: View {
     #endif
 }
 
+private struct LiveAccountWindow: View {
+    @StateObject private var window: AccountWindow
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(gameWindow: GameWindowID?) {
+        _window = StateObject(wrappedValue: AccountWindow(gameWindow: gameWindow))
+    }
+
+    var body: some View {
+        let ogs = window.ogs
+        let nav = window.navigation
+        let sgs = SurroundService.shared
+        return Group {
+            if let id = nav.gameWindow {
+                DetachedGameWindow(id: id)
+            } else {
+                #if OGS_BETA
+                MainView()
+                #else
+                AppReviewScene {
+                    MainView()
+                }
+                #endif
+            }
+        }
+            .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
+            // The window's connection source, width class and shape, around
+            // the cover's mount so the cover shares the source.
+            .modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
+            .onChange(of: scenePhase, initial: true) { _, phase in window.update(phase) }
+            .environmentObject(ogs)
+            .environmentObject(sgs)
+            .environmentObject(nav)
+            .environment(\.demoGames, nav.demoGames)
+            #if DEBUG && OGS_BETA && MAIN_APP && targetEnvironment(simulator)
+            .onAppear { BetaSimulatorLoginBridge.startIfRequested(service: ogs) }
+            #endif
+            #if DEBUG && MAIN_APP
+            .overlay(alignment: .top) {
+                if ProcessInfo.processInfo.arguments.contains(
+                    SurroundUITestContract.connectionStatusProbeLaunchArgument
+                ) {
+                    ConnectionStatusProbe(ogs: ogs)
+                }
+            }
+            #endif
+    }
+}
+
 #if DEBUG && MAIN_APP
 private struct OfflineUITestRootView: View {
+    /// After a test ended on an iPad game window, iPadOS can relaunch
+    /// that scene alone. Start the requested fixture in a main scene
+    /// before retiring any game that belonged to an earlier test run.
+    private static let runID = UUID().uuidString
+    private static let mainReady = CurrentValueSubject<Bool, Never>(false)
+    private static var requestedMain = false
+    @SceneStorage("offline.fixtureGameRun") private var fixtureGameRun: String?
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    private func prepareWindow() {
+        guard nav.gameWindow != nil else {
+            if !Self.mainReady.value { Self.mainReady.send(true) }
+            return
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        if Self.mainReady.value {
+            // A window requested by this test is part of its journey.
+            if fixtureGameRun == nil { fixtureGameRun = Self.runID }
+            return
+        }
+        guard !Self.requestedMain else { return }
+        Self.requestedMain = true
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest()) { _ in
+            Self.requestedMain = false
+        }
+    }
+
+    private func retireEarlierFixture() {
+        guard UIDevice.current.userInterfaceIdiom == .pad, let id = nav.gameWindow,
+              let fixtureGameRun, fixtureGameRun != Self.runID else { return }
+        dismissWindow(id: GameWindowID.groupID, value: id)
+    }
+
     @StateObject private var ogs: OGSService
     @StateObject private var sgs: SurroundService
     @StateObject private var nav: NavigationService
@@ -144,7 +188,9 @@ private struct OfflineUITestRootView: View {
         preparedService = OGSService.offlineUITestInstance()
     }
 
-    init() {
+    /// Offline scenes share the same account and boards, just as live
+    /// scenes do. A restored game never falls through to LiveAccount.
+    private static let sharedService: OGSService = {
         let ogs: OGSService
         if SurroundUITestContract.testsAppReviewPresentation {
             guard var gameData = TestData.Ongoing19x19wBot2.gameData else {
@@ -183,17 +229,22 @@ private struct OfflineUITestRootView: View {
         } else {
             ogs = OGSService.offlineUITestInstance()
         }
+        return ogs
+    }()
+
+    init(gameWindow: GameWindowID?) {
+        let ogs = Self.sharedService
         let sgs = SurroundService.offlineUITestInstance
-        let nav = NavigationService()
+        let nav = NavigationService(gameWindow: gameWindow)
         nav.attach(ogs)
-        let compatibilityScene = SurroundUITestContract.compatibilityScene
+        let compatibilityScene = gameWindow == nil ? SurroundUITestContract.compatibilityScene : nil
 
         if let compatibilityScene {
             sgs.initializeProductsForPreview()
             nav.configureForCompatibilityScreenshot(compatibilityScene)
         }
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
+        if gameWindow == nil, arguments.contains(SurroundUITestContract.demoGameLaunchArgument) {
             // On the theme the argument names, or else on the person's own.
             let named = SurroundTheme.uiTesting(named: SurroundUITestContract.demoGameLaunchArgument, in: arguments)
             nav.demoGames.open(on: named ?? SurroundTheme.current(
@@ -220,7 +271,9 @@ private struct OfflineUITestRootView: View {
 
     var body: some View {
         Group {
-            if let reviewCoordinator {
+            if let id = nav.gameWindow {
+                DetachedGameWindow(id: id)
+            } else if let reviewCoordinator {
                 AppReviewScene(coordinator: reviewCoordinator) {
                     MainView(allowsRemoteActivity: false)
                 }
@@ -231,6 +284,8 @@ private struct OfflineUITestRootView: View {
             }
         }
             .modifier(OfflineWindowHosts(isMounted: Self.mountsSuperchatCover, ogs: ogs, nav: nav))
+            .onAppear(perform: prepareWindow)
+            .onReceive(Self.mainReady.filter { $0 }) { _ in retireEarlierFixture() }
             .friendshipResponseUITestHarness()
             .environmentObject(ogs)
             .environmentObject(sgs)
@@ -241,11 +296,20 @@ private struct OfflineUITestRootView: View {
             .overlay(alignment: .topLeading) {
                 if ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.sceneActivationLaunchArgument) {
                     SceneActivationUITestProbe()
-                        .frame(width: 8, height: 8).allowsHitTesting(false)
+                        .frame(width: 8, height: 8)
+                        // In Split View both scenes can be active. A tap on
+                        // this probe focuses either pane without navigating.
+                        .allowsHitTesting(UIDevice.current.userInterfaceIdiom == .pad)
                 }
             }
             #if targetEnvironment(macCatalyst)
-            .background(CatalystUITestWindowPositioner())
+            .background {
+                // The relaunch check needs the system's own frames and
+                // sessions. The positioner normally retires older windows.
+                if nav.gameWindow == nil, !SurroundUITestContract.restoresOfflineWindows {
+                    CatalystUITestWindowPositioner()
+                }
+            }
             #endif
     }
 }
@@ -266,22 +330,12 @@ private struct OfflineWindowHosts: ViewModifier {
         if isMounted {
             content
                 .modifier(SuperchatCoverMount(ogs: ogs, nav: nav, store: .shared))
-                .modifier(ConnectionStatusHost(navigation: nav, source: Self.connectionSource(ogs)))
+                .modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
         } else if SurroundUITestContract.simulatesGameDetailSocketDown {
-            content.modifier(ConnectionStatusHost(navigation: nav, source: Self.connectionSource(ogs)))
+            content.modifier(ConnectionStatusHost(ogs: ogs, navigation: nav))
         } else {
             content.modifier(GameControlWindowClassHost())
         }
-    }
-
-    /// The window's source. A fixed network path: offline runs never read
-    /// the device's. On the held clock where the launch asks, so a journey's
-    /// outage says "Reconnecting…" until the journey passes its 30 s.
-    private static func connectionSource(_ ogs: OGSService) -> ConnectionStatusSource {
-        if SurroundUITestContract.holdsConnectionOutage {
-            return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied, heldBy: .shared)
-        }
-        return ConnectionStatusSource(ogs: ogs, path: ConstantNetworkPath.satisfied)
     }
 }
 
@@ -368,15 +422,23 @@ private extension NavigationService {
             select(.publicGames)
         case .messagesInbox:
             select(.privateMessages)
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            // The capture opens these windows from the app menu.
+            select(.home)
+        #else
         case .settings:
             select(.settings)
         case .about:
             select(.about)
+        #endif
         case .browser:
             select(.browser)
         case .quickMatch, .openChallenges, .rengoOpenChallenges, .customGame:
             select(.home)
-            home.showingNewGameView = true
+            home.showingNewGameView = scene != .quickMatch || !ProcessInfo.processInfo.arguments.contains(
+                SurroundUITestContract.quickMatchFromHomeLaunchArgument
+            )
         default:
             select(.home)
         }
@@ -393,18 +455,7 @@ private struct CompatibilityScreenshotRootView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectedOpponent: OGSUser?
-    @State private var blitzTimeControl =
-        TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-    @State private var liveTimeControl =
-        TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-    @State private var correspondenceTimeControl =
-        TimeControlSpeed.correspondence.defaultTimeOptions[0]
-            .timeControlObject
-    @State private var timeControlSpeed = TimeControlSpeed.live
-    @State private var isBlitz = false
-    @State private var pauseOnWeekend = true
-    @State private var rulesSet = OGSRule.japanese
-    @State private var komi = OGSRule.japanese.defaultKomi
+    @StateObject private var gameDraft = ChallengeDraft()
 
     private var primaryGame: Game {
         guard let game = ogs.activeGames[
@@ -474,6 +525,10 @@ private struct CompatibilityScreenshotRootView: View {
         switch scene {
         case .welcome, .home, .publicGames, .messagesInbox, .browser:
             MainView(allowsRemoteActivity: false)
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            MainView(allowsRemoteActivity: false)
+        #else
         case .settings:
             if horizontalSizeClass == .compact {
                 AppNavigationStack {
@@ -490,6 +545,7 @@ private struct CompatibilityScreenshotRootView: View {
             } else {
                 MainView(allowsRemoteActivity: false)
             }
+        #endif
         case .gameHistory:
             AppNavigationStack {
                 GameHistoryView()
@@ -520,7 +576,7 @@ private struct CompatibilityScreenshotRootView: View {
             AppNavigationStack {
                 GameDetailView(
                     currentGame: .constant(primaryGame),
-                    interaction: GameDetailInteraction(panel: .analyze)
+                    interaction: GameDetailInteraction.forGame(panel: .analyze)
                 )
             }
         case .zenMode:
@@ -542,7 +598,7 @@ private struct CompatibilityScreenshotRootView: View {
                 GameDetailView(
                     currentGame: .constant(finishedGame),
                     allowsActiveGamesCarousel: false,
-                    interaction: GameDetailInteraction(panel: .analyze)
+                    interaction: GameDetailInteraction.forGame(panel: .analyze)
                 )
             }
         case .publicGameSpectator:
@@ -562,21 +618,11 @@ private struct CompatibilityScreenshotRootView: View {
             }
         case .advancedTime:
             AppNavigationStack {
-                TimeSystemPickerView(
-                    blitzTimeControl: $blitzTimeControl,
-                    liveTimeControl: $liveTimeControl,
-                    correspondenceTimeControl: $correspondenceTimeControl,
-                    timeControlSpeed: $timeControlSpeed,
-                    isBlitz: $isBlitz,
-                    pauseOnWeekend: $pauseOnWeekend
-                )
+                TimeSystemPickerView(draft: gameDraft)
             }
         case .advancedRules:
             AppNavigationStack {
-                RulesPickerView(
-                    rulesSet: $rulesSet,
-                    komi: $komi
-                )
+                RulesPickerView(draft: gameDraft)
             }
         case .waitingGames:
             AppNavigationStack {
@@ -683,6 +729,12 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             effectiveGeometryObservation?.invalidate()
             effectiveGeometryObservation = nil
             ownsWindowScene = false
+            // This view exists only in the offline Debug fixture. Apply
+            // traits to that window and leave system preferences alone.
+            if requestsAccessibilityTraits, let window {
+                window.traitOverrides.accessibilityContrast = .high
+                window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            }
             updateAccessibilityGeometry()
             guard let windowScene = window?.windowScene else { return }
 
@@ -713,22 +765,17 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                         options: nil
                     )
                     return
-                case .freshDefault:
-                    accessibilityIdentifier = SurroundUITestContract
-                        .AccessibilityID.catalystFreshWindowGeometry
+                case .additional:
+                    if SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
+                        accessibilityIdentifier = SurroundUITestContract
+                            .AccessibilityID.catalystFreshWindowGeometry
+                    }
                 case .primary:
-                    break
-                }
-
-                if claim == .primary,
-                   SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
-                    OfflineUITestWindowCoordinator.openFreshDefaultScene(
-                        from: windowScene
-                    )
-                } else {
                     for session in UIApplication.shared.openSessions
                         where session.persistentIdentifier
-                            != windowScene.session.persistentIdentifier {
+                            != windowScene.session.persistentIdentifier
+                            && OfflineUITestWindowCoordinator.isBootstrap(session)
+                            && !MacSettingsWindow.shared.owns(session) {
                         UIApplication.shared.requestSceneSessionDestruction(
                             session,
                             options: nil
@@ -736,7 +783,9 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                     }
                 }
 
-                isAccessibilityElement = true
+                // launchMac waits on this probe before sending window commands.
+                // Don't expose a transient match during state restoration.
+                isAccessibilityElement = geometryUpdateCompleted
                 ownsWindowScene = true
                 updateAccessibilityGeometry()
                 setNeedsLayout()
@@ -751,7 +800,10 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
         }
 
         private func scheduleGeometryUpdateIfReady() {
+            // Size the window at launch only. Requesting that size again
+            // during a live resize can dislodge Catalyst's title bar items.
             guard ownsWindowScene,
+                  !geometryUpdateCompleted,
                   !geometryRequestInFlight,
                   !geometryRetryScheduled,
                   geometryUpdateAttempts < 3,
@@ -762,16 +814,6 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 return
             }
 
-            guard let contentSize = requestedContentSize else {
-                geometryUpdateCompleted = true
-                return
-            }
-            if geometryUpdateCompleted,
-               contentSizeApproximatelyMatches(bounds.size, contentSize) {
-                return
-            }
-
-            geometryUpdateCompleted = false
             geometryRequestInFlight = true
             DispatchQueue.main.async { [weak self] in
                 self?.requestGeometryUpdate()
@@ -790,14 +832,8 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 return
             }
 
-            guard !windowScene.isFullScreen else {
-                geometryRequestInFlight = false
-                return
-            }
-
-            guard let contentSize = requestedContentSize else {
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+            guard !windowScene.isFullScreen, let contentSize = requestedContentSize else {
+                finishLaunch()
                 return
             }
             let currentSystemFrame = windowScene.effectiveGeometry.systemFrame
@@ -820,9 +856,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 currentContentSize,
                 contentSize
             ) {
-                updateAccessibilityGeometry()
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+                validateLaunchSize(contentSize, attempt: geometryUpdateAttempts)
                 return
             }
 
@@ -876,6 +910,7 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             let requestAttempt = geometryUpdateAttempts
             windowScene.requestGeometryUpdate(preferences) { [weak self] error in
                 guard let self,
+                      geometryRequestInFlight,
                       geometryUpdateAttempts == requestAttempt else {
                     return
                 }
@@ -885,6 +920,14 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                 )
                 retryGeometryUpdate()
             }
+            validateLaunchSize(contentSize, attempt: requestAttempt)
+        }
+
+        // Catalyst can restore the previous frame after the toolbar is
+        // installed, even when the first check already sees the right size.
+        private func validateLaunchSize(
+            _ contentSize: CGSize, attempt requestAttempt: Int, confirming: Bool = false
+        ) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 [weak self] in
                 guard let self,
@@ -907,17 +950,30 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
                     retryGeometryUpdate()
                     return
                 }
-                geometryRequestInFlight = false
-                geometryUpdateCompleted = true
+                if confirming {
+                    finishLaunch()
+                } else {
+                    validateLaunchSize(contentSize, attempt: requestAttempt, confirming: true)
+                }
+            }
+        }
+
+        private func finishLaunch() {
+            geometryRequestInFlight = false
+            geometryUpdateCompleted = true
+            isAccessibilityElement = true
+            updateAccessibilityGeometry()
+            if let scene = window?.windowScene {
+                OfflineUITestWindowCoordinator.didFinishSizing(scene)
             }
         }
 
         private func retryGeometryUpdate() {
             geometryRequestInFlight = false
-            geometryUpdateCompleted = false
-            guard geometryUpdateAttempts < 3,
-                  !geometryRetryScheduled,
-                  geometryRetryCount < 30 else {
+            guard !geometryRetryScheduled else { return }
+            guard geometryUpdateAttempts < 3, geometryRetryCount < 30 else {
+                // Publish the actual size so a failed request is diagnosable.
+                finishLaunch()
                 return
             }
 
@@ -934,7 +990,8 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
 
         private func updateAccessibilityGeometry() {
             let contentSize = bounds.size
-            guard window != nil,
+            guard geometryUpdateCompleted,
+                  window != nil,
                   contentSize.width.isFinite,
                   contentSize.height.isFinite,
                   contentSize.width > 0,
@@ -951,14 +1008,22 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
             let presentation = window?.windowScene?.isFullScreen == true
                 ? "full-screen"
                 : "windowed"
-            let geometryComponents = [
+            var geometryComponents = [
                 contentGeometry,
                 "window-\(windowGeometry)",
                 "system-\(systemGeometry)",
                 presentation,
             ]
+            if requestsAccessibilityTraits, traitCollection.accessibilityContrast == .high,
+               traitCollection.preferredContentSizeCategory == .accessibilityExtraLarge {
+                geometryComponents.append("high-contrast-ax3")
+            }
             accessibilityValue = geometryComponents.joined(separator: "|")
         }
+
+        private let requestsAccessibilityTraits = ProcessInfo.processInfo.arguments.contains(
+            SurroundUITestContract.catalystAccessibilityLaunchArgument
+        )
 
         private func formattedGeometry(_ size: CGSize?) -> String {
             guard let size else { return "unavailable" }
@@ -992,92 +1057,42 @@ private struct CatalystUITestWindowPositioner: UIViewRepresentable {
     }
 }
 
+@MainActor
 private enum OfflineUITestWindowCoordinator {
     enum Claim: Equatable {
         case primary
-        case freshDefault
+        case additional
         case rejected
     }
 
     private static var claimedSessionIdentifier: String?
-    private static var defaultSizeBootstrapSessionIdentifier: String?
-    private static var defaultSizeBootstrapSessionIdentifiers = Set<String>()
-    private static var freshDefaultRequestStarted = false
-    private static var freshDefaultSessionIdentifier: String?
+    private static var launchSessions = Set<String>()
+    private static var primaryWindowReady = false
 
-    static func claim(_ windowScene: UIWindowScene) -> Claim {
-        let sessionIdentifier = windowScene.session.persistentIdentifier
-        if SurroundUITestContract.shouldUseCatalystDefaultWindowSize {
-            if let freshDefaultSessionIdentifier {
-                return freshDefaultSessionIdentifier == sessionIdentifier
-                    ? .freshDefault
-                    : .rejected
-            }
-            if let defaultSizeBootstrapSessionIdentifier {
-                if defaultSizeBootstrapSessionIdentifier
-                    == sessionIdentifier {
-                    return .primary
-                }
-
-                guard freshDefaultRequestStarted,
-                      !defaultSizeBootstrapSessionIdentifiers.contains(
-                        sessionIdentifier
-                      ) else {
-                    return .rejected
-                }
-
-                // A sessionless activation request creates exactly one fresh
-                // WindowGroup scene after the restored bootstrap sessions.
-                freshDefaultSessionIdentifier = sessionIdentifier
-                claimedSessionIdentifier = sessionIdentifier
-                return .freshDefault
-            }
-
-            defaultSizeBootstrapSessionIdentifier = sessionIdentifier
-            claimedSessionIdentifier = sessionIdentifier
-            return .primary
-        }
-        if let claimedSessionIdentifier {
-            return claimedSessionIdentifier == sessionIdentifier
-                ? .primary
-                : .rejected
-        } else {
-            claimedSessionIdentifier = sessionIdentifier
-            return .primary
+    static func didFinishSizing(_ scene: UIWindowScene) {
+        if scene.session.persistentIdentifier == claimedSessionIdentifier {
+            primaryWindowReady = true
         }
     }
 
-    static func openFreshDefaultScene(from bootstrapScene: UIWindowScene) {
-        guard SurroundUITestContract.shouldUseCatalystDefaultWindowSize,
-              defaultSizeBootstrapSessionIdentifier
-                == bootstrapScene.session.persistentIdentifier,
-              !freshDefaultRequestStarted else {
-            return
-        }
+    /// Discard stale restored scenes once. A new main or game window
+    /// opened during the journey is deliberately part of the test.
+    static func isBootstrap(_ session: UISceneSession) -> Bool {
+        launchSessions.contains(session.persistentIdentifier)
+    }
 
-        let openSessions = UIApplication.shared.openSessions
-        defaultSizeBootstrapSessionIdentifiers = Set(
-            openSessions.map(\.persistentIdentifier)
-        )
-        freshDefaultRequestStarted = true
-
-        for session in openSessions
-            where session.persistentIdentifier
-                != bootstrapScene.session.persistentIdentifier {
-            UIApplication.shared.requestSceneSessionDestruction(
-                session,
-                options: nil
-            )
+    static func claim(_ windowScene: UIWindowScene) -> Claim {
+        let sessionIdentifier = windowScene.session.persistentIdentifier
+        if let claimedSessionIdentifier {
+            if claimedSessionIdentifier == sessionIdentifier { return .primary }
+            // Restored sessions can connect after the first openSessions
+            // snapshot. The journey opens new windows only after launchMac
+            // has the settled geometry of the primary window.
+            return primaryWindowReady && !isBootstrap(windowScene.session) ? .additional : .rejected
         }
-
-        UIApplication.shared.activateSceneSession(
-            for: UISceneSessionActivationRequest()
-        ) { error in
-            print(
-                "Offline UI-test fresh default scene activation failed: "
-                    + error.localizedDescription
-            )
-        }
+        launchSessions = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
+        claimedSessionIdentifier = sessionIdentifier
+        return .primary
     }
 }
 #endif

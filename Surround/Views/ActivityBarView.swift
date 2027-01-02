@@ -171,6 +171,7 @@ private struct ActivityBarContext {
 /// paused; or one that started elsewhere, with Open game. Observing the
 /// game redraws its clock, and the time VoiceOver reads, each second.
 private struct ActivityBarGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let isStarted: Bool
     /// What line two says in its place while the window's status shows.
@@ -219,7 +220,8 @@ private struct ActivityBarGameRow: View {
         let clockState = facts.clock(color)
         let timeLeft = facts.chipTimeLeft(color)
         let isSuddenDeath = isYourMove && clockState.running && clockState.suddenDeath
-        let rank = ActivityRowContents.rank(facts.opponent)
+        let content = ActivityRowContents.liveGame(facts, hidesRank: hidesRank)
+        let rank = content.rank
         let clock = ActivityBarClockFace(
             time: timeLeft.map(GameControlClock.init(timeLeft:)), color: color,
             mark: isSuddenDeath ? ActivityBarMarks.suddenDeath : nil,
@@ -228,7 +230,7 @@ private struct ActivityBarGameRow: View {
         )
         return ActivityBarRowModel(
             tile: .user(facts.opponent), lineOne: name, rank: rank,
-            lineTwo: lineTwoStatus ?? .text(ActivityRowContents.liveGame(facts).detail),
+            lineTwo: lineTwoStatus ?? .text(content.detail),
             clock: clock,
             lead: ActivityBarLeadModel(
                 accessibility: .liveGame(opponent: name, rank: rank, isYourMove: isYourMove, isSuddenDeath: isSuddenDeath,
@@ -243,13 +245,14 @@ private struct ActivityBarGameRow: View {
 /// A live challenge sent to you: View opens its full card in Activity, and
 /// the rest of the row opens Activity. Never an inline Accept.
 private struct ActivityBarChallengeRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let challenge: OGSDirectChallenge
     let model: ActivityModel.Challenge
     let status: RootConnectionLine.Words?
     let context: ActivityBarContext
 
     var body: some View {
-        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive)
+        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive, hidesRank: hidesRank)
         let itemID = ActivityModel.Item.challenge(model).id
         let name = content.title
         let row = ActivityBarRowModel(
@@ -354,7 +357,7 @@ private struct ActivityBarWaitingFace: View {
             action: withdrawsInPlace ? ActivityBarActionModel(
                 action: .withdraw, label: ActivityBarWords.action(.withdraw),
                 accessibilityLabel: ActivityBarAccessibility.withdraw(title: content.title, details: steady),
-                isEnabled: !context.isOffline,
+                isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                 tap: {
                     switch target {
                     case .search(let entry):
@@ -458,6 +461,7 @@ private struct ActivityBarStatusRow: View {
 private struct ActivityBarResultRow: View {
     let result: ActivityBarResult
     let context: ActivityBarContext
+    @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
     var body: some View {
@@ -475,7 +479,8 @@ private struct ActivityBarResultRow: View {
                 lead: ActivityBarLeadModel(accessibility: accessibility, largeContent: accessibility.label, tap: nil),
                 action: result.state == .failed ? ActivityBarActionModel(
                     action: .retry, label: ActivityBarWords.action(.retry),
-                    accessibilityLabel: ActivityBarWords.action(.retry), isEnabled: !context.isOffline,
+                    accessibilityLabel: ActivityBarWords.action(.retry),
+                    isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                     tap: { results.retry(itemID: itemID, session: results.chromeSession) }
                 ) : nil
             ),
@@ -548,7 +553,9 @@ private struct ActivityBarActionModel {
     var label: String
     var accessibilityLabel: String
     var identifier = ID.activityBarAction
-    var isEnabled = true
+    var isOffline = false
+    var isPending = false
+    var isEnabled: Bool { !isOffline && !isPending }
     var tap: () -> Void
 }
 
@@ -930,7 +937,7 @@ private struct ActivityBarActionButton: View {
         .frame(width: width)
         .disabled(!model.isEnabled)
         .accessibilityLabel(Text(verbatim: model.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: model.isEnabled ? "" : ActivityBarWords.reconnecting))
+        .accessibilityValue(Text(verbatim: model.isOffline ? ActivityBarWords.reconnecting : ""))
         .accessibilityShowsLargeContentViewer {
             Text(verbatim: model.label)
         }

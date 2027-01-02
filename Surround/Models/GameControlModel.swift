@@ -860,13 +860,16 @@ enum ConversationGameControlPlacement: Equatable {
         var isCompactWidth: Bool
         var isCompactHeight: Bool
         var isCatalyst = false
+        /// A narrow Mac pane leaves space for the same badged icon used
+        /// by a pushed conversation, alongside the player's name.
+        var macPaneFitsChip = true
     }
 
     init(_ input: Input) {
         if input.isInActivityStack {
             self = .none
         } else if input.isCatalyst {
-            self = input.isPane ? .headingChip : .macToolbarIcon
+            self = input.isPane && input.macPaneFitsChip ? .headingChip : .macToolbarIcon
         } else if input.isVerticalToolbar {
             self = input.isCompactWidth && input.isCompactHeight ? .none : .railIcon
         } else if input.isPane {
@@ -1561,8 +1564,10 @@ struct GameControlPopover: Equatable {
     /// What follows the control in its bar, from which a native item's
     /// place is worked out.
     struct Followers: Equatable {
-        /// The modes, Zen and Options, and Back where it is in their group.
+        /// Native buttons after Activity, excluding any hosted group.
         var buttons: Int
+        /// The Mac's variable-width mode buttons and their gap to the next item.
+        var modeGroupWidth: CGFloat = 0
         /// The theme's button, which has its own circle between the control
         /// and the others on the rail, and comes before the control elsewhere.
         var hasThemeButton = false
@@ -1664,10 +1669,10 @@ struct GameControlPopover: Equatable {
             let inset = (groupEnd + (CGFloat(followers.buttons) + 0.5) * 57.5).rounded()
             center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 48)
         case .wideTopBar, .compactTopBar:
-            // The Mac's toolbar: the last button's center is 27 pt from the
-            // edge, and the others are 44 pt apart.
-            let inset = 27 + 44 * CGFloat(followers.buttons)
-            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: 22)
+            // On Mac the native buttons have 44 pt pitch. The hosted mode
+            // group between Activity and Game Layout sizes to fit the window.
+            let inset = 27 + 44 * CGFloat(followers.buttons) + followers.modeGroupWidth
+            center = CGPoint(x: rightToLeft ? inset : bounds.width - inset, y: form == .mac ? 26 : 22)
         }
         let frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
         return ActivityRequest.anchor(frame, inside: bounds.size)

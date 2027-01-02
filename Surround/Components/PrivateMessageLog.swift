@@ -57,7 +57,7 @@ struct PrivateMessageLine: View {
                         .frame(height: 0.5)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 18)
+                .padding(.vertical, MessagesStyle.mac ? 12 : 18)
             }
             HStack(alignment: .bottom, spacing: 0) {
                 if isOutgoing {
@@ -67,15 +67,17 @@ struct PrivateMessageLine: View {
                     if showsSenderName {
                         Text(message.from.username)
                             .font(.caption2.weight(.semibold))
-                            .foregroundColor(message.from.uiColor)
+                            .foregroundColor(message.from.nameLabelColor)
                             .padding(.horizontal, 10)
                     }
                     Text(message.content.message)
                         .font(.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(MessagesStyle.mac && isOutgoing ? Color.white : Color.primary)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 14))
+                        .padding(.vertical, MessagesStyle.mac ? 7 : 8)
+                        .background(MessagesStyle.mac && isOutgoing ? MessagesStyle.actionFill : Color(.systemGray5),
+                                    in: RoundedRectangle(cornerRadius: 14))
+                        .frame(maxWidth: MessagesStyle.mac ? 540 : nil, alignment: isOutgoing ? .trailing : .leading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 if !isOutgoing {
@@ -182,13 +184,16 @@ private struct PrivateMessageComposer: View {
                             .disabled(!state.sendIsEnabled)
                     }
                 }
-                HStack(spacing: 10) {
+                HStack(spacing: MessagesStyle.mac ? 8 : 10) {
                     messageField
+                        #if targetEnvironment(macCatalyst)
+                        .textFieldStyle(.plain)
+                        #endif
                         .focused($isFocused)
                         .font(.body)
                         .submitLabel(.send)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
+                        .padding(.horizontal, MessagesStyle.mac ? 12 : 16)
+                        .frame(minHeight: MessagesStyle.mac ? 34 : 44)
                         .background(Color(.secondarySystemBackground), in: Capsule())
                         .disabled(!state.fieldIsEnabled)
                         .accessibilityIdentifier(options.fieldIdentifier)
@@ -198,7 +203,7 @@ private struct PrivateMessageComposer: View {
                         }
                     if sendSession.isSending {
                         ProgressView()
-                            .frame(width: 44, height: 44)
+                            .frame(width: MessagesStyle.actionSize, height: MessagesStyle.actionSize)
                     } else {
                         Button(action: sendMessage) {
                             Image(systemName: "arrow.up")
@@ -207,13 +212,17 @@ private struct PrivateMessageComposer: View {
                                     !state.sendIsEnabled
                                         ? Color(.secondaryLabel) : .white
                                 )
-                                .frame(width: 44, height: 44)
+                                .frame(width: MessagesStyle.actionSize, height: MessagesStyle.actionSize)
                                 .background(
                                     !state.sendIsEnabled
                                         ? Color(.systemGray3) : Color.accentColor,
                                     in: Circle()
                                 )
                         }
+                        #if targetEnvironment(macCatalyst)
+                        .buttonStyle(.plain)
+                        .help("Send message")
+                        #endif
                         .disabled(!state.sendIsEnabled)
                         .accessibilityLabel("Send message")
                         .accessibilityValue(Text("Reconnecting…"), isEnabled: state.readsReconnecting)
@@ -224,7 +233,7 @@ private struct PrivateMessageComposer: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, MessagesStyle.mac ? 9 : 10)
         .onDisappear {
             isFocused = false
         }
@@ -543,6 +552,7 @@ private struct PrivateMessageTranscriptIdentity: Hashable {
 }
 
 struct PrivateMessageLog: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @EnvironmentObject var ogs: OGSService
@@ -654,7 +664,7 @@ struct PrivateMessageLog: View {
                         "View \(peer.username)’s profile",
                         comment: "Accessibility label for a button that opens a player's profile"
                     ))
-                    .accessibilityValue(Text(verbatim: peer.usernameAndRank))
+                    .accessibilityValue(Text(verbatim: peer.usernameAndRank(hidesRank: hidesRank)))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileMessageToolbarEntry(peer.id))
                 }
             }

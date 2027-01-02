@@ -7,6 +7,20 @@
 
 import SwiftUI
 
+extension View {
+    /// Keep the sender's profile, links and the row's margins out of the
+    /// board preview. A row can leave a lazy stack without a pointer exit.
+    @ViewBuilder
+    func chatPointerPreview(enabled: Bool = true, changed: @escaping (Bool) -> Void) -> some View {
+        if enabled && WindowCommandHost.isSupported {
+            onHover(perform: changed)
+                .onDisappear { changed(false) }
+        } else {
+            self
+        }
+    }
+}
+
 private func gameChatReviewLabel(reviewID: Int) -> Text {
     Text(
         "Review: #\(String(reviewID))",
@@ -19,12 +33,15 @@ struct ChatLine: View {
     @Environment(\.surroundTheme) private var theme
 
     var chatLine: OGSChatLine
+    var hidesRank = false
     var showUsername = true
     var horizontalAlignment: HorizontalAlignment = .leading
     var isSelected = false
     var accessibilityIdentifier = ""
     var select: () -> Void = {}
+    var previewVariation: ((Bool) -> Void)?
     var openProfile: (() -> Void)?
+    var openInAnalysis: (() -> Void)?
 
     private var isThirdPerson: Bool {
         chatLine.isPlainTextBody && chatLine.body.hasPrefix("/me ")
@@ -42,7 +59,7 @@ struct ChatLine: View {
     private var messageAccessibilityLabel: Text {
         // A merged row can omit its visible sender. Each message still needs
         // that context when VoiceOver focuses the bubble independently.
-        let sender = Text(verbatim: chatLine.user.usernameAndRank)
+        let sender = Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank))
         let body: Text
         if let reviewID = chatLine.reviewID {
             body = gameChatReviewLabel(reviewID: reviewID)
@@ -86,7 +103,7 @@ struct ChatLine: View {
             result.append(AttributedString(String(body[index..<coordinateRange.lowerBound])))
             var highlighted = AttributedString(String(body[coordinateRange]))
             highlighted.foregroundColor = theme.chatCoordinateForeground
-            highlighted.font = .callout.bold()
+            highlighted.font = GameChatMetrics.messageFont.bold()
             result.append(highlighted)
             index = coordinateRange.upperBound
         }
@@ -96,7 +113,7 @@ struct ChatLine: View {
 
     @ViewBuilder
     private var username: some View {
-        let username = Text(verbatim: "\(chatLine.user.usernameAndRank)")
+        let username = Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank))
         if isThirdPerson {
             username.italic()
         } else {
@@ -125,7 +142,7 @@ struct ChatLine: View {
                     comment: "Accessibility label for a button that opens a player's profile"
                 )
             )
-            .accessibilityValue(Text(verbatim: chatLine.user.usernameAndRank))
+            .accessibilityValue(Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank)))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileChatEntry(chatLine.id))
         } else {
             username
@@ -148,19 +165,6 @@ struct ChatLine: View {
             chatBody.italic()
         } else {
             chatBody
-        }
-    }
-
-    private var bubbleColor: Color {
-        switch chatLine.channel {
-        case .malkovich:
-            return Color(.systemGreen).opacity(0.2)
-        case .personal:
-            return Color(.systemBlue).opacity(0.2)
-        case .hidden:
-            return Color(.systemPurple).opacity(0.2)
-        case .main, .spectator, .shadowban:
-            return theme.chatBubble
         }
     }
 
@@ -219,7 +223,7 @@ struct ChatLine: View {
             if chatLine.user.id == 0 && chatLine.user.username == "system" {
                 Spacer()
                 renderedChatBody
-                    .font(.callout.bold())
+                    .font(GameChatMetrics.messageFont.bold())
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -254,13 +258,17 @@ struct ChatLine: View {
                 VStack(alignment: horizontalAlignment, spacing: 2) {
                     if showUsername {
                         sender
-                            .font(.caption2).bold()
-                            .foregroundColor(chatLine.user.uiColor)
+                            .font(GameChatMetrics.captionFont).bold()
+                            .foregroundColor(chatLine.user.nameLabelColor)
                     }
                     VStack(alignment: horizontalAlignment, spacing: 2) {
                         channelBadge
-                            .font(.caption2.bold())
+                            .font(GameChatMetrics.captionFont.bold())
+                            #if targetEnvironment(macCatalyst)
+                            .foregroundStyle(SurroundTheme.chatPrivacyLabel)
+                            #else
                             .foregroundStyle(.secondary)
+                            #endif
                         if let variation = chatLine.variation {
                             BoardView(
                                 boardPosition: variation.position,
@@ -271,12 +279,12 @@ struct ChatLine: View {
                                 .padding(.top, 5)
                         }
                         renderedChatBody
-                            .font(.callout)
+                            .font(GameChatMetrics.messageFont)
                             .textSelection(.enabled)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(bubbleColor)
+                    .background(theme.chatBubble(for: chatLine.channel))
                     .cornerRadius(10)
                     .overlay {
                         RoundedRectangle(cornerRadius: 10)
@@ -305,6 +313,8 @@ struct ChatLine: View {
                             select()
                         }
                     }
+                    .variationActions(openInAnalysis)
+                    .chatPointerPreview(enabled: previewVariation != nil) { previewVariation?($0) }
                 }
                 if case .leading = horizontalAlignment {
                     Spacer()
@@ -315,6 +325,19 @@ struct ChatLine: View {
 }
 
 private extension View {
+    @ViewBuilder
+    func variationActions(_ open: (() -> Void)?) -> some View {
+        if let open {
+            contextMenu {
+                Button("Open in Analysis", systemImage: "arrow.triangle.branch", action: open)
+                    .accessibilityIdentifier("game.chat.openInAnalysis")
+            }
+            .accessibilityAction(named: Text("Open in Analysis"), open)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     func reviewAccessibilityLabel(reviewID: Int?) -> some View {
         if let reviewID {

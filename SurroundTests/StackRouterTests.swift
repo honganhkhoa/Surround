@@ -11,6 +11,335 @@ final class StackRouterTests: XCTestCase {
     private var firstPlayer: User { User(username: "First player", id: 101) }
     private var secondPlayer: User { User(username: "Second player", id: 102) }
 
+    func testOnlyTheOriginatingChallengeSheetDismissesOnConfirmation() throws {
+        var home = HomeViewParameters()
+        home.showingNewGameView = true
+        let first = try XCTUnwrap(home.newGamePresentation)
+        home.showingNewGameView = true
+        XCTAssertEqual(home.newGamePresentation, first)
+        home.showingNewGameView = false
+        home.showingNewGameView = true
+        let second = try XCTUnwrap(home.newGamePresentation)
+        home.dismissGameSetup(first)
+        XCTAssertEqual(home.newGamePresentation, second)
+
+        var other = HomeViewParameters()
+        other.showingPreferredSettings = true
+        let settings = try XCTUnwrap(other.preferredSettingsPresentation)
+        other.dismissGameSetup(second)
+        XCTAssertEqual(other.preferredSettingsPresentation, settings)
+        other.showingPreferredSettings = false
+        other.showingPreferredSettings = true
+        let reopened = try XCTUnwrap(other.preferredSettingsPresentation)
+        other.dismissGameSetup(settings)
+        other.dismissGameSetup(nil)
+        XCTAssertEqual(other.preferredSettingsPresentation, reopened)
+        home.dismissGameSetup(second)
+        other.dismissGameSetup(reopened)
+        XCTAssertFalse(home.showingNewGameView)
+        XCTAssertFalse(other.showingPreferredSettings)
+    }
+
+    func testGameTurnCycleFollowsHomeOrderWithoutRepeats() {
+        func check(_ waiting: [Int], from current: Int?, next: Int?, previous: Int?,
+                   line: UInt = #line) {
+            let cycle = GameTurnCycle(waiting: waiting, current: current)
+            XCTAssertEqual(cycle.next, next, line: line)
+            XCTAssertEqual(cycle.previous, previous, line: line)
+        }
+        check([], from: nil, next: nil, previous: nil)
+        check([-1, 0, 11], from: nil, next: 11, previous: 11)
+        check([11, 11], from: 11, next: nil, previous: nil)
+        let ids = [11, 22, 11, 33, 22]
+        check(ids, from: nil, next: 11, previous: 33)
+        check(ids, from: 44, next: 11, previous: 33)
+        check(ids, from: 11, next: 22, previous: 33)
+        check(ids, from: 22, next: 33, previous: 11)
+        check(ids, from: 33, next: 11, previous: 22)
+    }
+
+    @MainActor
+    func testBackCommandCannotPopAnotherTabOrAnotherDestination() {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        nav.visitTurn(game)
+        nav.chooseWindowDestination(.publicGames)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertEqual(home.path, [.homeGame])
+        nav.chooseWindowDestination(.home)
+        home.openProfile(playerID: 101)
+        let path = home.path
+        XCTAssertEqual(path.count, 2)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertEqual(home.path, path)
+        if let profile = path.last { nav.goBack(from: profile, in: .home) }
+        XCTAssertEqual(home.path, [.homeGame])
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertTrue(home.path.isEmpty)
+    }
+
+    @MainActor
+    func testTurnCycleCannotReplaceAStagedStoneUnderAProfileOrOnAnotherTab() throws {
+        let nav = NavigationService(), other = NavigationService()
+        let home = nav.stack(for: .home)
+        let first = NavigationProbe.game(41), next = NavigationProbe.game(42)
+        nav.visitTurn(first)
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        let owner = UUID(), replacement = UUID()
+        home.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: owner)
+        home.openProfile(playerID: 101)
+        let path = home.path
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, path)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        other.visitTurn(next)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+
+        home.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: replacement)
+        home.reportGameEdit(nil, owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        home.reportGameEdit(nil, owner: replacement)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+    }
+
+    @MainActor
+    func testTurnCycleKeepsAStudyHiddenOnHomeUntilItsBoardIsInFront() throws {
+        let nav = NavigationService(), home = nav.stack(for: .home)
+        nav.visitTurn(NavigationProbe.game(41))
+        let ticket = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        let next = NavigationProbe.game(42)
+        home.reportGameEdit(.init(ticket: ticket, kind: .study), owner: UUID())
+        XCTAssertTrue(nav.canCycleTurns, "A visible study still offers the usual game switch")
+
+        nav.select(.publicGames)
+        XCTAssertFalse(nav.offersTurnCycle)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+
+        nav.select(.home)
+        home.openProfile(playerID: 101)
+        let top = try XCTUnwrap(home.path.last)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path.last, top)
+        XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
+        nav.goBack(from: top, in: .home)
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertFalse(nav.hasWorkToPreserve)
+    }
+
+    @MainActor
+    func testTurnCycleKeepsAHomeChallengeDraftUnderTheOpponentPicker() throws {
+        let nav = NavigationService(), home = nav.stack(for: .home)
+        let next = NavigationProbe.game(42)
+        nav.showHomeGame(NavigationProbe.game(41))
+        home.openProfile(firstPlayer)
+        home.openChallenge(for: firstPlayer)
+        let draft = try XCTUnwrap(home.drafts.values.first)
+        edit(draft)
+        home.openOpponentPicker(for: draft)
+        let path = home.path
+        XCTAssertFalse(nav.offersTurnCycle)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, path)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 41)
+        XCTAssertTrue(home.drafts[draft.id] === draft)
+        assertEditsRetained(draft)
+
+        let other = nav.stack(for: .publicGames)
+        other.openChallenge(for: secondPlayer)
+        let otherDraft = try XCTUnwrap(other.drafts.values.first)
+        home.remove(.challenge(draft.id))
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(other.drafts[otherDraft.id] === otherDraft)
+    }
+
+    @MainActor
+    func testPoppingReplacingAndDisconnectingReleaseTurnProtection() throws {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        let board = NavigationProbe.game(41), owner = UUID()
+        nav.showHomeGame(board)
+        let old = try XCTUnwrap(home.pages[.homeGame]?.ticket)
+        home.reportGameEdit(.init(ticket: old, kind: .stone), owner: owner)
+        nav.showHomeGame(NavigationProbe.game(42))
+        XCTAssertFalse(home.hasStagedStone)
+        home.reportGameEdit(.init(ticket: old, kind: .stone), owner: owner)
+        XCTAssertFalse(home.hasStagedStone, "A disappearing view cannot protect a new page")
+        home.reportGameEdit(.init(ticket: try XCTUnwrap(home.pages[.homeGame]?.ticket), kind: .stone), owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        nav.goBack(from: .homeGame, in: .home)
+        XCTAssertFalse(home.hasStagedStone)
+        nav.showHomeGame(board)
+        home.reportGameEdit(.init(ticket: try XCTUnwrap(home.pages[.homeGame]?.ticket), kind: .stone), owner: owner)
+        XCTAssertTrue(home.hasStagedStone)
+        nav.windowClosed()
+        XCTAssertFalse(home.hasStagedStone)
+        XCTAssertTrue(home.pages[.homeGame]?.game === board)
+    }
+
+    @MainActor
+    func testNextTurnReusesHomeGameAndPreservesOtherTabsAndWindows() {
+        let nav = NavigationService()
+        let other = NavigationService()
+        let home = nav.stack(for: .home)
+        let messages = nav.stack(for: .privateMessages)
+        let first = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(41))
+        let next = Game(width: 9, height: 9, blackName: "Black", whiteName: "White", gameId: .OGS(42))
+        nav.chooseWindowDestination(.privateMessages)
+        messages.push(.conversation(101))
+        other.showHomeGame(next)
+        nav.visitTurn(first)
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 41)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.path, [.homeGame])
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+        XCTAssertEqual(messages.path, [.conversation(101)])
+        XCTAssertEqual(other.stack(for: .home).path, [.homeGame])
+    }
+
+    #if targetEnvironment(macCatalyst)
+    @MainActor
+    func testMacStoreBelongsToTheWindowAndYieldsToADeepLink() throws {
+        let nav = NavigationService()
+        let other = NavigationService()
+        nav.home.showingNewGameView = true
+        nav.showMacStore(.support)
+        XCTAssertNil(nav.macStore)
+        nav.home.showingNewGameView = false
+        nav.showMacStore(.themes)
+        other.showMacStore(.support)
+        nav.showMacStore(.theme(.frostPine))
+        XCTAssertEqual(nav.macStore, .themes)
+        nav.handle(route: try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42)))
+        XCTAssertNil(nav.macStore)
+        XCTAssertEqual(nav.gameLoading(in: .publicGames), 42)
+        XCTAssertEqual(other.macStore, .support)
+        other.windowClosed()
+        XCTAssertNil(other.macStore)
+    }
+
+    @MainActor
+    func testMacDemoReturnsToItsOpeningTabWithoutReplacingTheSession() {
+        let nav = NavigationService()
+        let home = nav.stack(for: .home)
+        home.openProfile(firstPlayer)
+        let original = home.path
+        let session = NSObject()
+        nav.demoGames.open(session)
+        nav.updateMacDemoRoute()
+        nav.updateMacDemoRoute()
+        XCTAssertEqual(home.path, original + [.macDemo])
+        XCTAssertTrue(home.pages.isEmpty)
+        XCTAssertFalse(StackRoute.macDemo.drawsActivityBar)
+        nav.select(.privateMessages)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertTrue(nav.demoGames.presentation === session)
+        home.swiftUIWrites(original)
+        XCTAssertEqual(home.path, original)
+        XCTAssertNil(nav.demoGames.presentation)
+        XCTAssertFalse(nav.returnToMacDemo())
+        XCTAssertEqual(home.users[firstPlayer.id]?.username, firstPlayer.username)
+    }
+
+    @MainActor
+    func testTurnCycleKeepsTheHomeDemoEvenFromAnotherTab() {
+        let nav = NavigationService(), other = NavigationService()
+        let home = nav.stack(for: .home)
+        let board = NSObject(), next = NavigationProbe.game(42)
+        nav.demoGames.open(board)
+        nav.updateMacDemoRoute()
+        XCTAssertFalse(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertTrue(nav.demoGames.presentation === board)
+        nav.select(.publicGames)
+        nav.visitTurn(next)
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertEqual(home.path, [.macDemo])
+        XCTAssertTrue(nav.demoGames.presentation === board)
+        other.visitTurn(next)
+        XCTAssertEqual(other.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(nav.returnToMacDemo())
+        nav.goBack(from: .macDemo, in: .home)
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(next)
+        XCTAssertEqual(home.pages[.homeGame]?.gameID, 42)
+    }
+
+    @MainActor
+    func testATurnCanStillOpenWhenTheDemoLivesOnAnotherTab() {
+        let nav = NavigationService()
+        let board = NSObject()
+        nav.select(.publicGames)
+        nav.demoGames.open(board)
+        nav.updateMacDemoRoute()
+        XCTAssertTrue(nav.canCycleTurns)
+        nav.visitTurn(NavigationProbe.game(42))
+        XCTAssertEqual(nav.rootView, .home)
+        XCTAssertEqual(nav.stack(for: .home).pages[.homeGame]?.gameID, 42)
+        XCTAssertTrue(nav.returnToMacDemo())
+        XCTAssertEqual(nav.rootView, .publicGames)
+        XCTAssertTrue(nav.demoGames.presentation === board)
+    }
+
+    @MainActor
+    func testMacLinkAndActivityOpenBothRetireAnOffscreenDemo() throws {
+        for isLink in [true, false] {
+            let nav = NavigationService()
+            nav.select(.profile)
+            let stack = nav.stack(for: .profile)
+            nav.demoGames.open(NSObject())
+            nav.updateMacDemoRoute()
+            XCTAssertEqual(stack.path, [.macDemo])
+            nav.select(.home)
+            let route = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 42))
+            if isLink { nav.handle(route: route) } else { nav.requestGameOpen(route) }
+            XCTAssertEqual(nav.rootView, .publicGames)
+            XCTAssertEqual(nav.gameLoading(in: .publicGames), 42)
+            XCTAssertNil(nav.demoGames.presentation)
+            XCTAssertTrue(stack.path.isEmpty)
+            XCTAssertFalse(nav.returnToMacDemo())
+        }
+    }
+
+    @MainActor
+    func testMacDemoIsLocalToItsWindowAndEndsWithIt() {
+        let window = NavigationService()
+        let second = NavigationService()
+        let other = NSObject()
+        window.demoGames.open(NSObject())
+        second.demoGames.open(other)
+        window.updateMacDemoRoute()
+        second.updateMacDemoRoute()
+        window.windowClosed()
+        XCTAssertNil(window.demoGames.presentation)
+        XCTAssertTrue(window.stack(for: .home).path.isEmpty)
+        XCTAssertTrue(second.demoGames.presentation === other)
+        XCTAssertEqual(second.stack(for: .home).path, [.macDemo])
+        let sheet = Router()
+        sheet.present(.macDemo)
+        sheet.presentMacDemo { XCTFail("A sheet may not own the demo") }
+        XCTAssertTrue(sheet.path.isEmpty)
+    }
+    #endif
+
     /// A tab's stack outlives its views. While SwiftUI builds a tab again,
     /// as for a new account, the new view appears before the old one goes,
     /// and the stack stays active throughout: a game in it keeps its
@@ -500,19 +829,56 @@ final class StackRouterTests: XCTestCase {
         XCTAssertTrue(router.pages.isEmpty)
     }
 
+    @MainActor
+    func testGameWindowProfileKeepsTheOriginalBoardAndBackTargetsItsOwnStack() throws {
+        let nav = NavigationService(gameWindow: .game(123))
+        let router = Router()
+        let host = UUID()
+        nav.hostAppeared(host, of: router, inSelectedTab: true)
+        let other = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(124))
+        var opened: [(Int, Game?)] = []
+        router.openRelatedGame = { opened.append(($0, $1)) }
+        router.openProfile(firstPlayer)
+        let profile = try XCTUnwrap(router.path.last)
+        router.openHistory(for: firstPlayer)
+        let history = try XCTUnwrap(router.path.last)
+        router.openGame(other, using: nav)
+        router.openGame(gameID: 125, using: nav)
+        XCTAssertEqual(opened.map(\.0), [124, 125])
+        XCTAssertIdentical(opened.first?.1, other)
+        XCTAssertNil(opened.last?.1)
+        XCTAssertEqual(router.path, [profile, history])
+        XCTAssertTrue(router.pages.isEmpty)
+
+        let anotherWindow = NavigationService(gameWindow: .game(126))
+        anotherWindow.goBack(from: history, in: .home, gameStack: router)
+        nav.goBack(from: profile, in: .home, gameStack: router)
+        XCTAssertEqual(router.path, [profile, history])
+        nav.goBack(from: history, in: .home, gameStack: router)
+        XCTAssertEqual(router.path, [profile])
+        router.openGame(gameID: 123, using: nav)
+        XCTAssertTrue(router.path.isEmpty)
+        XCTAssertEqual(opened.count, 2)
+        router.hostDisappeared(host)
+        router.openGame(other, using: nav)
+        XCTAssertEqual(opened.count, 2)
+    }
+
     func testAStackWhoseGamesOpenElsewherePushesNoGame() {
         let router = Router()
         let nav = NavigationService()
         let game = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(123))
-        var opened = [Int]()
-        router.gameOpenOverride = { opened.append($0) }
+        var opened = [(Int, Game?)]()
+        router.gameOpenOverride = { opened.append(($0, $1)) }
         router.openProfile(firstPlayer)
         router.openGame(game, using: nav)
         router.openAbout(OGSPlayerProfile(user: firstPlayer, about: "Game link"))
         router.openGame(gameID: 124, using: nav)
         router.openGame(gameID: 0, using: nav)
 
-        XCTAssertEqual(opened, [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
+        XCTAssertEqual(opened.map(\.0), [123, 124], "Each game opens outside the stack; an invalid id opens nothing.")
+        XCTAssertTrue(opened.first?.1 === game)
+        XCTAssertNil(opened.last?.1)
         XCTAssertEqual(router.path, [.profile(playerID: firstPlayer.id, selectionID: nil), .playerAbout(firstPlayer.id)])
         XCTAssertTrue(router.pages.isEmpty)
     }

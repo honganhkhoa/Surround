@@ -15,11 +15,6 @@ func stoneSize(geometry: GeometryProxy, boardSize: Int, displayScale: CGFloat) -
     )
 }
 
-enum StoneRemovalOption: Int {
-    case toggleGroup
-    case toggleSinglePoint
-}
-
 #if DEBUG
 /// Draw the production interaction layers deterministically in the audit.
 /// Gestures and game state continue to use their normal bindings.
@@ -145,6 +140,101 @@ private struct FeltBoardRim: View, Equatable {
     }
 }
 
+#if MAIN_APP
+/// The pointer owns a candidate intersection only. In particular it has
+/// no binding to the pending position that can trigger automatic submission.
+private struct BoardPointerPreview: ViewModifier {
+    let board: BoardPosition?
+    let target: BoardPress.Target?
+    @Environment(\.boardAppearance) private var appearance
+    @State private var candidate: BoardPoint?
+    @State private var legal = false
+
+    func body(content: Content) -> some View {
+        // Keep the grid in the same branch as play starts and stops.
+        // The board already disables hit testing when it cannot take a move.
+        if WindowCommandHost.isSupported {
+            content
+                .overlay(alignment: .topLeading) {
+                    if let board, let grid = target?.grid, legal, let candidate {
+                        let diameter = max(0, grid.cell - 2 * appearance.stonePadding(at: grid.cell))
+                        let detailed = usesDetailedStoneRendering(at: grid.cell)
+                        Stone(color: board.nextToMove, shadowRadius: detailed ? 1 : 0)
+                            .frame(width: diameter, height: diameter)
+                            .opacity(detailed ? 0.56 : 1)
+                            .position(grid.center(of: candidate))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.identity)
+                    }
+                }
+                .onContinuousHover { phase in
+                    guard let board, let target, case .play(let placementRule) = target.action,
+                          case .active(let location) = phase,
+                          let point = target.grid.point(at: location) else {
+                        clear()
+                        return
+                    }
+                    guard point != candidate else { return }
+                    candidate = point
+                    legal = point.placement(on: board, rule: placementRule) != nil
+                }
+                .onChange(of: target) { _, _ in clear() }
+                .onDisappear(perform: clear)
+        } else {
+            content
+        }
+    }
+
+    private func clear() {
+        candidate = nil
+        legal = false
+    }
+}
+#endif
+
+/// Both play and scoring use the release location. Hover feedback can
+/// lag the last drag event and must never decide which action gets sent.
+private struct BoardPressGesture: ViewModifier {
+    let target: BoardPress.Target?
+    let changed: (BoardPoint?) -> Void
+    let ended: (BoardPoint?) -> Void
+    let clear: () -> Void
+    @GestureState private var pressing = false
+    @State private var press = BoardPress.idle
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($pressing) { _, active, _ in active = true }
+                    .onChanged { value in
+                        guard press.update(on: target) else { return }
+                        changed(target?.grid.point(at: value.location))
+                    }
+                    .onEnded { value in
+                        defer { clear() }
+                        guard press.end(on: target) else { return }
+                        ended(target?.grid.point(at: value.location))
+                    }
+            )
+            .onChange(of: target) { _, updated in
+                if press != .idle && !press.update(on: updated) { clear() }
+            }
+            .onChange(of: pressing) { _, active in
+                // A system interruption can end a gesture without onEnded.
+                if !active { cancel() }
+            }
+            .onDisappear(perform: cancel)
+    }
+
+    private func cancel() {
+        guard press != .idle else { return }
+        press = .idle
+        clear()
+    }
+}
+
 struct Goban: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.boardAppearance) private var appearance
@@ -159,17 +249,36 @@ struct Goban: View {
     var stoneRemovable = false
     @Binding var highlightedRow: Int
     @Binding var highlightedColumn: Int
-    var hoveredPoint: Binding<[Int]?> = .constant(nil)
+    var hoveredPoint: Binding<BoardPoint?> = .constant(nil)
     var isHoveredPointValid: Bool? = nil
-    var selectPoint: ([Int]?) -> Bool = { _ in false }
+    var selectPoint: (BoardPoint?) -> Bool = { _ in false }
+    var pointerBoard: BoardPosition?
+    var placementRule: BoardPosition.PlacementRule = .standard
+    var hasPendingStone = false
     #if MAIN_APP
     @State var selectionFeedbackGenerator: UISelectionFeedbackGenerator? = nil
     #endif
 
     @Setting(.hapticsFeedback) var hapticsFeedbback: Bool
-    
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func clearFeedback() {
+        highlightedRow = -1
+        highlightedColumn = -1
+        hoveredPoint.wrappedValue = nil
+        #if MAIN_APP
+        selectionFeedbackGenerator = nil
+        #endif
+    }
+
     var body: some View {
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
+        let hitGrid = BoardHitGrid(width: width, height: height, cell: size)
+        let target = pointerBoard.flatMap { board -> BoardPress.Target? in
+            guard scenePhase == .active else { return nil }
+            return BoardPress.Target(position: ObjectIdentifier(board), frame: geometry.frame(in: .global),
+                                     grid: hitGrid, action: .play(placementRule))
+        }
         let padded = appearance.gridStyle.usesPaddedCells(at: size)
         let engraved = appearance.gridStyle.usesEngraving(at: size)
         let customStars = engraved || (appearance.gridStyle == .satinBrass && usesDetailedStoneRendering(at: size))
@@ -336,49 +445,34 @@ struct Goban: View {
         }
         .frame(width: size * CGFloat(width), height: size * CGFloat(height))
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged({ value in
-                    #if MAIN_APP
-                    if self.selectionFeedbackGenerator == nil && self.hapticsFeedbback {
-                        self.selectionFeedbackGenerator = SystemPlatformServices.shared
-                            .makeSelectionFeedbackGenerator()
-                        BoardTouchHaptics().touchBegan()
-                    }
-                    #endif
-                    _ = selectPoint(nil)
-                    highlightedRow = Int((value.location.y / size - 0.5).rounded())
-                    highlightedColumn = Int((value.location.x / size - 0.5).rounded())
-                    if highlightedColumn >= 0 && highlightedColumn < width && highlightedRow >= 0 && highlightedRow < height {
-                        if hoveredPoint.wrappedValue != [highlightedRow, highlightedColumn] {
-                            hoveredPoint.wrappedValue = [highlightedRow, highlightedColumn]
-                            #if MAIN_APP
-                            self.selectionFeedbackGenerator?.selectionChanged()
-                            #endif
-                        }
-                    } else {
-                        hoveredPoint.wrappedValue = nil
-                    }
-                })
-                .onEnded { value in
-                    let row = Int((value.location.y / size - 0.5).rounded())
-                    let column = Int((value.location.x / size - 0.5).rounded())
-                    let point = row >= 0 && row < height && column >= 0 && column < width
-                        ? [row, column] : nil
-                    // A quick tap can end before hover validation is rendered.
-                    // Commit the release point directly instead of consulting that state.
-                    let didSelectPoint = selectPoint(point)
-                    highlightedRow = -1
-                    highlightedColumn = -1
-                    hoveredPoint.wrappedValue = nil
-                    #if MAIN_APP
-                    if self.hapticsFeedbback {
-                        BoardTouchHaptics().touchEnded(placingPendingStone: didSelectPoint)
-                    }
-                    self.selectionFeedbackGenerator = nil
-                    #endif
-                }
-        )
+        #if MAIN_APP
+        .modifier(BoardPointerPreview(board: pointerBoard,
+                                      target: hasPendingStone || hoveredPoint.wrappedValue != nil ? nil : target))
+        #endif
+        .modifier(BoardPressGesture(target: target, changed: { point in
+            #if MAIN_APP
+            if selectionFeedbackGenerator == nil && hapticsFeedbback {
+                selectionFeedbackGenerator = SystemPlatformServices.shared.makeSelectionFeedbackGenerator()
+                BoardTouchHaptics().touchBegan()
+            }
+            #endif
+            _ = selectPoint(nil)
+            highlightedRow = point?.row ?? -1
+            highlightedColumn = point?.column ?? -1
+            if hoveredPoint.wrappedValue != point {
+                hoveredPoint.wrappedValue = point
+                #if MAIN_APP
+                if point != nil { selectionFeedbackGenerator?.selectionChanged() }
+                #endif
+            }
+        }, ended: { point in
+            let didSelectPoint = selectPoint(point)
+            #if MAIN_APP
+            if hapticsFeedbback {
+                BoardTouchHaptics().touchEnded(placingPendingStone: didSelectPoint)
+            }
+            #endif
+        }, clear: clearFeedback))
     }
 }
 
@@ -1638,7 +1732,8 @@ struct StoneRemovalOverlay: View {
     var geometry: GeometryProxy
     @Binding var highlightedRow: Int
     @Binding var highlightedColumn: Int
-    @State var hoveredGroup = Set<[Int]>()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var hoveredGroup = Set<[Int]>()
     var stoneRemovalSelectedPoints: Binding<Set<[Int]>> = .constant(Set<[Int]>())
 
     var body: some View {
@@ -1646,6 +1741,11 @@ struct StoneRemovalOverlay: View {
         let height = boardPosition.height
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let marker = StoneMarkerGeometry(cellSize: size)
+        let target = scenePhase == .active ? BoardPress.Target(
+            position: ObjectIdentifier(boardPosition), frame: geometry.frame(in: .global),
+            grid: BoardHitGrid(width: width, height: height, cell: size),
+            action: .score(stoneRemovalOption, removed: boardPosition.removedStones ?? [])
+        ) : nil
 
         let toBeRemovedPath = CGMutablePath()
         let toBeAddedPath = CGMutablePath()
@@ -1695,41 +1795,27 @@ struct StoneRemovalOverlay: View {
         }
         .frame(width: size * CGFloat(width), height: size * CGFloat(height))
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged({ value in
-                    let newRow = Int((value.location.y / size - 0.5).rounded())
-                    let newColumn = Int((value.location.x / size - 0.5).rounded())
-                    
-                    if newColumn >= 0 && newColumn < width && newRow >= 0 && newRow < height {
-                        if newRow != highlightedRow || newColumn != highlightedColumn {
-                            highlightedRow = newRow
-                            highlightedColumn = newColumn
-                            if !hoveredGroup.contains([newRow, newColumn]) {
-                                if stoneRemovalOption == .toggleGroup {
-                                    hoveredGroup = self.boardPosition.groupForStoneRemoval(atRow: newRow, column: newColumn)
-                                } else {
-                                    hoveredGroup = Set<[Int]>([[newRow, newColumn]])
-                                }
-                            }
-                        }
-                    } else {
-                        highlightedRow = -1
-                        highlightedColumn = -1
-                        hoveredGroup.removeAll()
-                    }
-                })
-                .onEnded { _ in
-                    stoneRemovalSelectedPoints.wrappedValue = hoveredGroup
-                    highlightedRow = -1
-                    highlightedColumn = -1
-                }
-        )
-        .onChange(of: stoneRemovalSelectedPoints.wrappedValue) { _, newSelectedPoints in
-            if newSelectedPoints.count == 0 {
-                hoveredGroup.removeAll()
+        .modifier(BoardPressGesture(target: target, changed: { point in
+            guard let point else {
+                clearFeedback()
+                return
             }
-        }
+            guard point.row != highlightedRow || point.column != highlightedColumn else { return }
+            highlightedRow = point.row
+            highlightedColumn = point.column
+            if !hoveredGroup.contains([point.row, point.column]) {
+                hoveredGroup = target?.scoringPoints(at: point, on: boardPosition) ?? []
+            }
+        }, ended: { point in
+            guard let group = target?.scoringPoints(at: point, on: boardPosition), !group.isEmpty else { return }
+            stoneRemovalSelectedPoints.wrappedValue = group
+        }, clear: clearFeedback))
+    }
+
+    private func clearFeedback() {
+        highlightedRow = -1
+        highlightedColumn = -1
+        hoveredGroup.removeAll()
     }
 }
 
@@ -1746,8 +1832,8 @@ struct CoordinateHighlightOverlay: View {
                 
         let size = stoneSize(geometry: geometry, boardSize: max(width, height), displayScale: displayScale)
         let highlightedCoordinatesPath = CGMutablePath()
-        let marker = StoneMarkerGeometry(cellSize: size)
-        let highlightWidth = marker.actionLineWidth
+        let brackets = StoneMarkerGeometry(cellSize: size).coordinateBrackets(displayScale: displayScale)
+        let highlightWidth = brackets.lineWidth
 
         for coordinate in highlightCoordinates {
             let row = boardPosition.height - coordinate[0] - 1
@@ -1755,7 +1841,7 @@ struct CoordinateHighlightOverlay: View {
 
             // Corner brackets identify the point while keeping its center
             // clear for move numbers, annotations and an undo request.
-            let highlightRectSize = max(1, size - highlightWidth - 2 * marker.casingWidth - 1 / displayScale)
+            let highlightRectSize = brackets.side
             let highlightRectPadding = (size - highlightRectSize) / 2
             let highlightRect = CGRect(
                 x: CGFloat(column) * size + highlightRectPadding,
@@ -1763,7 +1849,7 @@ struct CoordinateHighlightOverlay: View {
                 width: highlightRectSize,
                 height: highlightRectSize)
             
-            let arm = highlightRectSize * 0.23
+            let arm = brackets.arm
             for (x, y, dx, dy) in [(highlightRect.minX, highlightRect.minY, CGFloat(1), CGFloat(1)),
                                    (highlightRect.maxX, highlightRect.minY, -1, 1),
                                    (highlightRect.minX, highlightRect.maxY, 1, -1),
@@ -1777,7 +1863,7 @@ struct CoordinateHighlightOverlay: View {
         return ZStack {
             if let casing = appearance.highlightCasing {
                 Path(highlightedCoordinatesPath)
-                    .stroke(casing, style: StrokeStyle(lineWidth: highlightWidth + 2 * marker.casingWidth,
+                    .stroke(casing, style: StrokeStyle(lineWidth: highlightWidth + 2 * brackets.casingWidth,
                                                        lineCap: .round, lineJoin: .round))
             }
             Path(highlightedCoordinatesPath)
@@ -1981,7 +2067,7 @@ private struct BoardMarkupEditingOverlay: View {
             return
         }
         if gestureMode == nil {
-            gestureMode = tool == .eraser || tool.matches(markups[point])
+            gestureMode = tool.clears(markups[point])
                 ? .clear
                 : .paint
         }
@@ -2040,8 +2126,8 @@ struct BoardView: View {
     var stoneRemovalOption = StoneRemovalOption.toggleGroup
     var newMove: Binding<Move?> = .constant(nil)
     var newPosition: Binding<BoardPosition?> = .constant(nil)
-    var allowsSelfCapture: Bool = false
-    @State var hoveredPoint: [Int]? = nil
+    var placementRule: BoardPosition.PlacementRule = .standard
+    @State var hoveredPoint: BoardPoint? = nil
     @State var isHoveredPointValid: Bool? = nil
     @State var highlightedRow = -1
     @State var highlightedColumn = -1
@@ -2071,19 +2157,16 @@ struct BoardView: View {
         #endif
     }
     
-    private func selectPoint(_ point: [Int]?) -> Bool {
+    private func selectPoint(_ point: BoardPoint?) -> Bool {
         guard let point,
-              let position = try? boardPosition.makeMove(
-                move: .placeStone(point[0], point[1]),
-                allowsSelfCapture: allowsSelfCapture
-              ) else {
+              let position = point.placement(on: boardPosition, rule: placementRule) else {
             newMove.wrappedValue = nil
             newPosition.wrappedValue = nil
             return false
         }
         // Consumers observe newMove, so publish its matching position first.
         newPosition.wrappedValue = position
-        newMove.wrappedValue = .placeStone(point[0], point[1])
+        newMove.wrappedValue = point.move
         return true
     }
 
@@ -2097,6 +2180,8 @@ struct BoardView: View {
             undoRequestCoordinates: undoRequestCoordinates,
             isLastMovePending: newMove.wrappedValue != nil, showsLastMove: !stoneRemovable,
             includesEstimate: showsEstimate)
+        let acceptsMoves = playable && boardTool.wrappedValue == .moves
+            && !(showsEstimate && displayedPosition.estimatedScores != nil)
         return withMarkerAudit(GeometryReader { boardGeometry in
             ZStack(alignment: .center) {
                 Goban(
@@ -2110,22 +2195,15 @@ struct BoardView: View {
                     highlightedColumn: $highlightedColumn,
                     hoveredPoint: $hoveredPoint,
                     isHoveredPointValid: isHoveredPointValid,
-                    selectPoint: selectPoint
+                    selectPoint: selectPoint,
+                    pointerBoard: acceptsMoves ? boardPosition : nil,
+                    placementRule: placementRule,
+                    hasPendingStone: newMove.wrappedValue != nil
                 )
-                .allowsHitTesting(
-                    playable
-                        && boardTool.wrappedValue == .moves
-                        && !(showsEstimate && displayedPosition.estimatedScores != nil)
-                )
+                .allowsHitTesting(acceptsMoves)
                 .onChange(of: hoveredPoint) { _, value in
-                    isHoveredPointValid = nil
-                    if let hoveredPoint = hoveredPoint {
-                        do {
-                            newPosition.wrappedValue = try boardPosition.makeMove(move: .placeStone(hoveredPoint[0], hoveredPoint[1]), allowsSelfCapture: allowsSelfCapture)
-                            isHoveredPointValid = true
-                        } catch {
-                            isHoveredPointValid = false
-                        }
+                    isHoveredPointValid = value.map {
+                        $0.placement(on: boardPosition, rule: placementRule) != nil
                     }
                 }
                 Stones(

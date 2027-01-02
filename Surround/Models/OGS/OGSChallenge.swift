@@ -101,9 +101,7 @@ extension OGSChallenge {
     var hasAutomaticHandicap: Bool { game.handicap < 0 }
     var useCustomKomi: Bool {
         if let game = game as? OGSChallengeTemplate.GameDetail {
-            if game.komiAuto == "automatic" {
-                return false
-            }
+            return game.usesCustomKomi
         }
         return (game.komi != nil && game.komi != game.rules.defaultKomi)
     }
@@ -314,11 +312,58 @@ protocol OGSChallengeGameDetail: Decodable, Hashable {
 }
 
 extension OGSChallengeGameDetail {
-    var rengoReadyToStart: Bool {
-        guard rengo == true, let blackTeam = rengoBlackTeam, let whiteTeam = rengoWhiteTeam else {
+    /// An explicit speed wins. Otherwise the same total time can be
+    /// correspondence on a small board and live on a large one.
+    var resolvedSpeed: TimeControlSpeed? {
+        timeControl.resolvedSpeed(boardWidth: width, boardHeight: height)
+    }
+
+    var isCorrespondence: Bool {
+        resolvedSpeed == .correspondence
+    }
+
+    /// Quick Match offers individual games on square boards. The live and
+    /// rapid presets share the same suggestions, including untagged clocks.
+    func matchesQuickMatch(sizes: Set<Int>, speeds: Set<TimeControlSpeed>) -> Bool {
+        guard rengo != true, width == height, sizes.contains(width), let speed = resolvedSpeed else {
             return false
         }
-        return blackTeam.count > 0 && whiteTeam.count > 0 && blackTeam.count + whiteTeam.count > 2
+        return speeds.contains(speed)
+            || (speed == .live && speeds.contains(.rapid))
+            || (speed == .rapid && speeds.contains(.live))
+    }
+
+    var pausesOnWeekends: Bool {
+        timeControl.pauseOnWeekends == true && isCorrespondence
+    }
+
+    var rengoReadyToStart: Bool {
+        guard rengo == true, let black = rengoBlackTeam, let white = rengoWhiteTeam,
+              !black.isEmpty, !white.isEmpty, black.count + white.count >= 3 else { return false }
+        // A repeated ID must never be counted as the third player.
+        let assigned = black + white
+        let players = Set(assigned)
+        return players.count == assigned.count && players.allSatisfy { $0 > 0 }
+            && players.isDisjoint(with: rengoNominees ?? [])
+            && (rengoParticipants.map { players.isSubset(of: $0) } ?? true)
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// The web form has also stored decimal strings. Reject an unreadable
+    /// challenge without changing its terms or losing other entries.
+    func challengeKomi(forKey key: Key) throws -> Double? {
+        let komi: Double?
+        if let text = try? decode(String.self, forKey: key) {
+            komi = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            guard let number = try decodeIfPresent(Double.self, forKey: key) else { return nil }
+            komi = number
+        }
+        guard let komi, komi.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid komi")
+        }
+        return komi
     }
 }
 
@@ -375,20 +420,16 @@ struct OGSDirectChallenge: OGSSubmittedChallenge, Identifiable {
             height = try container.decode(Int.self, forKey: .height)
             ranked = try container.decode(Bool.self, forKey: .ranked)
             isPrivate = (try? container.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
-            if let komiString = try? container.decodeIfPresent(String.self, forKey: .komi) {
-                komi = Double(komiString)!
-            } else {
-                komi = try container.decodeIfPresent(Double.self, forKey: .komi)
-            }
+            komi = try container.challengeKomi(forKey: .komi)
             handicap = try container.decode(Int.self, forKey: .handicap)
             disableAnalysis = try container.decode(Bool.self, forKey: .disableAnalysis)
             name = try container.decode(String.self, forKey: .name)
-            rules = OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!
+            rules = try container.decode(OGSRule.self, forKey: .rules)
 
             let timeControlParameters = try container.decode(String.self, forKey: .timeControlParameters)
             let jsonDecoder = JSONDecoder()
             jsonDecoder.keyDecodingStrategy = .convertFromSnakeCase
-            timeControl = try jsonDecoder.decode(TimeControl.self, from: timeControlParameters.data(using: .utf8)!)
+            timeControl = try jsonDecoder.decode(TimeControl.self, from: Data(timeControlParameters.utf8))
         }
     }
 
@@ -416,7 +457,36 @@ struct OGSDirectChallenge: OGSSubmittedChallenge, Identifiable {
     }
 }
 
+/// OGS returns all three lists after a team change. Keep the playing
+/// order but never replace an unrelated roster with a delayed HTTP reply.
+struct OGSRengoTeamReply: Decodable {
+    let challenge: Int
+    let rengoBlackTeam: [Int]
+    let rengoWhiteTeam: [Int]
+    let rengoNominees: [Int]
+
+    func applying(to current: OGSSeekgraphChallenge, player: Int, color: StoneColor?) -> OGSSeekgraphChallenge? {
+        let roster = rengoBlackTeam + rengoWhiteTeam + rengoNominees
+        guard challenge == current.id, current.rengo, let previous = current.game.rengoParticipants,
+              roster.allSatisfy({ $0 > 0 }), Set(roster).count == roster.count,
+              Set(roster) == Set(previous) else { return nil }
+        var updated = current
+        updated.game.rengoBlackTeam = rengoBlackTeam
+        updated.game.rengoWhiteTeam = rengoWhiteTeam
+        updated.game.rengoNominees = rengoNominees
+        return updated.hasRengoAssignment(player: player, color: color) ? updated : nil
+    }
+}
+
 struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
+    func hasRengoAssignment(player: Int, color: StoneColor?) -> Bool {
+        switch color {
+        case .black: game.rengoBlackTeam?.contains(player) == true
+        case .white: game.rengoWhiteTeam?.contains(player) == true
+        case nil: game.rengoNominees?.contains(player) == true
+        }
+    }
+
     struct GameDetail: OGSChallengeGameDetail {
         var id: Int
         var width: Int
@@ -448,6 +518,8 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
     /// When OGS created the challenge, from the seek graph's `created`;
     /// nil when it sends none.
     var createdAt: Date?
+    /// A Boolean flag carries no player count, unlike the numeric form.
+    var rengoAutoStartWithoutCount = false
 
     enum CodingKeys: String, CodingKey {
         case challengeId
@@ -455,6 +527,9 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
         case userId
         case username
         case rank
+        case ranking
+        case pro
+        case professional
         case minRank
         case maxRank
         case gameId
@@ -484,15 +559,23 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
         id = try container.decode(Int.self, forKey: .challengeId)
         let userid = try container.decode(Int.self, forKey: .userId)
         let username = try container.decode(String.self, forKey: .username)
-        let userrank = try container.decode(Double.self, forKey: .rank)
-        challenger = OGSUser(username: username, id: userid, rank: userrank)
+        // Seek graph entries use both spellings. Follow the web client
+        // when both are present and keep the rank used for eligibility.
+        let rank = try container.decodeIfPresent(Double.self, forKey: .rank)
+            ?? container.decode(Double.self, forKey: .ranking)
+        guard rank.isFinite, abs(rank) < Double(Int.max) else {
+            throw DecodingError.dataCorruptedError(forKey: .rank, in: container, debugDescription: "Invalid rank")
+        }
+        let professional = (try? container.decode(Bool.self, forKey: .pro))
+            ?? (try? container.decode(Int.self, forKey: .pro)).map { $0 != 0 }
+            ?? (try? container.decode(Bool.self, forKey: .professional))
+        challenger = OGSUser(username: username, id: userid, rank: rank, professional: professional)
         challengerColor = StoneColor(rawValue: try container.decode(String.self, forKey: .challengerColor))
 
-        var komi: Double?
-        if let komiString = try? container.decodeIfPresent(String.self, forKey: .komi) {
-            komi = Double(komiString)!
-        } else {
-            komi = try container.decodeIfPresent(Double.self, forKey: .komi)
+        let komi = try container.challengeKomi(forKey: .komi)
+        let autoStart = try? container.decode(Int.self, forKey: .rengoAutoStart)
+        if autoStart == nil {
+            rengoAutoStartWithoutCount = try container.decodeIfPresent(Bool.self, forKey: .rengoAutoStart) == true
         }
 
         game = OGSSeekgraphChallenge.GameDetail(
@@ -504,13 +587,13 @@ struct OGSSeekgraphChallenge: OGSSubmittedChallenge, Identifiable {
             handicap: try container.decode(Int.self, forKey: .handicap),
             disableAnalysis: try container.decode(Bool.self, forKey: .disableAnalysis),
             name: try container.decode(String.self, forKey: .name),
-            rules: OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!,
+            rules: try container.decode(OGSRule.self, forKey: .rules),
             timeControl: try container.decode(TimeControl.self, forKey: .timeControlParameters),
             minRank: try container.decodeIfPresent(Int.self, forKey: .minRank),
             maxRank: try container.decodeIfPresent(Int.self, forKey: .maxRank),
             rengo: try container.decodeIfPresent(Bool.self, forKey: .rengo),
             rengoCasualMode: try container.decodeIfPresent(Bool.self, forKey: .rengoCasualMode),
-            rengoAutoStart: try container.decodeIfPresent(Int.self, forKey: .rengoAutoStart),
+            rengoAutoStart: autoStart,
             rengoBlackTeam: try container.decodeIfPresent([Int].self, forKey: .rengoBlackTeam),
             rengoWhiteTeam: try container.decodeIfPresent([Int].self, forKey: .rengoWhiteTeam),
             rengoNominees: try container.decodeIfPresent([Int].self, forKey: .rengoNominees),
@@ -582,6 +665,14 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
         var isPrivate: Bool = false
         var komi: Double?
         var komiAuto: String?
+
+        /// Saved games can include a stale number alongside "automatic".
+        /// Older setups have no mode, so only those infer it from the number.
+        var usesCustomKomi: Bool {
+            guard let komi, !ranked, handicap >= 0, komiAuto != "automatic" else { return false }
+            return komiAuto == "custom" || komi != rules.defaultKomi
+        }
+
         var handicap: Int
         var disableAnalysis: Bool
         var name: String
@@ -614,10 +705,10 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             case rengo
             case rengoCasualMode
             case rengoAutoStart
-            
-            // Encode only
             case initialState
             case pauseOnWeekends
+
+            // Encode only
             case timeControl
         }
         
@@ -628,14 +719,23 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             height = try container.decode(Int.self, forKey: .height)
             ranked = try container.decode(Bool.self, forKey: .ranked)
             isPrivate = (try? container.decodeIfPresent(Bool.self, forKey: .isPrivate)) ?? false
-            komi = try? container.decode(Double.self, forKey: .komi)
+            komi = try container.challengeKomi(forKey: .komi)
             komiAuto = try? container.decode(String.self, forKey: .komiAuto)
             disableAnalysis = try container.decode(Bool.self, forKey: .disableAnalysis)
-            handicap = try container.decode(Int.self, forKey: .handicap)
+            if let text = try? container.decode(String.self, forKey: .handicap), let number = Int(text) {
+                handicap = number
+            } else {
+                handicap = try container.decode(Int.self, forKey: .handicap)
+            }
             name = try container.decode(String.self, forKey: .name)
-            rules = OGSRule(rawValue: try container.decode(String.self, forKey: .rules))!
+            rules = try container.decode(OGSRule.self, forKey: .rules)
+            initialState = try? container.decodeIfPresent(OGSGame.InitialState.self, forKey: .initialState)
             timeControl = try container.decode(TimeControl.self, forKey: .timeControlParameters)
-            
+            if timeControl.pauseOnWeekends == nil,
+               let pause = try container.decodeIfPresent(Bool.self, forKey: .pauseOnWeekends) {
+                timeControl.pauseOnWeekends = pause
+            }
+
             rengo = try? container.decodeIfPresent(Bool.self, forKey: .rengo) ?? false
             rengoCasualMode = try? container.decodeIfPresent(Bool.self, forKey: .rengoCasualMode) ?? false
         }
@@ -649,19 +749,16 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
             try container.encode(width, forKey: .width)
             try container.encode(height, forKey: .height)
             try container.encode(handicap, forKey: .handicap)
-            if komiAuto == "automatic" {
+            if usesCustomKomi {
                 try container.encode(komi, forKey: .komi)
-                try container.encode(komiAuto, forKey: .komiAuto)
+                try container.encode("custom", forKey: .komiAuto)
             } else {
-                if komi == rules.defaultKomi || komi == nil {
-                    try container.encodeNil(forKey: .komi)
-                    try container.encode("automatic", forKey: .komiAuto)
-                } else {
-                    try container.encode(komi, forKey: .komi)
-                    try container.encode("custom", forKey: .komiAuto)
-                }
+                // Preserve the original automatic value when round-tripping
+                // an untouched template. Edited drafts clear it explicitly.
+                try container.encode(komiAuto == "automatic" ? komi : nil, forKey: .komi)
+                try container.encode("automatic", forKey: .komiAuto)
             }
-            
+
             try container.encode(disableAnalysis, forKey: .disableAnalysis)
             try container.encode(initialState, forKey: .initialState)
             try container.encode(isPrivate, forKey: .isPrivate)
@@ -695,6 +792,18 @@ struct OGSChallengeTemplate: OGSChallenge, Encodable {
         case agaRanked
     }
     
+    /// Identify the exact setup before removing it. Many saved names already
+    /// include the dimensions, for example “Live 9×9”.
+    var preferredSettingSummary: String {
+        let name = game.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let size = "\(game.width)×\(game.height)"
+        let normalized = name.lowercased().replacingOccurrences(of: "x", with: "×")
+        let dimensions = normalized.split { !$0.isNumber && $0 != "×" }
+        let parts = [name, dimensions.contains(Substring(size)) ? "" : size,
+                     game.rules.fullName, game.timeControl.system.shortDescription]
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     init(game: OGSChallengeTemplate.GameDetail) {
         self.game = game
     }
@@ -757,7 +866,7 @@ extension OGSChallengeTemplate {
                 ranked: gameData.ranked,
                 isPrivate: gameData.private ?? false,
                 komi: gameData.komi,
-                komiAuto: "custom",
+                komiAuto: gameData.komi == gameData.rules.standardKomi(handicap: gameData.handicap) ? "automatic" : "custom",
                 handicap: gameData.handicap,
                 disableAnalysis: gameData.disableAnalysis,
                 name: defaultGameName,

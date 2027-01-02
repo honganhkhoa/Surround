@@ -60,14 +60,11 @@ struct Variation {
     init(
         basePosition: BoardPosition,
         moves: [Move],
-        allowsSelfCapture: Bool = false
+        rules: BoardPosition.PlayRules = .init()
     ) throws {
         var position = basePosition
         for move in moves {
-            position = try position.makeMove(
-                move: move,
-                allowsSelfCapture: allowsSelfCapture
-            )
+            position = try rules.placement(from: position).position(after: move, from: position)
         }
         self.init(position: position, basePosition: basePosition, moves: moves)
     }

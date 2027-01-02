@@ -89,6 +89,14 @@ struct AppRoute: Equatable {
     }
 }
 
+/// An accepted game belongs to the window that asked for it. Its
+/// sheet may have closed while OGS was replying.
+struct ChallengeOpening: Equatable {
+    let sequence: UInt64
+    let newGame: UUID?
+    let activity: UUID?
+    var isLiveMatch = false
+}
 /// What a visible Game Detail shows, for display sleep, started games and
 /// the low-time haptic.
 struct GameDetailNotificationContext: Equatable {
@@ -163,7 +171,7 @@ struct GameLoader {
     /// service's requests do, and ending its subscription ends the request.
     var fetch: (_ gameID: Int) -> AnyPublisher<Game, Error>
 
-    /// The window's own service, which the window does not keep alive.
+    /// The account's service. A page load does not keep it alive.
     static func service(_ ogs: OGSService) -> GameLoader {
         GameLoader { [weak ogs] gameID in
             ogs?.gameAtHand(gameID: gameID)
@@ -196,6 +204,26 @@ struct PageWriter {
 
     private init() {}
 }
+
+/// Follow Home's order. A game can briefly be in two sections while its
+/// clock is being classified. Each turn is visited once, and a single
+/// game already on screen is never offered as its own successor.
+struct GameTurnCycle: Equatable {
+    let next: Int?
+    let previous: Int?
+
+    init(waiting: [Int], current: Int?) {
+        var seen = Set<Int>()
+        let ids = waiting.filter { $0 > 0 && seen.insert($0).inserted }
+        if let current, let index = ids.firstIndex(of: current) {
+            next = ids.count < 2 ? nil : ids[(index + 1) % ids.count]
+            previous = ids.count < 2 ? nil : ids[(index + ids.count - 1) % ids.count]
+        } else {
+            next = ids.first
+            previous = ids.last
+        }
+    }
+}
 #endif
 
 /// What the window shows over its tabs. The selected tab itself is the
@@ -208,6 +236,16 @@ struct MainViewParameters {
     var accountSheet: AccountSheet?
 }
 
+#if targetEnvironment(macCatalyst) && (MAIN_APP || TESTING)
+enum MacStorePage: Hashable, Identifiable {
+    case themes
+    case theme(SurroundTheme)
+    case support
+
+    var id: Self { self }
+}
+#endif
+
 enum AccountSheet: String, Identifiable {
     case profile
     case settings
@@ -218,17 +256,141 @@ enum AccountSheet: String, Identifiable {
 /// Home's sheets (`HomeSheets`). Home's game and Game history are routes on
 /// Home's stack, with the pages they show (`NavigationService.stack(for:)`).
 struct HomeViewParameters {
+    /// A delayed challenge reply belongs to the presentation that sent
+    /// it. A later sheet, even of the same kind, may hold a new draft.
+    private(set) var newGamePresentation: UUID?
+    private(set) var preferredSettingsPresentation: UUID?
+
+    var showingNewGameView: Bool {
+        get { newGamePresentation != nil }
+        set {
+            guard newValue != showingNewGameView else { return }
+            newGamePresentation = newValue ? UUID() : nil
+        }
+    }
+
+    var showingPreferredSettings: Bool {
+        get { preferredSettingsPresentation != nil }
+        set {
+            guard newValue != showingPreferredSettings else { return }
+            preferredSettingsPresentation = newValue ? UUID() : nil
+        }
+    }
+
+    mutating func dismissGameSetup(_ presentation: UUID?) {
+        guard let presentation else { return }
+        if presentation == newGamePresentation { newGamePresentation = nil }
+        if presentation == preferredSettingsPresentation { preferredSettingsPresentation = nil }
+    }
+
     var showingSupporterTiers = false
-    var showingNewGameView = false
-    var showingPreferredSettings = false
     /// Whether Preferred Settings opens on a new setting.
     var preferredSettingsStartsWithNewSetting = false
     var showingSettings = false
 }
 
 class NavigationService: ObservableObject {
-    static var shared = NavigationService()
-    static var instances = [String: NavigationService]()
+    #if MAIN_APP || TESTING
+    /// Settings participates in scene cleanup but cannot display a
+    /// notification's destination. Only a main window owns the tab stacks.
+    enum WindowRole: Equatable {
+        case main, game(GameWindowID), settings
+    }
+
+    let windowRole: WindowRole
+    var gameWindow: GameWindowID? {
+        if case .game(let id) = windowRole { return id }
+        return nil
+    }
+
+    init(windowRole: WindowRole = .main) {
+        self.windowRole = windowRole
+    }
+
+    convenience init(gameWindow: GameWindowID?) {
+        self.init(windowRole: gameWindow.map(WindowRole.game) ?? .main)
+    }
+
+    var canUseWindowCommands: Bool {
+        #if targetEnvironment(macCatalyst)
+        guard macStore == nil else { return false }
+        #endif
+        return main.activity == nil && main.accountSheet == nil && !home.showingSupporterTiers
+            && !home.showingNewGameView && !home.showingPreferredSettings && !home.showingSettings
+    }
+
+    @MainActor
+    private var canRevealGame: Bool {
+        canUseWindowCommands && demoGames.presentation == nil
+            && navigationHold?.isCovered != true && heldTap == nil && heldInternalNavigation == nil
+            && !isClearingTheWindow
+            && windowPresentations?.isMoving != true && windowPresentations?.names.isEmpty != false
+    }
+
+    /// A window that previously failed to load can retry on a new open.
+    let dedicatedGameRevealed = PassthroughSubject<Void, Never>()
+
+    /// A link or notification can target a game whose window is showing
+    /// one of the players. Return to the same board and its study. A form,
+    /// conversation or presentation stays exactly where the user left it.
+    @MainActor
+    func revealDedicatedGame() {
+        guard case .game = gameWindow, canRevealGame else { return }
+        dedicatedGameRevealed.send()
+        let boards = presentedStacks.allObjects.filter { $0.isActive && $0.openRelatedGame != nil }
+        guard boards.count == 1, let board = boards.first,
+              board.path.allSatisfy({ route in
+                  switch route {
+                  case .profile(_, nil), .playerHistory, .playerActiveGames, .playerAbout: true
+                  default: false
+                  }
+              }) else { return }
+        board.reset()
+    }
+
+    /// A notification can bring this board forward without reloading it.
+    /// Only a loaded page at the top of the selected tab qualifies.
+    /// A failed load or obstructing sheet still needs routing.
+    @MainActor
+    func displaysGame(_ id: Int) -> Bool {
+        guard windowRole == .main, canRevealGame else { return false }
+        let selected = stack(for: rootView)
+        guard let top = selected.path.last else { return false }
+        return selected.pages[top]?.game?.ogsID == id
+    }
+
+    var hasStagedStone: Bool { stacks.contains { $0.hasStagedStone } }
+
+    /// A notification or widget link can replace a page and dismiss
+    /// sheets. Keep a local game and unsubmitted forms in their window.
+    @MainActor
+    var hasWorkToPreserve: Bool {
+        demoGames.presentation != nil || hasStagedStone || stacks.contains { $0.hasStudy() || $0.hasChallengeDraft }
+    }
+
+    /// Only switch tabs to reveal a staged board if it is still on top.
+    @MainActor
+    func stagedGameTab(_ id: Int) -> RootView? {
+        guard windowRole == .main, canRevealGame else { return nil }
+        if stack(for: rootView).stagedGameOnTop == id { return rootView }
+        return RootView.allCases.first { stack(for: $0).stagedGameOnTop == id }
+    }
+    #endif
+    /// Settings can be the last visible Mac window. It inherits the
+    /// reporting function alone, never the main window's identity.
+    /// Previews and offline windows have no live account to report to.
+    typealias AccountPhaseUpdate = (UUID, ScenePhase?) -> Void
+    private(set) var accountPhaseUpdate: AccountPhaseUpdate?
+
+    func trackAccountVisibility(using update: AccountPhaseUpdate?, lifetime: ViewLifetime) {
+        accountPhaseUpdate = update
+        let id = announcerWindow
+        lifetime.release = { update?(id, nil) }
+    }
+
+    func reportAccountPhase(_ phase: ScenePhase?) {
+        accountPhaseUpdate?(announcerWindow, phase)
+    }
     /// This window in the app-wide announcer (AppAnnouncer.swift), which
     /// speaks and plays haptics once per app, not once per window.
     let announcerWindow = UUID()
@@ -275,9 +437,10 @@ class NavigationService: ObservableObject {
     /// every stack in this window. A constant, so a keystroke never
     /// publishes through this service: only conversation views observe it.
     let conversationDrafts = ConversationDraftStore()
-    /// Who speaks this window's confirmed friendship actions: the Messages
-    /// request row that shows the result, or else the window, once.
-    let friendshipConfirmations = FriendshipConfirmations()
+    /// Attached windows share the account's decision about who speaks:
+    /// a focused Messages result, or the app announcer once.
+    private(set) var friendshipConfirmations = FriendshipConfirmations()
+    private var friendshipNotices: AnyCancellable?
     /// The live games that started while this window was open, until it
     /// has had them in front. A constant, so its changes never publish
     /// through this service.
@@ -310,6 +473,89 @@ class NavigationService: ObservableObject {
         guard let stack = tabStacks[tab] else { preconditionFailure("Every tab has a stack") }
         return stack
     }
+
+    #if targetEnvironment(macCatalyst)
+    @Published var macStore: MacStorePage?
+    @Published var hasLocalMacPresentation = false
+
+    // The link editor must be able to finish its own dismissal. Keep
+    // eligibility for a new presentation separate from that handoff.
+    var canOfferMacPresentation: Bool {
+        canUseWindowCommands && !hasLocalMacPresentation && navigationHold?.isCovered != true
+    }
+
+    /// Recheck UIKit when the action runs. A dialog can have appeared
+    /// since the menu was built, or still be on its way out.
+    @MainActor
+    var canPresentMacSheet: Bool {
+        canOfferMacPresentation && !isClearingTheWindow
+            && windowPresentations?.names.isEmpty != false && windowPresentations?.isMoving != true
+    }
+
+    @MainActor
+    var canShowDemoFromSettings: Bool {
+        windowRole == .main && canPresentMacSheet
+    }
+
+    // Activity can still act on the list it already owns.
+    @MainActor
+    var canToggleMacActivity: Bool {
+        main.activity != nil || canPresentMacSheet
+    }
+
+    @MainActor @discardableResult
+    func showMacStore(_ page: MacStorePage) -> Bool {
+        guard canPresentMacSheet else { return false }
+        // In the same turn as the click, bring the sidebar and the
+        // navigation bar under the sheet at its final size.
+        withTransaction(\.disablesAnimations, true) { macStore = page }
+        return true
+    }
+
+    /// Only the tab that is showing a demo suppresses a nested trial.
+    /// A demo parked in another tab keeps its position and its own theme.
+    var storeIsInMacDemo: Bool {
+        if case .game(.demo) = windowRole { return true }
+        return stack(for: rootView).path.contains(.macDemo)
+    }
+
+    enum MacDemoPlacement { case currentTab, existingDemo, separateWindow }
+
+    @MainActor
+    func placementForSettingsDemo(themeTrial: Bool) -> MacDemoPlacement {
+        guard canShowDemoFromSettings else { return .separateWindow }
+        guard demoGames.presentation != nil else { return .currentTab }
+        return themeTrial ? .separateWindow : .existingDemo
+    }
+
+    /// A Mac demo goes on the tab in front. The window still owns its
+    /// session, so switching tabs and returning keeps the same board.
+    @MainActor
+    func updateMacDemoRoute() {
+        guard let opening = demoGames.presentation else {
+            for stack in tabStacks.values where stack.path.contains(.macDemo) {
+                stack.remove(.macDemo)
+            }
+            return
+        }
+        guard !returnToMacDemo() else { return }
+        stack(for: rootView).presentMacDemo { [weak demoGames, weak opening] in
+            MainActor.assumeIsolated { demoGames?.close(opening) }
+        }
+    }
+
+    /// Settings and Help bring an already-open demo forward without
+    /// replacing its trial theme or unsubmitted move.
+    @discardableResult
+    func returnToMacDemo() -> Bool {
+        guard let (tab, stack) = tabStacks.first(where: { $0.value.path.contains(.macDemo) }) else {
+            return false
+        }
+        select(tab)
+        stack.returnTo(.macDemo)
+        return true
+    }
+    #endif
 
     /// Tells `report` the route on top of `tab`'s own stack, nil for its
     /// root: at once, and at each change until the window closes. The iPad's
@@ -371,6 +617,23 @@ class NavigationService: ObservableObject {
     func attach(_ ogs: OGSService) {
         guard accountChanges == nil else { return }
         gameLoader = .service(ogs)
+        friendshipConfirmations = ogs.friendshipConfirmations
+        #if MAIN_APP
+        // A profile can also make a request with only a game or Settings
+        // window open. Decide all copies of the same notice together.
+        friendshipNotices = ogs.$friendshipNotice.compactMap { $0 }.sink { [weak self, weak ogs] notice in
+            guard let self, let ogs else { return }
+            let account = ogs.user?.id
+            self.friendshipConfirmations.receive(
+                notice,
+                announce: { [weak self, weak ogs] in
+                    guard let ogs, ogs.user?.id == account else { return }
+                    self?.announce($0)
+                },
+                dismiss: { [weak ogs] in ogs?.dismissFriendshipNotice(id: notice.id) }
+            )
+        }
+        #endif
         isSignedIn = { [weak ogs] in ogs?.isLoggedIn == true }
         loadPagesAgain()
         accountChanges = ogs.$user
@@ -380,6 +643,9 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] change in
                 guard let self else { return }
+                self.endSearchSession()
+                self.conversationDrafts.discardDrafts(exceptAccount: change.to)
+                for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset()
                 self.stack(for: .profile).reset()
                 for stack in self.stacks { stack.accountChanged(by: .window) }
@@ -391,7 +657,10 @@ class NavigationService: ObservableObject {
                 // An open that waits brings no game and no messages of the
                 // earlier account's.
                 switch self.heldInternalNavigation {
-                case .activeGame, .messagesInbox: self.heldInternalNavigation = nil
+                case .activeGame, .messagesInbox, .gameOpen(_, _, .some):
+                    self.heldInternalNavigation = nil
+                case .gameOpen(let route, .some, nil):
+                    self.heldInternalNavigation = .gameOpen(route)
                 default: break
                 }
                 self.loadPagesAgain()
@@ -575,7 +844,7 @@ class NavigationService: ObservableObject {
     /// only just changed.
     enum Open {
         case route(AppRoute)
-        case gameOpen(AppRoute)
+        case gameOpen(AppRoute, picked: Game? = nil, challenge: ChallengeOpening? = nil)
         case activeGame(Game)
         case messagesInbox
     }
@@ -746,7 +1015,7 @@ class NavigationService: ObservableObject {
         let home = stack(for: .home)
         guard rootView == .home, home.isOnTop(.homeGame), home.pages[.homeGame]?.game != nil else { return false }
         switch navigation {
-        case .gameOpen(let route), .route(let route):
+        case .gameOpen(let route, _, _), .route(let route):
             guard route.rootView == .home, let gameID = route.ogsGameID else { return false }
             return home.pages[.homeGame]?.gameID == gameID || gameLoader.atHand(gameID) != nil
         case .activeGame:
@@ -782,6 +1051,12 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
+        endSearchSession()
+        reportAccountPhase(nil)
+        #if targetEnvironment(macCatalyst)
+        if hasLocalMacPresentation { hasLocalMacPresentation = false }
+        if macStore != nil { macStore = nil }
+        #endif
         heldTap = nil
         heldInternalNavigation = nil
         clearing = nil
@@ -822,17 +1097,10 @@ class NavigationService: ObservableObject {
     @Published private(set) var rootView: RootView = .home
     @Published var home = HomeViewParameters()
     @Published var main = MainViewParameters()
+    #if targetEnvironment(macCatalyst)
+    @Published var requestsMacSettings = false
+    #endif
 
-    static func instance(forSceneWithID sceneID: String) -> NavigationService {
-        if let result = instances[sceneID] {
-            return result
-        } else {
-            let result = NavigationService()
-            instances[sceneID] = result
-            return result
-        }
-    }
-    
     static func appURL(rootView: RootView, game: Game? = nil, ogsGameId: Int? = nil) -> URL? {
         AppRoute(
             rootView: rootView,
@@ -856,12 +1124,88 @@ class NavigationService: ObservableObject {
     @discardableResult
     func handle(appURL: URL) -> Bool {
         guard let route = AppRoute(url: appURL) else { return false }
+        handleExternal(route)
+        return true
+    }
+
+    /// A drop, a pasted link or a game picked in the Settings window
+    /// must not replace a draft or study in the receiving window.
+    enum GameLinkPlacement: Equatable { case current, staged(RootView), inTab, separate }
+
+    @MainActor
+    func placement(forGameLink route: AppRoute) -> GameLinkPlacement {
+        guard let id = route.ogsGameID else { return .inTab }
+        if let gameWindow { return gameWindow == .game(id) ? .current : .separate }
+        guard windowRole == .main else { return .separate }
+        // Settings can send a pick to a window that is showing a sheet
+        // or the local demo. The window itself would reject a drop there.
+        #if targetEnvironment(macCatalyst)
+        guard !hasLocalMacPresentation else { return .separate }
+        #endif
+        guard canRevealGame else {
+            return .separate
+        }
+        let selected = stack(for: rootView)
+        if let top = selected.path.last, selected.pages[top]?.gameID == id { return .current }
+        if let tab = stagedGameTab(id) { return .staged(tab) }
+        if !selected.path.isEmpty || !stack(for: route.rootView).path.isEmpty {
+            return .separate
+        }
+        return .inTab
+    }
+
+    /// Opening the same link again is also a retry. Leave an in-flight
+    /// load or a game already on screen on its original page.
+    func retryFailedGameLink(_ id: Int) {
+        let selected = stack(for: rootView)
+        guard let top = selected.path.last, case .failed(id)? = selected.pages[top]?.content else { return }
+        retryPage(at: top, in: selected)
+    }
+
+    /// Notifications and incoming links share the same cover and replay rules.
+    func handleExternal(_ route: AppRoute) {
+        hasReceivedExternalRoute = true
         if let hold = navigationHold, hold.isCovered {
             heldTap = (hold.nextTicket(), route)
-            return true
+            return
         }
         handle(route: route)
+    }
+
+    /// An incoming request always takes precedence over scene restoration,
+    /// including one that already selected its tab before the root appeared.
+    private(set) var hasReceivedExternalRoute = false
+
+    /// Replaying a scene does not compete for the focus of another
+    /// window. A delivered or queued URL/notification wins even on Home.
+    @discardableResult
+    func restoreMainWindow(_ bookmark: MainWindowBookmark, account: Int?, hasWaitingRoute: Bool) -> Bool {
+        guard windowRole == .main, rootView == .home, stack(for: .home).path.isEmpty,
+              !hasReceivedExternalRoute, !hasWaitingRoute, heldInternalNavigation == nil, heldTap == nil,
+              let route = bookmark.route(for: account) else { return false }
+        if let id = route.ogsGameID {
+            guard id > 0 else { return false }
+            requestGameOpen(route)
+        } else {
+            select(route.rootView)
+        }
         return true
+    }
+
+    /// Capture the particular page as well as the game. A switch to a
+    /// different game can reuse Home's route while a scene is opening.
+    @MainActor
+    func moveCompletion(for game: Game, on stack: StackRouter, route: StackRoute?) -> (() -> Void)? {
+        guard gameWindow == nil, let route, stack.isOnTop(route),
+              let page = stack.pages[route], page.game === game else { return nil }
+        let ticket = page.ticket
+        let tab = rootView
+        return { [weak self, weak stack, weak game] in
+            guard let self, let stack, let game, self.rootView == tab, stack.isActive,
+                  stack.isOnTop(route), stack.pages[route]?.ticket == ticket,
+                  stack.pages[route]?.game === game else { return }
+            stack.remove(route)
+        }
     }
 
     /// A link's, a notification's or a widget's route. Its tab goes back to
@@ -872,12 +1216,85 @@ class NavigationService: ObservableObject {
         begin(.route(route))
     }
 
+    // One window can accept different games in parallel. Order them by
+    // the player's choices. A failed request or a decline opens nothing
+    // and leaves an earlier successful request eligible.
+    private var challengeSequence: UInt64 = 0
+    private var earliestChallengeToOpen: UInt64 = 0
+
+    private func discardChallengeOpenings() {
+        earliestChallengeToOpen = challengeSequence + 1
+    }
+
+    private var searchSession = UUID()
+
+    private func endSearchSession() {
+        searchSession = UUID()
+        discardChallengeOpenings()
+    }
+
+    /// A live search outlasts its sheet. The player can be watching the
+    /// search again in New Game or Activity. Bind the open to what is there
+    /// when the match arrives, then recheck it after any cover lowers.
+    /// A later game pick or a draft stays put. Where supported, the clock
+    /// can still come up in a window of its own.
+    @MainActor
+    func openerForLiveMatch(separately: @escaping (GameWindowID) -> Bool) -> (Int) -> Bool {
+        challengeSequence += 1
+        let sequence = challengeSequence
+        let session = searchSession
+        return { [weak self] id in
+            guard let self, self.searchSession == session,
+                  let route = AppRoute(rootView: .home, ogsGameID: id) else { return false }
+            let origin = ChallengeOpening(
+                sequence: sequence, newGame: self.home.newGamePresentation,
+                activity: self.main.activity?.id, isLiveMatch: true
+            )
+            guard self.canOpenChallenge(origin) else {
+                return self.navigationHold?.isCovered != true && separately(.game(id))
+            }
+            self.begin(.gameOpen(route, challenge: origin))
+            return true
+        }
+    }
+
+    /// Capture the initiating window before sending Accept or Start. If the
+    /// player has since opened another form or is working on a different
+    /// game, the new board stays available on Home.
+    func openerForChallenge() -> (Int) -> Void {
+        challengeSequence += 1
+        let origin = ChallengeOpening(
+            sequence: challengeSequence, newGame: home.newGamePresentation, activity: main.activity?.id
+        )
+        return { [weak self] id in
+            guard let route = AppRoute(rootView: .home, ogsGameID: id) else { return }
+            self?.begin(.gameOpen(route, challenge: origin))
+        }
+    }
+
+    private func canOpenChallenge(_ origin: ChallengeOpening) -> Bool {
+        guard origin.sequence >= earliestChallengeToOpen,
+              home.newGamePresentation == nil || home.newGamePresentation == origin.newGame,
+              main.activity == nil || main.activity?.id == origin.activity,
+              !home.showingSupporterTiers, !home.showingPreferredSettings, !home.showingSettings,
+              main.accountSheet == nil,
+              MainActor.assumeIsolated({ demoGames.presentation == nil }) else { return false }
+        #if targetEnvironment(macCatalyst)
+        guard macStore == nil, !origin.isLiveMatch || !hasLocalMacPresentation else { return false }
+        #endif
+        if origin.isLiveMatch, presentedStacks.allObjects.contains(where: {
+            $0.isActive && (!$0.path.isEmpty || $0.hasChallengeDraft)
+        }) { return false }
+        let stack = stack(for: .home)
+        return !stack.hasChallengeDraft && !stack.hasStagedStone && !stack.hasStudy()
+    }
+
     /// Opens a game, as Activity's rows and Accept do, in place of every
     /// screen of its tab (`openGame(_:in:)`), and leaves every other tab's
     /// stack as it is. The window's sheets, New game and the Activity list
     /// close.
-    func requestGameOpen(_ route: AppRoute) {
-        begin(.gameOpen(route))
+    func requestGameOpen(_ route: AppRoute, picked: Game? = nil) {
+        begin(.gameOpen(route, picked: picked?.ogsID == route.ogsGameID ? picked : nil))
     }
 
     /// Shows `game` on Home's route with the picker of the user's games, as
@@ -900,6 +1317,13 @@ class NavigationService: ObservableObject {
     /// being cleared for it, or if the tab has only just changed
     /// (`holdsInternal(_:)`), and otherwise runs now.
     private func begin(_ open: Open) {
+        if case .gameOpen(_, _, let origin?) = open {
+            // Check before clearing UIKit sheets and again on replay.
+            guard canOpenChallenge(origin) else { return }
+            earliestChallengeToOpen = origin.sequence
+        } else {
+            discardChallengeOpenings()
+        }
         if holdsInternal(open) { return }
         run(open)
     }
@@ -914,6 +1338,15 @@ class NavigationService: ObservableObject {
         defer { isOpening.send(false) }
         switch open {
         case .route(let route):
+            #if targetEnvironment(macCatalyst)
+            // Settings has its own window and Catalyst owns the About panel.
+            // A link to either leaves this window's game and stacks in place.
+            if route.rootView == .settings {
+                requestsMacSettings = true
+                return
+            }
+            if route.rootView == .about { return }
+            #endif
             closeTrackedPresentations()
             if let gameID = route.ogsGameID {
                 openGame(gameID, in: route.rootView)
@@ -927,10 +1360,11 @@ class NavigationService: ObservableObject {
                 select(tab)
                 stack(for: tab).reset()
             }
-        case .gameOpen(let route):
+        case .gameOpen(let route, let game, let origin):
+            if let origin, !canOpenChallenge(origin) { return }
             guard let gameID = route.ogsGameID else { return }
             closeTrackedPresentations()
-            openGame(gameID, in: route.rootView)
+            openGame(gameID, in: route.rootView, picked: game)
         case .activeGame(let game):
             closeTrackedPresentations()
             select(.home)
@@ -940,6 +1374,14 @@ class NavigationService: ObservableObject {
             select(.privateMessages)
             stack(for: .privateMessages).openInbox(by: .window)
         }
+        #if targetEnvironment(macCatalyst)
+        if macStore != nil { macStore = nil }
+        // A direct game open need not reset other stacks. Remove a demo
+        // left there after applying all the normal one-write path changes.
+        MainActor.assumeIsolated {
+            if demoGames.presentation == nil { updateMacDemoRoute() }
+        }
+        #endif
     }
 
     /// Selects `tab` and shows the game in place of every screen of its
@@ -948,11 +1390,11 @@ class NavigationService: ObservableObject {
     /// (`loadPage(at:in:)`). The app's own copy comes first: the tab can
     /// show one that is no longer connected, as a public game after signing in
     /// again.
-    private func openGame(_ gameID: Int, in tab: RootView) {
+    private func openGame(_ gameID: Int, in tab: RootView, picked: Game? = nil) {
         select(tab)
         guard let route = Self.gameRoute(of: tab) else { return }
         let stack = stack(for: tab)
-        let game = gameLoader.atHand(gameID)
+        let game = gameLoader.atHand(gameID) ?? picked
             ?? stack.pages[route]?.game.flatMap { $0.ogsID == gameID ? $0 : nil }
         stack.put(game.map { .shown($0) } ?? .loading(gameID: gameID),
                   showsCarousel: game.map { Self.offersPicker(for: $0, at: route) } ?? false,
@@ -993,6 +1435,67 @@ class NavigationService: ObservableObject {
         rootView = tab
     }
 
+    /// A turn shortcut can replace Home's game even from another tab.
+    var hasStagedHomeStone: Bool { stack(for: .home).hasStagedStone }
+
+    /// Cycling replaces Home's stack, including the local demo or a
+    /// challenge under an opponent picker. Other tabs keep their work.
+    var offersTurnCycle: Bool {
+        let home = stack(for: .home)
+        #if targetEnvironment(macCatalyst)
+        guard !home.path.contains(.macDemo) else { return false }
+        #endif
+        // The player can leave the study in front of them. Never
+        // discard one under a profile or on a different tab.
+        let visible = rootView == .home ? home.path.last : nil
+        return gameWindow == nil && !home.hasChallengeDraft && !home.hasStudy(excluding: visible)
+    }
+
+    /// Keep the toolbar slot visible but disabled while staging a stone.
+    var canCycleTurns: Bool { offersTurnCycle && !hasStagedHomeStone }
+
+    /// Like a click on Home or a switch from the game picker. Leave
+    /// unrelated tabs alone, including the conversation under a profile.
+    func visitTurn(_ game: Game) {
+        guard canCycleTurns else { return }
+        let home = stack(for: .home)
+        select(.home)
+        if home.isOnTop(.homeGame) {
+            switchHomesGame(to: game, in: home)
+        } else {
+            showHomeGame(game, in: home)
+        }
+    }
+
+    func chooseWindowDestination(_ tab: RootView) {
+        if tab == .profile, Self.usesIPadAccountSheets {
+            main.accountSheet = .profile
+        } else {
+            select(tab)
+        }
+    }
+
+    /// A menu can remain open while a link selects another tab or pushes a
+    /// new screen. Back belongs only to the destination that offered it.
+    func goBack(from route: StackRoute, in tab: RootView, gameStack: StackRouter? = nil) {
+        guard rootView == tab else { return }
+        let stack: StackRouter
+        if gameWindow != nil {
+            guard let gameStack, gameStack.isActive, presentedStacks.contains(gameStack) else { return }
+            stack = gameStack
+        } else {
+            stack = self.stack(for: tab)
+        }
+        guard stack.isOnTop(route) else { return }
+        stack.remove(route)
+    }
+
+    #if MAIN_APP
+    @MainActor var windowCommandHost: some ViewModifier {
+        WindowCommandHost(stack: stack(for: rootView))
+    }
+    #endif
+
     /// The selected tab, for the tab bar, the sidebar and the menu, which
     /// show it and choose it (`select(_:)`).
     var tabSelection: Binding<RootView> {
@@ -1017,6 +1520,7 @@ class NavigationService: ObservableObject {
     /// Home's game is not such a stack: its picker and its live rows change
     /// Home's game in place, a pick on Home.
     func gameIsPicked() {
+        discardChallengeOpenings()
         if clearing != nil { heldInternalNavigation = nil }
     }
 
@@ -1261,7 +1765,7 @@ enum RootView: String, CaseIterable, Identifiable {
                         .font(.largeTitle)
                     Text("Web version")
                         .font(.headline)
-                    Text("The web view is unavailable in offline UI tests.")
+                    Text(verbatim: "The web view is unavailable in offline UI tests.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1341,10 +1845,12 @@ struct RootViewSwitchingMenu: ViewModifier {
                                 }
                             }
                         }
+                        #if !targetEnvironment(macCatalyst)
                         Section {
                             RootView.settings.menuButton(currentView: nav.tabSelection)
                             RootView.about.menuButton(currentView: nav.tabSelection)
                         }
+                        #endif
                         Section {
                             RootView.browser.menuButton(currentView: nav.tabSelection)
                             RootView.forums.menuButton(currentView: nav.tabSelection)
@@ -1425,7 +1931,7 @@ extension NavigationService {
     }
 }
 
-/// Who speaks a friendship action OGS confirmed in one window. A Messages
+/// Who speaks a friendship action confirmed for the shared account. A Messages
 /// request row the user acted on shows the result in its place; when
 /// VoiceOver was on that row's controls, the row moves focus to the result
 /// and claims the notice as it arrives. Otherwise the window speaks it,
@@ -1648,8 +2154,12 @@ private struct WindowReader: UIViewRepresentable {
             super.didMoveToWindow()
             guard let window, let navigation,
                   (navigation.windowPresentations as? UIKitWindowPresentations)?.window !== window else { return }
-            navigation.windowPresentations = UIKitWindowPresentations(window: window) { [weak navigation] in
-                navigation?.windowClosed()
+            let owner = UUID()
+            let id = navigation.announcerWindow
+            let coordinator = AppWindowCoordinator.shared
+            coordinator.connect(navigation, owner: owner, window: window)
+            navigation.windowPresentations = UIKitWindowPresentations(window: window) {
+                coordinator.disconnect(id, owner: owner)
             }
         }
     }

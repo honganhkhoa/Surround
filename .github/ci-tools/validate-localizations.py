@@ -28,32 +28,6 @@ FORMAT = re.compile(
     r"(?P<conversion>[@diuoxXfFeEgGaAcCsSp])"
 )
 NAMED = re.compile(r"%#@([A-Za-z_][A-Za-z_0-9]*)@")
-# These are verified DEBUG-only probes/previews, not shipping product strings.
-# Exact source locations deliberately fail closed if an unlocalized product
-# string later acquires the same key elsewhere. Refresh locations after edits.
-EXCLUDED_COMPILER_KEYS = {
-    "App review context": ("Views/AppReviewPresentation.swift", 150, "DEBUG UI-test context overlay"),
-    "Hosted review coordinator": ("Views/AppReviewPresentation.swift", 219, "DEBUG hosted UI-test probe"),
-    "absent": ("Views/AppReviewPresentation.swift", 221, "DEBUG hosted UI-test probe value"),
-    "present": ("Views/AppReviewPresentation.swift", 221, "DEBUG hosted UI-test probe value"),
-    "Finish pending UI": ("Views/AppReviewPresentation.swift", 222, "DEBUG hosted UI-test probe action"),
-    "Start pending UI": ("Views/AppReviewPresentation.swift", 222, "DEBUG hosted UI-test probe action"),
-    "Compact layout": ("UITesting/GameLayoutUITestHarness.swift", 43, "DEBUG opt-in layout harness"),
-    "compact": ("UITesting/GameLayoutUITestHarness.swift", 47, "DEBUG opt-in layout harness value"),
-    "regular": ("UITesting/GameLayoutUITestHarness.swift", 47, "DEBUG opt-in layout harness value"),
-    "Regular layout": ("UITesting/GameLayoutUITestHarness.swift", 51, "DEBUG opt-in layout harness"),
-    "Custom game": ("Views/CustomGameForm.swift", 779, "DEBUG custom-game preview"),
-    "Preferred settings": ("Views/PreferredSettingsView.swift", 286, "DEBUG preferred-settings preview"),
-    "The web view is unavailable in offline UI tests.": ("Services/NavigationService.swift", 657, "DEBUG offline browser placeholder"),
-    "Game layout geometry": ("Views/GameDetail/SingleGameView.swift", 1137, "DEBUG offline layout probe"),
-    "Chat panel layout sizes": ("Views/GameDetail/SingleGameView.swift", 1143, "DEBUG offline chat layout probe"),
-    "Clock model": ("Views/GameDetail/SingleGameView.swift", 1151, "DEBUG offline clock probe"),
-    "%@-%@ · %@ pt · device %lld×": ("UITesting/BoardMarkerAuditHarness.swift", 653, "DEBUG marker audit dimensions"),
-    "Unknown audit panel or sample: %@": ("UITesting/BoardMarkerAuditHarness.swift", 657, "DEBUG marker audit diagnostic"),
-    "This panel exceeds the screen at native size. Select one sample or use a larger device.": ("UITesting/BoardMarkerAuditHarness.swift", 659, "DEBUG marker audit diagnostic"),
-    "%@ · %@ pt · %lld× · %@": ("UITesting/BoardMarkerAuditHarness.swift", 703, "DEBUG marker export dimensions"),
-    "Standalone · %@ pt": ("UITesting/BoardMarkerAuditHarness.swift", 707, "DEBUG marker export standalone stones"),
-}
 
 
 class CatalogError(ValueError):
@@ -283,7 +257,7 @@ def shape(node, label, failures, locale="ms", profiles=None, reference=None,
 
 
 def compiler_inventory(root, source_dir):
-    extracted, excluded = {}, {}
+    extracted = {}
     files = sorted(root.rglob("*.stringsdata"))
     if not files:
         raise CatalogError(f"No compiler .stringsdata files found under {root}")
@@ -301,21 +275,13 @@ def compiler_inventory(root, source_dir):
             key = entry["key"]
             location = entry.get("location", {})
             line = location.get("startingLine")
-            exclusion = EXCLUDED_COMPILER_KEYS.get(key)
-            if exclusion and relative == exclusion[0] and line in (
-                exclusion[1] if isinstance(exclusion[1], tuple) else (exclusion[1],)
-            ):
-                excluded.setdefault(key, {"reason": exclusion[2], "source": relative, "lines": []})
-                if line not in excluded[key]["lines"]:
-                    excluded[key]["lines"].append(line)
-            else:
-                extracted.setdefault(key, [])
-                record = {"source": relative, "line": line}
-                if record not in extracted[key]:
-                    extracted[key].append(record)
+            record = {"source": relative, "line": line}
+            locations = extracted.setdefault(key, [])
+            if record not in locations:
+                locations.append(record)
     if not examined or not extracted:
         raise CatalogError("No app Localizable strings found in compiler stringsdata")
-    return extracted, excluded, examined
+    return extracted, examined
 
 
 def validate(catalog, baseline=None, inventory=None, compiler=None, all_locales=False,
@@ -522,7 +488,7 @@ def validate(catalog, baseline=None, inventory=None, compiler=None, all_locales=
         "errors": failures, "warnings": warnings,
     }
     if compiler:
-        extracted, excluded, file_count = compiler
+        extracted, file_count = compiler
         missing = set(extracted) - set(strings)
         live_stale = set(extracted) & stale
         if missing:
@@ -532,7 +498,8 @@ def validate(catalog, baseline=None, inventory=None, compiler=None, all_locales=
         report.update({
             "compilerAppStringsdataFiles": file_count,
             "compilerProductKeys": len(extracted), "compilerMissingKeys": sorted(missing),
-            "compilerLiveStaleKeys": sorted(live_stale), "compilerExcludedKeys": excluded,
+            "compilerLiveStaleKeys": sorted(live_stale),
+            "compilerProblemLocations": {k: extracted[k] for k in sorted(missing | live_stale)},
             "compilerActiveNotExtractedKeys": sorted(set(strings)-stale-neutral-set(extracted)),
         })
     report["passed"] = not failures
@@ -606,6 +573,28 @@ def self_test():
         assert "Base" not in supported_locales(complete, project)
         report = validate(complete, all_locales=True, structure_baseline=complete, project=project)
         assert report["missingTranslations"]["pt-PT"] == ["Count %lld"]
+
+        # No special case for the location of a former fixture string.
+        # A product label there must still fail and identify its source.
+        root = Path(directory)
+        app = root / "Surround"
+        path = "Views/GameDetail/SingleGameView.swift"
+        data = {"source": str(app / path), "tables": {"Localizable": [
+            {"key": "Count %lld"}, {"key": "Clock model", "location": {"startingLine": 1403}},
+            {"key": "Old", "location": {"startingLine": 5}},
+        ]}}
+        (root / "app.stringsdata").write_text(json.dumps(data))
+        data["source"] = str(root / "SurroundTests/Test.swift")
+        (root / "tests.stringsdata").write_text(json.dumps(data))
+        source = clone(complete)
+        source["strings"]["Old"] = {"extractionState": "stale"}
+        report = validate(source, all_locales=True, compiler=compiler_inventory(root, app))
+        assert not report["passed"] and report["compilerAppStringsdataFiles"] == 1
+        assert report["compilerMissingKeys"] == ["Clock model"]
+        assert report["compilerLiveStaleKeys"] == ["Old"]
+        assert report["compilerProblemLocations"] == {
+            "Clock model": [{"source": path, "line": 1403}], "Old": [{"source": path, "line": 5}],
+        }
 
     dropped = clone(complete)
     dropped["strings"]["Count %lld"]["localizations"]["de"] = unit("Anzahl")

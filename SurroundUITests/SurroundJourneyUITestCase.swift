@@ -9,6 +9,9 @@
 
 import XCTest
 import UIKit
+#if targetEnvironment(simulator)
+import notify
+#endif
 
 class SurroundJourneyUITestCase: SurroundUITestCase {
     enum ScrollRevealAxis {
@@ -41,6 +44,38 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             return super.waitWithFinalCheck(for: expectations, timeout: timeout)
         }
     }
+
+    #if targetEnvironment(simulator)
+    /// Xcode 26 can detach the simulated keyboard after sending a
+    /// shortcut. A new app process then has no shortcuts registered with
+    /// the system. Restore the attachment before UIKit starts up again.
+    private func prepareShortcutKeyboard() {
+        guard ProcessInfo.processInfo.environment["SURROUND_UI_IPAD_SHORTCUT_KEYBOARD"] == "1",
+              UIDevice.current.userInterfaceIdiom == .pad else { return }
+
+        let name = "GSEventHardwareKeyboardAttached"
+        var token: Int32 = 0
+        guard notify_register_check(name, &token) == NOTIFY_STATUS_OK else {
+            print("Unable to check the iPad simulator keyboard before launch.")
+            return
+        }
+        defer { notify_cancel(token) }
+        var state: UInt64 = 0
+        guard notify_get_state(token, &state) == NOTIFY_STATUS_OK else {
+            print("Unable to read the iPad simulator keyboard before launch.")
+            return
+        }
+        guard state & 0xff == 0 else { return }
+        // Preserve the other flags. The shell runner puts back the
+        // original value on exit, including after an interrupted test.
+        let attached = state | 1
+        guard notify_set_state(token, attached) == NOTIFY_STATUS_OK, notify_post(name) == NOTIFY_STATUS_OK else {
+            print("Unable to reattach the iPad simulator keyboard from \(state).")
+            return
+        }
+        print("Restored the iPad simulator keyboard from \(state) to \(attached) before launch.")
+    }
+    #endif
 
     var animationDiagnosticsEnabled: Bool {
         ProcessInfo.processInfo.environment[
@@ -91,13 +126,13 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             SurroundUITestContract.launchArgument,
         ] + additionalLaunchArguments
         #if DEBUG
+        #if targetEnvironment(macCatalyst)
+        app.launchArguments.append(SurroundUITestContract.boardTextProbeLaunchArgument)
+        #endif
         app.launchArguments += SurroundUITestContract.noticesHostProbeArguments(ProcessInfo.processInfo.environment)
-        // A journey's outage says "Reconnecting…" however long its launch
-        // and its steps take: `post(.passUnreachableDelay)` passes its 30 s
-        // (TESTING.md). The Mac's journeys can't post, and keep real time.
-        if launchHoldsConnectionOutage {
-            app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
-        }
+        // XCTest can wait longer than the entire 30 s outage during
+        // launch. Keep Reconnecting visible until the journey advances it.
+        app.launchArguments.append(SurroundUITestContract.connectionOutageHeldLaunchArgument)
         #endif
         if animationDiagnosticsEnabled {
             #if SURROUND_ANIMATION_DIAGNOSTICS
@@ -113,6 +148,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             #endif
         }
         registerAppTermination(app)
+        #if targetEnvironment(simulator)
+        prepareShortcutKeyboard()
+        #endif
         app.launch()
         #if targetEnvironment(macCatalyst)
         app.activate()
@@ -127,16 +165,13 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     #if DEBUG
-    /// Whether `launchApp` holds an outage's 30 s for
-    /// `post(.passUnreachableDelay)` to pass: on iOS. On the Mac an outage
-    /// keeps real time, so a journey that runs there too allows "Can’t reach
-    /// OGS" wherever its steps could have taken the 30 s, and waits them out
-    /// where it needs those words.
-    var launchHoldsConnectionOutage: Bool {
+    /// Advance the fixture's 30 s outage only after checking Reconnecting.
+    /// A retry starts its own held wait.
+    func passUnreachableDelay(in app: XCUIApplication) {
         #if targetEnvironment(macCatalyst)
-        return false
+        app.typeKey("u", modifierFlags: [.control, .option, .command])
         #else
-        return true
+        post(.passUnreachableDelay)
         #endif
     }
 
@@ -206,6 +241,14 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         title: String,
         in app: XCUIApplication
     ) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        // A Catalyst context menu belongs to a window. Its items can
+        // expose only the native title, also used by the main menu bar.
+        app.windows.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title == %@ OR label == %@",
+            accessibilityIdentifier, title, title
+        )).firstMatch
+        #else
         app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "(elementType == %lu OR elementType == %lu) AND (identifier == %@ OR (identifier == '' AND (label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@)))",
@@ -217,6 +260,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                 title + " ("
             )
         ).firstMatch
+        #endif
     }
 
     @discardableResult
@@ -314,6 +358,25 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
+        #if targetEnvironment(macCatalyst)
+        let id = SurroundUITestContract.AccessibilityID.self
+        if identifier == id.homeNewGame || identifier == id.homePreferredSettings {
+            let title = identifier == id.homeNewGame ? "New Game" : "Preferred Settings"
+            click(macHomeControl(title, identifier: identifier, in: app), name: title, file: file, line: line)
+            return
+        }
+        if identifier == id.gameAnalyzeToggle {
+            click(gameAnalyzeControl(in: app), name: "Analysis", file: file, line: line)
+            return
+        }
+        if identifier == id.gameAnalyzeActionsMenu || identifier == id.gameAnalyzeMarkerMenu {
+            // Catalyst exposes both controls as pop-up buttons. Hit the
+            // centre and verify the menu that opens.
+            let menu = element(identifier, in: app, file: file, line: line)
+            click(menu, name: identifier, file: file, line: line)
+            return
+        }
+        #endif
         let element = element(
             identifier,
             in: app,
@@ -484,10 +547,15 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                     targetFrame,
                     in: chatLogFrame
                 ) {
+                    #if targetEnvironment(macCatalyst)
+                    // As for click(_:name:), use the visible screen point.
+                    return target
+                    #else
                     if targetFrame.height > chatLogFrame.height
                         || target.isHittable {
                         return target
                     }
+                    #endif
                 }
             }
 
@@ -635,18 +703,6 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         }
         let dragDelta = clampedDelta
 
-        #if targetEnvironment(macCatalyst)
-        switch (axis, dragDelta.sign) {
-        case (.horizontal, .plus):
-            scrollView.swipeRight(velocity: .slow)
-        case (.horizontal, .minus):
-            scrollView.swipeLeft(velocity: .slow)
-        case (.vertical, .plus):
-            scrollView.swipeDown(velocity: .slow)
-        case (.vertical, .minus):
-            scrollView.swipeUp(velocity: .slow)
-        }
-        #else
         let start: XCUICoordinate
         if let dragStartPoint {
             let scrollFrame = scrollView.frame
@@ -667,6 +723,11 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         case .vertical:
             offset = CGVector(dx: 0, dy: dragDelta)
         }
+        #if targetEnvironment(macCatalyst)
+        // A Mac swipe requires a hit point for the scroll view itself.
+        // Scroll at the measured point inside the visible pane instead.
+        start.scroll(byDeltaX: offset.dx, deltaY: offset.dy)
+        #else
         if let dragVelocity {
             start.press(
                 forDuration: 0.05,
@@ -1163,6 +1224,107 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
                              "The scene probe must report JSON.")
     }
 
+    struct OriginalScene {
+        let id: String
+        let openSessions: [String]
+    }
+
+    /// Read this on Home before presenting a demo or editing a variation.
+    /// The same iPad can run with or without multiple windows.
+    func sessionToPreserve(in app: XCUIApplication) throws -> OriginalScene? {
+        let scene = try sceneProbeValue(element("test.sceneActivation", in: app))
+        guard try XCTUnwrap(scene["supportsMultipleScenes"] as? Bool) else { return nil }
+        return OriginalScene(id: try XCTUnwrap(scene["sessionID"] as? String),
+                             openSessions: try XCTUnwrap(scene["sessionIDs"] as? [String]))
+    }
+
+    /// The probe can appear before it publishes its first snapshot.
+    /// A missed sample during polling should leave time for another.
+    private func sceneSample(_ probe: XCUIElement) -> [String: Any]? {
+        guard let text = listedSnapshot(of: probe)?.value as? String else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    private func newActiveSession(beside source: OriginalScene,
+                                  in app: XCUIApplication) -> (id: String, probe: XCUIElement)? {
+        let probes = app.descendants(matching: .any).matching(identifier: "test.sceneActivation")
+        for probe in probes.allElementsBoundByIndex {
+            guard let scene = sceneSample(probe), scene["isActive"] as? Bool == true,
+                  let id = scene["sessionID"] as? String, id != source.id,
+                  !source.openSessions.contains(id),
+                  (scene["sessionIDs"] as? [String])?.contains(source.id) == true else { continue }
+            return (id, probe)
+        }
+        return nil
+    }
+
+    /// The same open sessions list can appear in several windows. Match only the window's own ID.
+    func sceneProbe(for session: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "test.sceneActivation",
+            "\"sessionID\":\"\(session)\""
+        )).firstMatch
+    }
+
+    /// Attaching the scene can take longer than loading the game,
+    /// especially on hosted iPadOS 18. Check each step separately.
+    @discardableResult
+    func waitForNewScene(beside source: OriginalScene, in app: XCUIApplication, focusGameWindow: Bool = false,
+                         file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        var active: (id: String, probe: XCUIElement)?
+        _ = pollUntil(timeout: 30) {
+            active = newActiveSession(beside: source, in: app)
+            return active != nil
+        }
+        let (session, probe) = try XCTUnwrap(active, "The new window becomes active", file: file, line: line)
+        // With continueAfterFailure off the test can stop before Command-W.
+        // Retire only this new scene, before the registered app termination.
+        addTeardownBlock { [weak self] in
+            guard let self, (self.testRun?.totalFailureCount ?? 0) > 0, app.state == .runningForeground,
+                  let remaining = self.newActiveSession(beside: source, in: app),
+                  remaining.id == session else { return }
+            if focusGameWindow && remaining.probe.isHittable { remaining.probe.tap() }
+            app.typeKey("w", modifierFlags: [.command])
+            _ = self.pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists }
+        }
+        // A dedicated game needs keyboard focus for the first arrow.
+        // A linked game on a Home stack has Back in the same corner.
+        if focusGameWindow {
+            tap(probe, description: "Focus the new window", in: app, file: file, line: line)
+        }
+        return session
+    }
+
+    /// A single window clears the presentation before pushing the game. On
+    /// iPad a link can open beside a demo or study. Both windows can expose
+    /// the same controls, so exercise the one that received the link.
+    func checkLinkedGame(_ game: Int, over presentation: XCUIElement, preserving source: OriginalScene?,
+                         in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line,
+                         check: (XCUIElement) -> Void) throws {
+        let destination = try source.map { try waitForNewScene(beside: $0, in: app, file: file, line: line) }
+        let detail = SurroundUITestContract.AccessibilityID.gameDetail(game)
+        let receiver = app.windows.containing(.any, identifier: detail).firstMatch
+        XCTAssertTrue(receiver.exists(within: 10), "The linked game opens", file: file, line: line)
+        if let source {
+            let probe = receiver.descendants(matching: .any).matching(identifier: "test.sceneActivation").firstMatch
+            XCTAssertTrue(probe.exists(within: 5), file: file, line: line)
+            let scene = try sceneProbeValue(probe)
+            XCTAssertEqual(try XCTUnwrap(scene["sessionID"] as? String), destination, file: file, line: line)
+            XCTAssertTrue(try XCTUnwrap(scene["sessionIDs"] as? [String]).contains(source.id), file: file, line: line)
+        } else {
+            XCTAssertTrue(pollUntil(timeout: 10) { !presentation.exists },
+                          "The link clears the presentation", file: file, line: line)
+        }
+        check(receiver)
+        guard source != nil else { return }
+        // Leave the original window for the next launch. Otherwise iPadOS
+        // 18 can reopen the two scenes side by side in the next test.
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !receiver.exists && presentation.exists },
+                      "The original work remains after closing the linked game", file: file, line: line)
+        keepScreenshot("Original window after closing the linked game", in: app)
+    }
+
     /// Sends the app to the Home Screen and back after `seconds`, proven by
     /// its own scene probe: one more background entry and an active scene
     /// again. On iOS 18, RunningBoard can keep reporting the app as
@@ -1185,12 +1347,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         app.activate()
         var returned = [String: Any]()
         let reactivated = pollUntil(timeout: 20) {
-            // Read without assertions: a recorded failure would end the test
-            // even when the next poll would succeed.
-            guard let text = listedSnapshot(of: probe)?.value as? String,
-                  let value = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-                return false
-            }
+            guard let value = sceneSample(probe) else { return false }
             returned = value
             return value["backgroundEntries"] as? Int == entries + 1 && value["isActive"] as? Bool == true
         }
@@ -1242,6 +1399,107 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac's journeys
 
+    /// A launch whose window content has `size`, at Home or `screen`.
+    func launchMac(_ arguments: [String], size: CGSize,
+                   screen: String? = SurroundUITestContract.AccessibilityID.screenHome,
+                   language: String? = nil, requireLaunchSize: Bool = false,
+                   file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
+        let app = launchApp(additionalLaunchArguments: arguments + [
+            SurroundUITestContract.catalystWindowSizeLaunchArgument, "\(Int(size.width))x\(Int(size.height))",
+        ], language: language)
+        // Catalyst can restore the last window's frame after accepting the
+        // fixture size. Use the same corner drag and size check as a live
+        // resize, only for a single window with a known, explicit target.
+        let ready = pollUntil(timeout: 15) { self.contentSize(in: app, isAbout: size) }
+        if !ready, !requireLaunchSize, let current = contentSize(in: app),
+           !arguments.contains(SurroundUITestContract.catalystDefaultWindowSizeLaunchArgument),
+           app.windows.matching(identifier: "SceneWindow").count == 1 {
+            let growLeft = size.width > current.width && mainWindow(app).frame.maxX > size.width + 8
+            resizeMacWindow(toContent: size, in: app, fromLeft: growLeft, file: file, line: line)
+        } else {
+            XCTAssertTrue(ready, "The window's content is \(size): \(String(describing: contentSize(in: app)))",
+                          file: file, line: line)
+        }
+        if let screen { element(screen, in: app, file: file, line: line) }
+        return app
+    }
+
+    /// The window's content size, as the app's window geometry element says
+    /// it ("900x600|…").
+    func contentSize(in app: XCUIApplication) -> CGSize? {
+        let probe = app.descendants(matching: .any)
+            .matching(identifier: SurroundUITestContract.AccessibilityID.catalystWindowGeometry).firstMatch
+        guard probe.exists, let value = probe.value as? String else { return nil }
+        let size = value.split(separator: "|").first?.split(separator: "x").compactMap { Double($0) } ?? []
+        return size.count == 2 ? CGSize(width: size[0], height: size[1]) : nil
+    }
+
+    /// Drag a bottom corner to resize the window. Grow toward the left
+    /// when the restored window is already near the display's right edge.
+    func resizeMacWindow(toContent size: CGSize, in app: XCUIApplication,
+                         fromLeft: Bool = false,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<4 {
+            guard let current = contentSize(in: app), !contentSize(in: app, isAbout: size) else { break }
+            let delta = CGVector(dx: (size.width - current.width) * (fromLeft ? -1 : 1),
+                                 dy: size.height - current.height)
+            let corner = mainWindow(app).coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 1))
+                .withOffset(CGVector(dx: fromLeft ? 2 : -2, dy: -2))
+            // A quick release can leave the last few points unapplied.
+            // Keep the mouse down at the target until the window catches up.
+            corner.click(forDuration: 0.6, thenDragTo: corner.withOffset(delta),
+                         withVelocity: .slow, thenHoldForDuration: 0.2)
+            _ = pollUntil(timeout: 3) { self.contentSize(in: app, isAbout: size) }
+        }
+        XCTAssertTrue(contentSize(in: app, isAbout: size),
+                      "A live resize brings the window's content to \(size): \(String(describing: contentSize(in: app)))",
+                      file: file, line: line)
+    }
+
+    /// The window's content is `size` to within 6 points either way: a live
+    /// resize stops a few points short, as it gave 1198 × 759 and 1196 × 758
+    /// for 1200 × 760, and a corrective drag that small doesn't take.
+    func contentSize(in app: XCUIApplication, isAbout size: CGSize) -> Bool {
+        guard let measured = contentSize(in: app) else { return false }
+        return abs(measured.width - size.width) <= 6 && abs(measured.height - size.height) <= 6
+    }
+
+    /// Native toolbar items can keep the label alone. Restrict the lookup
+    /// to this window's toolbar so a Home card or a menu item cannot match.
+    func macHomeControl(_ title: String, identifier: String, in app: XCUIApplication,
+                        file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let item = macToolbarItem(title, identifier: identifier, in: mainWindow(app))
+        if !item.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Home – missing \(title)"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            XCTFail("Expected \(title) in the Home toolbar.", file: file, line: line)
+        }
+        return item
+    }
+
+    @discardableResult
+    func openMacSettings(in app: XCUIApplication) -> XCUIElement {
+        app.typeKey(",", modifierFlags: [.command])
+        element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
+        let window = app.windows.matching(NSPredicate(format: "title == %@", "Settings")).firstMatch
+        XCTAssertTrue(window.exists(within: 10), "Settings opens in a titled window.")
+        return window
+    }
+
+    func selectMacSettingsTab(_ title: String, in app: XCUIApplication) {
+        let tab = app.buttons["settings.mac.tab.\(title.lowercased())"].firstMatch
+        if !tab.exists(within: 5) {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Settings – missing \(title) tab"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+        }
+        click(tab, name: title)
+        element("settings.mac.\(title.lowercased())", in: app)
+    }
+
     /// The app's own window, not a popover's: the scene's, or the largest.
     func mainWindow(_ app: XCUIApplication) -> XCUIElement {
         let scene = app.windows.matching(identifier: "SceneWindow").firstMatch
@@ -1251,19 +1509,25 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             ?? app.windows.firstMatch
     }
 
-    /// A click at the element's centre: on the Mac XCTest calls the content
-    /// unhittable even with nothing over it.
+    /// For a visible element, use the same point for clicks and hovers.
+    /// Acting on the element directly can make XCTest try to scroll an
+    /// already visible row via a container with no accessibility hit point.
+    func center(of element: XCUIElement) -> XCUICoordinate {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
     func click(_ element: XCUIElement, name: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.exists(within: 10), "Expected \(name)", file: file, line: line)
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        center(of: element).click()
     }
 
     /// The toolbar's Back: by its identifier, or by its label, never the
     /// in-game control.
     func goBack(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let backs = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@) AND elementType IN %@)",
-            "BackButton", SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Back", "Active games",
+            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR (label == %@ AND elementType == %lu)) AND elementType IN %@)",
+            "BackButton", SurroundUITestContract.AccessibilityID.gameActiveGamesButton, "Back", "Home",
+            XCUIElement.ElementType.toolbarButton.rawValue,
             [XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.toolbarButton.rawValue]
         ))
         var back: XCUIElement?
@@ -1503,14 +1767,16 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     /// that the first hold works. One that switched games is no missed hold:
     /// it fails the journey.
     @discardableResult
-    func openGameControlPopover(in app: XCUIApplication, popover expectedPopover: XCUIElement? = nil,
+    func openGameControlPopover(in app: XCUIApplication, window: XCUIElement? = nil,
+                                popover expectedPopover: XCUIElement? = nil,
                                 retryMissedHold: Bool = true,
                                 file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let id = SurroundUITestContract.AccessibilityID.self
         let popover = expectedPopover ?? app.descendants(matching: .any)
             .matching(identifier: id.gameActiveGamesPopover).firstMatch
-        let control = app.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
-        let overflow = app.buttons.matching(NSPredicate(
+        let root = window ?? app
+        let control = root.buttons.matching(identifier: id.gameActiveGamesButton).firstMatch
+        let overflow = root.buttons.matching(NSPredicate(
             format: "identifier IN %@ OR label == %@",
             ["OverflowBarButtonItem", "BottomOverflowBarButtonItem", "More"], "More"
         )).firstMatch
@@ -1528,9 +1794,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
             control.click()
             #else
             XCTAssertTrue(pollUntil(timeout: 10) {
-                control.exists && !control.frame.isEmpty && windowFrame(in: app).contains(control.frame)
+                control.exists && !control.frame.isEmpty && (window?.frame ?? windowFrame(in: app)).contains(control.frame)
             }, "Expected the in-game control on screen", file: file, line: line)
-            let game = app.descendants(matching: .any)
+            let game = root.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@", id.gameDetailPrefix)).firstMatch
             let shown = retryMissedHold ? game.identifier : ""
             holdGameControl(control)
@@ -1573,24 +1839,28 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     /// Closes a popover the way a person does: with a tap outside it.
-    func dismissPopover(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let popover = app.popovers.firstMatch
+    func dismissPopover(in app: XCUIApplication, inWindowContaining identifier: String? = nil,
+                        file: StaticString = #filePath, line: UInt = #line) {
+        let host = identifier.map { app.windows.containing(.any, identifier: $0).firstMatch }
+        let root = host ?? app
+        let popover = root.popovers.firstMatch
         guard popover.exists else { return }
-        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+        let dismissRegion = root.otherElements["PopoverDismissRegion"].firstMatch
         if dismissRegion.exists && dismissRegion.isHittable {
             dismissRegion.tap()
         } else {
             // The window corner farthest from the popover. At the bottom, a
             // tap on the bottom chrome would reach it, so the tap goes above
             // the chrome over that corner, or 80 pt up where none is measured.
-            let window = app.windows.firstMatch.frame
+            let target = host ?? app.windows.firstMatch
+            let window = target.frame
             let frame = popover.frame
             let x = frame.midX < window.midX ? window.maxX - 24 : window.minX + 24
             let corner = CGRect(x: x - 1, y: window.midY, width: 2, height: window.height / 2)
             let y = frame.midY < window.midY
                 ? (bottomChromeTop(over: corner, in: app).map { max(window.midY, $0 - 24) } ?? window.maxY - 80)
                 : window.minY + 80
-            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            target.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: x - window.minX, dy: y - window.minY)).tap()
         }
         XCTAssertTrue(pollUntil(timeout: 5) { !popover.exists },
@@ -1639,6 +1909,9 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
     }
 
     func keepScreenshot(_ name: String, in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        keepWindowScreenshots(name, in: app)
+        #else
         let attachment = XCTAttachment(
             screenshot: XCUIScreen.main.screenshot(),
             quality: .original
@@ -1646,6 +1919,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        #endif
     }
 
     func popoverDismissalPoint(
@@ -2101,7 +2375,7 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
 
     // UIKit identifies the back control on recent systems. Older releases
     // leave it as the unidentified first button of the titled bar.
-    private func backButtonOfPushedScreen(in app: XCUIApplication) -> XCUIElement? {
+    func backButtonOfPushedScreen(in app: XCUIApplication) -> XCUIElement? {
         let identifiedBack = app.navigationBars.buttons.matching(identifier: "BackButton").firstMatch
         if identifiedBack.exists {
             return identifiedBack
@@ -2122,7 +2396,23 @@ class SurroundJourneyUITestCase: SurroundUITestCase {
         ).firstMatch
         XCTAssertTrue(identity.exists(within: 10),
                       "The selected player's identity must appear in the loaded profile.")
-        XCTAssertTrue(app.navigationBars[isOwnProfile ? "Profile" : username].exists(within: 10),
+        let title = isOwnProfile ? "Profile" : username
+        #if targetEnvironment(macCatalyst)
+        // Settings keeps its own window title. Catalyst exposes the sheet
+        // title as a heading above the profile, without a navigation bar.
+        let owner = app.windows.containing(.any, identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
+            .firstMatch
+        let sheetTitle = owner.sheets.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@", title, title, title))
+            .firstMatch
+        XCTAssertTrue(pollUntil(timeout: 10) {
+            guard owner.exists else { return false }
+            if owner.title == title || owner.navigationBars[title].firstMatch.exists { return true }
+            return sheetTitle.exists && !sheetTitle.frame.isEmpty && sheetTitle.frame.maxY <= header.frame.minY
+        }, "Expected the profile title \(title) in the window or its sheet.")
+        #else
+        XCTAssertTrue(app.navigationBars[title].exists(within: 10),
                       "Own profiles use Profile; other profiles use the player's username as their title.")
+        #endif
     }
 }

@@ -9,7 +9,7 @@ import SwiftUI
 
 struct PlayerInfoLine: View {
     @ObservedObject var game: Game
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     var color: StoneColor
     var displayMode: GameCell.CellDisplayMode
     var conditionalMovesContext: ConditionalMovesPresentationContext?
@@ -53,7 +53,11 @@ struct PlayerInfoLine: View {
                         .font(.subheadline)
                     }
                     Spacer()
+                    #if targetEnvironment(macCatalyst)
+                    publicClock
+                    #else
                     InlineTimerView(timeControl: game.gameData?.timeControl, clock: game.clock, player: color, pauseControl: game.pauseControl)
+                    #endif
                 }
             }
             .frame(
@@ -91,6 +95,42 @@ struct PlayerInfoLine: View {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Public Games uses Home's clock state, including its last connected
+    /// position. Give the digits room before truncating a long player name.
+    private var publicClock: some View {
+        let facts = HomeGameFacts(game: game, user: ogs.user, isConnected: ogs.socketStatus == .connected)
+        let state = facts.clock(color)
+        let detail = state.canShowTimer && !state.firstMoveDeadline && !state.isScoring && !state.isFinished
+            ? state.inlineTimeDetail : ""
+        let surface: StoneColor = colorScheme == .dark ? .black : .white
+        let ink = state.suddenDeath ? theme.clockSuddenDeathAccent(surface, scheme: colorScheme)
+            : state.running ? theme.homeChipAccent(surface) : theme.foreground
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if state.reconnecting {
+                Image(systemName: "wifi.slash")
+            } else if state.paused && !state.isScoring && !state.isFinished {
+                Image(systemName: "pause.fill")
+            } else if state.running {
+                Image(systemName: "hourglass")
+            }
+            Text(verbatim: facts.macClockText(color, live: true))
+                .font(.system(size: 14, weight: .semibold))
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(ink)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .layoutPriority(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(state.accessibilityLabel), \(state.accessibilityValue)"))
+    }
+    #endif
+
     @ViewBuilder
     private var userLabel: some View {
         Text("You")
@@ -109,14 +149,29 @@ struct PlayerInfoLine: View {
 
     @ViewBuilder
     private func opponentLabel(_ player: OGSUser) -> some View {
-        let label = Text(verbatim: player.usernameAndRank)
+        #if targetEnvironment(macCatalyst)
+        if displayMode == .full {
+            HomePlayerName(player: player, surface: nil,
+                           nameFont: .system(size: 14, weight: .semibold), rankFont: .system(size: 12),
+                           accessibilityIdentifier: navigationAccessibilityIdentifier)
+        } else {
+            standardLabel(player)
+        }
+        #else
+        standardLabel(player)
+        #endif
+    }
+
+    @ViewBuilder
+    private func standardLabel(_ player: OGSUser) -> some View {
+        let label = Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
             .font(.subheadline)
             .bold()
             .lineLimit(1)
             // On a theme's card, its role colors read as they do on Home.
             .foregroundColor(theme.hasScene
                 ? theme.roleColor(for: player, on: colorScheme == .dark ? .black : .white)
-                : player.uiColor)
+                : player.nameLabelColor)
         if navigationAccessibilityIdentifier.isEmpty {
             label
         } else {
@@ -127,7 +182,7 @@ struct PlayerInfoLine: View {
 
 struct GameCell: View {
     @ObservedObject var game: Game
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     var displayMode: CellDisplayMode = .full
     var opensGame: (() -> Void)?
     var showsConditionalMoves = false
@@ -181,14 +236,14 @@ struct GameCell: View {
             with: userColor.opponentColor()
            ) {
             let versus = String(localized: "vs.")
-            return Text(verbatim: "\(versus) \(opponent.usernameAndRank)")
+            return Text(verbatim: "\(versus) \(opponent.usernameAndRank(hidesRank: hidesRank))")
         }
         if let blackPlayer = game.blackPlayer,
            let whitePlayer = game.whitePlayer {
             let versus = String(localized: "vs.")
             return Text(
-                verbatim: "\(blackPlayer.usernameAndRank) \(versus) "
-                    + whitePlayer.usernameAndRank
+                verbatim: "\(blackPlayer.usernameAndRank(hidesRank: hidesRank)) \(versus) "
+                    + whitePlayer.usernameAndRank(hidesRank: hidesRank)
             )
         }
         return Text("Game")
@@ -286,22 +341,47 @@ struct GameCell: View {
     }
 
     var body: some View {
-        Group {
-            if let opensGame {
-                cellContent
-                    .onTapGesture(perform: opensGame)
-            } else {
-                cellContent
-            }
+        if let opensGame {
+            cellContent
+                .onTapGesture(perform: opensGame)
+                .modifier(GameRowMenu(game: game, open: opensGame))
+        } else {
+            // Public Games supplies one button for the entire card. It
+            // owns its menu too, including the area around the board.
+            cellContent
         }
-        .modifier(GamePlayerProfileMenu(game: game))
     }
 }
 
-/// Game rows keep their normal tap action, with player navigation available
-/// through the same contextual menu on touch and pointer platforms.
-struct GamePlayerProfileMenu: ViewModifier {
+/// Local and demo games have no web destination. Every row supplies the
+/// action it already uses so opening a result keeps its navigation stack.
+struct GameRowOpenActions: View {
+    let game: Game
+    let open: () -> Void
+
+    var body: some View {
+        if WindowCommandHost.isSupported, let id = game.ogsID, id > 0 {
+            Button(action: open) {
+                // "Open" alone is the audience of a public challenge.
+                Label("Open game", systemImage: "arrow.up.forward.app")
+            }
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuOpen(id))
+            OpenGameWindowButton(game: game)
+            if let url = game.ogsURL {
+                GameLinkActions(url: url)
+                Button { SystemPlatformServices.shared.open(url) } label: {
+                    Label("Open in browser", systemImage: "safari")
+                }
+                .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.gameMenuBrowser(id))
+            }
+        }
+    }
+}
+
+struct GameRowMenu: ViewModifier {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
+    let open: () -> Void
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
 
@@ -326,25 +406,28 @@ struct GamePlayerProfileMenu: ViewModifier {
 
     func body(content: Content) -> some View {
         let profilePlayers = players
-        if let openPlayerProfile,
-           let gameID = game.ogsID,
-           gameID > 0,
-           !profilePlayers.isEmpty {
+        if let gameID = game.ogsID, gameID > 0,
+           WindowCommandHost.isSupported || (openPlayerProfile != nil && !profilePlayers.isEmpty) {
             content.contextMenu {
-                ForEach(profilePlayers, id: \.id) { player in
-                    Button {
-                        openPlayerProfile(player)
-                    } label: {
-                        Label("View Profile", systemImage: "person.crop.circle")
-                        Text(verbatim: player.usernameAndRank)
-                    }
-                    .accessibilityIdentifier(
-                        SurroundUITestContract.AccessibilityID.profileGameMenuEntry(
-                            gameID, player.id
+                GameRowOpenActions(game: game, open: open)
+                if let openPlayerProfile, !profilePlayers.isEmpty {
+                    if WindowCommandHost.isSupported { Divider() }
+                    ForEach(profilePlayers, id: \.id) { player in
+                        Button {
+                            openPlayerProfile(player)
+                        } label: {
+                            Label("View Profile", systemImage: "person.crop.circle")
+                            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
+                        }
+                        .accessibilityIdentifier(
+                            SurroundUITestContract.AccessibilityID.profileGameMenuEntry(
+                                gameID, player.id
+                            )
                         )
-                    )
+                    }
                 }
             }
+            .modifier(GameLinkDrag(url: game.ogsURL))
         } else {
             content
         }

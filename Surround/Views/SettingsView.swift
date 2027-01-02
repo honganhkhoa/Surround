@@ -7,6 +7,37 @@
 
 import SwiftUI
 import URLImage
+import UserNotifications
+
+/// The Settings window and the mobile Settings screen share eligibility and
+/// registration. Someone who loses access can still turn notifications off.
+enum CorrespondenceNotifications {
+    static func canToggle(enabled: Bool, user: OGSUser?, store: SurroundService) -> Bool {
+        if enabled || store.supporterProductId != nil { return true }
+        guard let user else { return false }
+        return user.isOGSSupporter || user.isOGSAdmin || user.isOGSModerator
+    }
+
+    static func savePreference(_ enabled: Bool, store: SurroundService) {
+        userDefaults[.notificationEnabled] = enabled
+        guard !SurroundUITestContract.isEnabled else { return }
+        store.pushPreferenceChanged()
+    }
+
+    static func setEnabled(_ enabled: Bool, store: SurroundService) {
+        savePreference(enabled, store: store)
+        guard enabled, !SurroundUITestContract.isEnabled, OGSEnvironment.current.hasCompanionService else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            if let error {
+                print(error)
+            } else if granted {
+                DispatchQueue.main.async {
+                    SystemPlatformServices.shared.registerForRemoteNotifications()
+                }
+            }
+        }
+    }
+}
 
 struct SettingsView: View {
     @EnvironmentObject var ogs: OGSService
@@ -17,7 +48,7 @@ struct SettingsView: View {
         
     @State var notificationEnabled = Setting(.notificationEnabled).wrappedValue
     @State var showSupporterView = false
-    @State var hidesRank: Bool = Setting(.hidesRank).wrappedValue
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var stackRouter: StackRouter
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
@@ -53,7 +84,7 @@ struct SettingsView: View {
                                 }
                                 Text(verbatim: user.usernameAndRank(hidesRank: hidesRank))
                                     .font(.title3)
-                                    .foregroundStyle(user.uiColor)
+                                    .foregroundStyle(user.nameLabelColor)
                                 Spacer()
                                 Image(systemName: "chevron.forward")
                                     .foregroundStyle(.secondary)
@@ -100,27 +131,11 @@ struct SettingsView: View {
             Toggle(String(localized: "Hide ranks and ratings"), isOn: $hidesRank)
         }
         .padding(.horizontal)
-        .onChange(of: hidesRank) { _, newValue in
-            userDefaults[.hidesRank] = newValue
-        }
     }
     
     var canToggleNotifications: Bool {
-        if notificationEnabled {
-            return true
-        }
-        
-        if sgs.supporterProductId != nil {
-            return true
-        }
-        
-        if let user = ogs.user {
-            if user.isOGSSupporter || user.isOGSAdmin || user.isOGSModerator {
-                return true
-            }
-        }
-        
-        return false
+        guard OGSEnvironment.current.hasCompanionService else { return notificationEnabled }
+        return CorrespondenceNotifications.canToggle(enabled: notificationEnabled, user: ogs.user, store: sgs)
     }
 
     var notificationSupporterNotice: AttributedString {
@@ -139,7 +154,10 @@ struct SettingsView: View {
                     .leadingAlignedInScrollView()
             }.disabled(!canToggleNotifications)
         ) {
-            if !canToggleNotifications {
+            if OGSEnvironment.current == .beta {
+                Text("Push notifications are unavailable on OGS Beta.")
+                    .leadingAlignedInScrollView()
+            } else if !canToggleNotifications && OGSEnvironment.current.hasCompanionService {
                 Button(action: { showSupporterView = true }) {
                     Text(notificationSupporterNotice)
                         .foregroundColor(Color(.label))
@@ -153,24 +171,11 @@ struct SettingsView: View {
                 Toggle(String(localized: "A game starts", comment: "Correspondence games notification setting"), isOn: Setting(.notificationOnNewGame).binding)
                 Toggle(String(localized: "A game ends", comment: "Correspondence games notification setting"), isOn: Setting(.notiticationOnGameEnd).binding)
             }
-            .disabled(!notificationEnabled)
+            .disabled(!notificationEnabled || !OGSEnvironment.current.hasCompanionService)
         }
         .padding(.horizontal)
         .onChange(of: notificationEnabled) { _, enabled in
-            userDefaults[.notificationEnabled] = enabled
-            sgs.setPushEnabled(enabled: enabled)
-            if enabled {
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { (granted, error) in
-                    if let error = error {
-                        print(error)
-                    } else if granted {
-                        DispatchQueue.main.async {
-                            SystemPlatformServices.shared.registerForRemoteNotifications()
-                        }
-                    }
-                    print("Notifications permission granted: \(granted)")
-                }
-            }
+            CorrespondenceNotifications.setEnabled(enabled, store: sgs)
         }
         .sheet(isPresented: $showSupporterView) {
             AppNavigationStack {
@@ -228,7 +233,12 @@ struct SettingsView: View {
 }
 
 struct GameplaySettings: View {
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.showsBoardCoordinates) private var showsCoordinates: Bool
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.voiceCountdown) private var voiceCountdown: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
+    @AppStorage(.hapticsFeedback) private var haptics: Bool
+    @AppStorage(.autoSubmitForCorrespondenceGames) private var autoSubmitCorrespondence: Bool
     var withDemoOption = false
     @Environment(\.demoGames) private var demoGames
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
@@ -263,16 +273,24 @@ struct GameplaySettings: View {
 
     var body: some View {
         GroupBox(label: header) {
-            Toggle("Board coordinates", isOn: Setting(.showsBoardCoordinates).binding)
-            Toggle("Haptics", isOn: Setting(.hapticsFeedback).binding)
-            Toggle("Stone sounds", isOn: Setting(.soundOnStonePlacement).binding)
-            Toggle("Voice countdown", isOn: Setting(.voiceCountdown).binding)
+            Toggle("Board coordinates", isOn: $showsCoordinates)
+            #if !targetEnvironment(macCatalyst)
+            Toggle("Haptics", isOn: $haptics)
+            #endif
+            Toggle("Stone sounds", isOn: $stoneSounds)
+            Toggle("Voice countdown", isOn: $voiceCountdown)
+            #if targetEnvironment(macCatalyst)
+            Text("Sounds follow your Mac’s output volume.")
+                .font(.caption)
+                .leadingAlignedInScrollView()
+            #else
             (Text("Note: Sounds and voice countdown will not play when your device is in **Silent** mode."))
                 .font(.caption)
                 .leadingAlignedInScrollView()
+            #endif
             GroupBox(label: Text("Auto submiting moves")) {
-                Toggle("Live games", isOn: Setting(.autoSubmitForLiveGames).binding)
-                Toggle("Correspondence games", isOn: Setting(.autoSubmitForCorrespondenceGames).binding)
+                Toggle("Live games", isOn: $autoSubmitLive)
+                Toggle("Correspondence games", isOn: $autoSubmitCorrespondence)
             }
         }
         .padding(.horizontal)

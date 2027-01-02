@@ -3,14 +3,14 @@
 //  Surround
 //
 //  VoiceOver announcements and haptics, once per app instead of once per
-//  window. Every window has its own OGSService, socket and views, and the
-//  services of closed windows stay in OGSService.instances, so each window
-//  would otherwise speak the same event. AppAnnouncer decides from which
+//  window. Each window observes the shared account and could otherwise
+//  speak the same event. AppAnnouncer decides from which
 //  window the user is in and what it said in the last few seconds. Its
 //  system output, the shared instance and each window's anchor live in
 //  AppAnnouncer+System.swift, outside the unit-test target.
 //
 
+import Combine
 import Foundation
 
 /// Something to say or feel, on behalf of one window.
@@ -26,7 +26,7 @@ struct AppAnnouncement: Equatable {
     }
 
     enum Audience: Equatable {
-        /// Every window learns of it through its own socket, or it is about
+        /// Every window learns of it through the account, or it is about
         /// a window's own state, such as its connection or a game's clock.
         /// Only the frontmost window's copy counts, so nothing is posted
         /// while every window is in the background.
@@ -86,7 +86,7 @@ extension AppAnnouncement.Key {
         Self("quick-match.started.\(entryIDs.sorted().joined(separator: ","))")
     }
 
-    /// OGS cancelled this search. Every window's socket hears it.
+    /// OGS cancelled this search. All windows hear it.
     static func quickMatchCancelled(_ entryID: String) -> Self {
         Self("quick-match.cancelled.\(entryID)")
     }
@@ -164,6 +164,8 @@ struct AppAnnouncerWindows {
     private struct Entry {
         var owner: UUID
         var activation: Activation
+        /// Several scenes can be restored before any of them takes focus.
+        let attached: Int
         /// When the user last came to this window, as a sequence number;
         /// 0 means never.
         var focus = 0
@@ -175,7 +177,7 @@ struct AppAnnouncerWindows {
     }
 
     private var entries = [UUID: Entry]()
-    private var focusCount = 0
+    private var sequence = 0
 
     /// Records what a window's anchor, `owner`, sees. The window counts as
     /// the one the user came to when it first becomes active, when it is
@@ -192,7 +194,8 @@ struct AppAnnouncerWindows {
         activation: Activation,
         focused: Bool = false
     ) {
-        var entry = entries[window] ?? Entry(owner: owner, activation: activation)
+        if entries[window] == nil { sequence += 1 }
+        var entry = entries[window] ?? Entry(owner: owner, activation: activation, attached: sequence)
         entry.owner = owner
         entry.activation = activation
         if activation == .background {
@@ -214,8 +217,8 @@ struct AppAnnouncerWindows {
                     entries[other]?.wasInBackground = false
                 }
             }
-            focusCount += 1
-            entry.focus = focusCount
+            sequence += 1
+            entry.focus = sequence
             entry.wasInBackground = false
             entry.focusedWhileInactive = false
         }
@@ -239,10 +242,20 @@ struct AppAnnouncerWindows {
         latestFocused(.active) ?? latestFocused(.inactive)
     }
 
-    private func latestFocused(_ activation: Activation) -> UUID? {
+    /// A notification can arrive while all scenes are backgrounded or
+    /// while a dedicated game has focus. Prefer a visible candidate, then
+    /// the most recently focused one, even during a cold return.
+    func preferredWindow(among candidates: Set<UUID>) -> UUID? {
+        for activation in [Activation.active, .inactive, .background] {
+            if let id = latestFocused(activation, among: candidates) { return id }
+        }
+        return nil
+    }
+
+    private func latestFocused(_ activation: Activation, among candidates: Set<UUID>? = nil) -> UUID? {
         entries
-            .filter { $0.value.activation == activation }
-            .max { ($0.value.focus, $0.key.uuidString) < ($1.value.focus, $1.key.uuidString) }?
+            .filter { $0.value.activation == activation && candidates?.contains($0.key) != false }
+            .max { ($0.value.focus, $0.value.attached) < ($1.value.focus, $1.value.attached) }?
             .key
     }
 }
@@ -252,14 +265,18 @@ protocol AppAnnouncerSceneStates: AnyObject {
     /// The window the user is in, or nil while every window is in the
     /// background.
     var frontmostWindow: UUID? { get }
-    /// The window's scene is still connected. A closed window's services
-    /// stay in OGSService.instances, but it never posts.
+    /// The window's scene is still connected. A closed window never posts.
     func isOpen(_ window: UUID) -> Bool
 }
 
 /// The app's windows, as their anchors report them.
 final class AppAnnouncerWindowRegistry: AppAnnouncerSceneStates {
     private(set) var windows = AppAnnouncerWindows()
+    private let focus = CurrentValueSubject<UUID?, Never>(nil)
+
+    /// A clock must stop speaking as soon as its window loses focus,
+    /// even when that game's next clock update is seconds away.
+    var frontmostChanges: AnyPublisher<UUID?, Never> { focus.eraseToAnyPublisher() }
 
     func update(
         _ window: UUID,
@@ -268,10 +285,12 @@ final class AppAnnouncerWindowRegistry: AppAnnouncerSceneStates {
         focused: Bool = false
     ) {
         windows.update(window, owner: owner, activation: activation, focused: focused)
+        if focus.value != frontmostWindow { focus.send(frontmostWindow) }
     }
 
     func remove(_ window: UUID, owner: UUID) {
         windows.remove(window, owner: owner)
+        if focus.value != frontmostWindow { focus.send(frontmostWindow) }
     }
 
     var frontmostWindow: UUID? { windows.frontmost }

@@ -78,32 +78,10 @@ final class StonePlacementSoundPlayer: ObservableObject {
         let endTime: TimeInterval
     }
 
-    /// A stone the user committed, kept until the board settles it. The echo
-    /// is a new position object, so it is matched by value.
-    private struct CommittedStone: Equatable {
-        let moveNumber: Int
-        let move: Move?
-        let color: StoneColor?
+    private typealias CommittedStone = Game.CommittedStone
 
-        init(_ position: BoardPosition) {
-            moveNumber = position.lastMoveNumber
-            move = position.lastMove
-            color = position.lastMoveColor
-        }
-
-        /// Whether `position` has this stone as its move with this number.
-        func isOnBoard(in position: BoardPosition) -> Bool {
-            var current: BoardPosition? = position
-            while let earlier = current, earlier.lastMoveNumber > moveNumber {
-                current = earlier.previousPosition
-            }
-            return current.map { CommittedStone($0) == self } ?? false
-        }
-    }
-
-    /// A request waiting for OGS. Windows can each send a move for one
-    /// turn, even the same stone, so several can wait at once, and each is
-    /// settled on its own.
+    /// Independent services can each have a request waiting for OGS.
+    /// Every window on the same service now follows the same request.
     private struct PendingStone {
         let id: UUID
         let stone: CommittedStone
@@ -269,7 +247,12 @@ final class StonePlacementSoundPlayer: ObservableObject {
         }
         // The echo of a stone already played: neither its placement nor its
         // capture plays again.
-        guard !echo else { return }
+        guard !echo else {
+            // A local expectation also covers commits arriving from
+            // another board while this player's sounds were disabled.
+            _ = move.claimSound()
+            return
+        }
         startSounds(for: move, theme: theme, enabled: true)
     }
 
@@ -291,7 +274,8 @@ final class StonePlacementSoundPlayer: ObservableObject {
         prepare(theme: theme, enabled: enabled)
         // Earlier voices keep playing: a pass or a quick reply must not cut
         // the capture it follows, or the capturing stone's own click.
-        guard enabled, let color = Self.placedStoneColor(after: move.before, in: move.after) else { return [] }
+        guard enabled, let color = Self.placedStoneColor(after: move.before, in: move.after),
+              move.claimSound() else { return [] }
 
         // Prepare any newly needed capture bank before starting the sequence,
         // so decoding does not stretch the gap after the placement transient.

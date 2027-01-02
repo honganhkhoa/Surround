@@ -40,15 +40,15 @@ struct GameLayoutTransitionUITestModifier: ViewModifier {
                 // title area so Analyze and Chat receive their actual taps.
                 .overlay(alignment: .topLeading) {
                     HStack {
-                        Button("Compact layout") { compact = true }
+                        Button { compact = true } label: { Text(verbatim: "Compact layout") }
                             .accessibilityIdentifier(
                                 GameLayoutUITestContract.compact
                             )
-                        Text(compact ? "compact" : "regular")
+                        Text(verbatim: compact ? "compact" : "regular")
                             .accessibilityIdentifier(
                                 GameLayoutUITestContract.current
                             )
-                        Button("Regular layout") { compact = false }
+                        Button { compact = false } label: { Text(verbatim: "Regular layout") }
                             .accessibilityIdentifier(
                                 GameLayoutUITestContract.regular
                             )

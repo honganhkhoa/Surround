@@ -73,16 +73,45 @@ private struct GameControlGlass<Surface: InsettableShape>: ViewModifier {
     /// version (iOS 18 resolved the accent to grey by itself; iOS 26+ glass
     /// kept its tint, so a disabled Accept looked active).
     var disabled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.surroundTheme) private var theme
 
     private var prominentFill: Color {
-        disabled ? Color(uiColor: .systemGray) : (theme.actionTint ?? Color.accentColor)
+        if disabled { return Color(uiColor: .systemGray) }
+        #if targetEnvironment(macCatalyst)
+        return theme.prominentActionFill
+        #else
+        return theme.actionTint ?? Color.accentColor
+        #endif
+    }
+
+    private var needsSolidSurface: Bool {
+        #if targetEnvironment(macCatalyst)
+        // In a background window, Catalyst removes the glass tint but
+        // leaves the white action title. Keep the theme's opaque fill
+        // for the primary button and spinner across focus changes.
+        prominent || reduceTransparency || contrast == .increased
+        #else
+        reduceTransparency || (theme.usesLightSceneSurfaces && contrast == .increased)
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        face(content)
+            // Stop the atmosphere at the painted edge, before expanding
+            // the hit area to the full size of the control.
+            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+            #if targetEnvironment(macCatalyst)
+            .frame(minWidth: GameControlRowMetrics.moreDiameter,
+                   minHeight: GameControlRowMetrics.moreDiameter)
+            .contentShape(shape)
+            #endif
     }
 
     @ViewBuilder
-    func body(content: Content) -> some View {
+    private func face(_ content: Content) -> some View {
         let lit = content.background {
             if theme == .koiPond && !disabled { KoiPondSheen(shape: shape) }
         }
@@ -107,18 +136,18 @@ private struct GameControlGlass<Surface: InsettableShape>: ViewModifier {
                         PaperBlossomsActionOutline(prominent: prominent, interactive: interactive, disabled: disabled)
                     }
                 }
-        } else if reduceTransparency || (theme.usesLightSceneSurfaces && contrast == .increased) {
+        } else if needsSolidSurface {
             content.background(prominent ? prominentFill : Color(uiColor: .secondarySystemGroupedBackground), in: shape)
         } else if #available(iOS 26, *) {
             if prominent {
                 lit.glassEffect(.regular.tint(disabled ? prominentFill : (theme.actionGlassTint ?? prominentFill))
-                    .interactive(interactive && !disabled), in: shape)
+                    .interactive(interactive && !disabled && !reduceMotion), in: shape)
             } else {
                 // Scene decorations can pass beneath More. Give its ink
                 // a stable surface that follows the current appearance.
                 lit.glassEffect((theme == .nightGarden || theme == .christmasKeepsakes || theme == .sakuraStream || theme == .reefLight || theme == .koiPond || theme == .goldenCrumb || theme == .summitMist || theme == .dahliaNursery
                     ? Glass.regular.tint(theme.panel.opacity(0.9)) : .clear)
-                    .interactive(interactive), in: shape)
+                    .interactive(interactive && !reduceMotion), in: shape)
             }
         } else if prominent {
             if theme.usesLightSceneSurfaces && !disabled {
@@ -137,6 +166,7 @@ private struct GameControlGlass<Surface: InsettableShape>: ViewModifier {
 
 private struct GameMainActionStyle: ButtonStyle {
     var font: UIFont
+    var minimumHeight: CGFloat
     var lineLimit: Int?
     var horizontal: Bool
     var alignsToBottom: Bool
@@ -164,13 +194,10 @@ private struct GameMainActionStyle: ButtonStyle {
             .padding(.vertical, columnRow ? 4 : 6)
             .fixedSize(horizontal: false, vertical: horizontal)
             .frame(maxWidth: .infinity, maxHeight: horizontal ? nil : .infinity)
-            .frame(minHeight: horizontal ? GameControlRowMetrics.moreDiameter : nil)
+            .frame(minHeight: horizontal ? minimumHeight : nil)
             .foregroundStyle(theme == .festivalDeck && isEnabled ? theme.identityForeground(.black) : .white)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule(), prominent: true, disabled: !isEnabled))
-            // The large corner radius clamps to a capsule. Anchor the painted
-            // pill before the taller layout reservation below.
-            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
             .opacity(configuration.isPressed ? 0.7 : 1)
             .onChange(of: configuration.isPressed) { _, isPressed in
                 if isPressed && preparesCommitHaptics {
@@ -191,15 +218,15 @@ private struct GameMainActionStyle: ButtonStyle {
 private struct GameShowingChipStyle: ButtonStyle {
     var height: CGFloat
     var alignment: Alignment
+    var fillsSlot: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(height: height)
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule()))
-            .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .frame(maxWidth: fillsSlot ? .infinity : nil, maxHeight: .infinity, alignment: alignment)
     }
 }
 
@@ -216,6 +243,7 @@ private struct RematchChallengeSheet: View {
             )
             .navigationTitle("Rematch")
             .navigationBarTitleDisplayMode(.inline)
+            #if !targetEnvironment(macCatalyst)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -223,6 +251,104 @@ private struct RematchChallengeSheet: View {
                     }
                 }
             }
+            #endif
+        }
+        #if targetEnvironment(macCatalyst)
+        .macSheetSize(width: 640, height: 560)
+        #endif
+    }
+}
+
+/// Shared by the control row and the focused Game menu. The bindings
+/// belong to the game screen, independent of which adaptive row is visible.
+@MainActor
+struct GamePlayControls {
+    let game: Game
+    let state: GameControlState
+    let ogs: OGSService
+    let appReviewCoordinator: AppReviewCoordinator?
+    let pendingMove: Binding<Move?>
+    let pendingPosition: Binding<BoardPosition?>
+    let analysis: Bool
+    let hasPreview: Bool
+    let endPreview: () -> Void
+
+    var blocked: Bool { state.blocksGameActions || ogs.hasPendingMove(in: game) }
+
+    // A realtime move and the clock's new current player arrive separately.
+    var canPlay: Bool {
+        game.isUserTurn && game.userStoneColor == game.currentPosition.nextToMove
+    }
+
+    var availability: GamePlayAvailability {
+        let accepts = game.userStoneColor.map {
+            game.gamePhase == .stoneRemoval && game.removedStonesAccepted[$0] != game.currentPosition.removedStones
+        } ?? false
+        return GamePlayAvailability(
+            isPlaying: game.isUserPlaying && (game.gamePhase == .play || game.gamePhase == .stoneRemoval),
+            turn: canPlay, inPlay: game.gamePhase == .play,
+            handicapPlacement: game.gameData?.freeHandicapPlacement == true
+                && game.currentPosition.lastMoveNumber < (game.gameData?.handicap ?? 0),
+            canCancel: game.canBeCancelled, canUndo: game.undoable, hasUndoRequest: game.hasCurrentUndoRequest,
+            needsScoreAcceptance: accepts, allowsEstimate: !(game.isUserPlaying && game.gameData?.disableAnalysis == true),
+            connected: ogs.socketStatus == .connected,
+            blocked: blocked || state.confirmation != nil || state.rematchPresentation != nil
+                || state.coordinateRequest != nil,
+            preview: analysis || hasPreview || game.currentPosition.estimatedScores != nil,
+            pending: pendingMove.wrappedValue
+        )
+    }
+
+    func clear() {
+        pendingMove.wrappedValue = nil
+        pendingPosition.wrappedValue = nil
+    }
+
+    func submit(_ move: Move) {
+        guard !blocked, canPlay, !game.hasCurrentUndoRequest, ogs.socketStatus == .connected,
+              case .placeStone = move, pendingMove.wrappedValue == move,
+              let placed = pendingPosition.wrappedValue, placed.previousPosition === game.currentPosition,
+              placed.lastMove == move else { return }
+        let moveBinding = pendingMove, positionBinding = pendingPosition
+        state.submitMove(move, game: game, using: ogs, reviewCoordinator: appReviewCoordinator) {
+            moveBinding.wrappedValue = nil
+            positionBinding.wrappedValue = nil
+        }
+    }
+
+    func estimate() {
+        guard !blocked else { return }
+        endPreview()
+        clear()
+        state.estimateTerritory(game: game, using: ogs)
+    }
+
+    func confirm(_ kind: GameControlConfirmation.Kind) {
+        guard !blocked, ogs.socketStatus == .connected, kind.applies(to: game) else { return }
+        state.confirm(kind, gameID: game.ID, accountID: ogs.user?.id)
+    }
+
+    func perform(_ action: GamePlayAction) {
+        guard availability.actions.contains(action) else { return }
+        switch action {
+        case .enterCoordinate:
+            guard WindowCommandHost.isSupported, let account = ogs.user?.id,
+                  state.matches(gameID: game.ID, accountID: account),
+                  game.gameData != nil else { return }
+            let request = GameCoordinateRequest(game: game, accountID: account)
+            guard request.matches(game, account: account) else { return }
+            state.coordinateRequest = request
+        case .submit:
+            if let move = pendingMove.wrappedValue { submit(move) }
+        case .clear: clear()
+        case .pass: confirm(.pass)
+        case .cancel: confirm(.cancel)
+        case .resign: confirm(.resign)
+        case .undo: ogs.requestUndo(game: game)
+        case .estimate: estimate()
+        case .acceptScore:
+            confirm(.acceptScore(position: ObjectIdentifier(game.currentPosition),
+                                 stones: game.currentPosition.removedStones ?? []))
         }
     }
 }
@@ -236,6 +362,7 @@ struct GameControlRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var game: Game
     @ObservedObject var state: GameControlState
+    var usesMacLayout = false
     var horizontal = true
     /// Duo Closed landscape: the pill and More share the 126 pt column's line.
     var columnRow = false
@@ -257,12 +384,14 @@ struct GameControlRow: View {
     /// The chat variation or move this screen shows on the board, if any.
     var chatPreview: GameBoardShowing?
     var endChatPreview: () -> Void = {}
+    var previewOnly = false
+    var windowActions: GameWindowActions?
 
     @Setting(.autoSubmitForLiveGames) var autoSubmitForLiveGames: Bool
     @Setting(.autoSubmitForCorrespondenceGames) var autoSubmitForCorrespondenceGames: Bool
 
     private var blocksGameActions: Bool {
-        state.blocksGameActions || ogs.socketStatus != .connected
+        controls.blocked || ogs.socketStatus != .connected
     }
 
     /// An action that needs the connection: disabled at once while the
@@ -335,9 +464,10 @@ struct GameControlRow: View {
                                  foreground: chipForeground)
         }
         .buttonStyle(GameShowingChipStyle(
-            height: metrics.moreButtonDiameter,
+            height: metrics.faceHeight,
             alignment: row ? (alignsControlsToBottom ? .bottomTrailing : .trailing)
-                : (columnRow && alignsControlsToBottom ? .bottom : .center)
+                : (columnRow && alignsControlsToBottom ? .bottom : .center),
+            fillsSlot: !(usesMacLayout && previewOnly && row)
         ))
         .accessibilityLabel(showing.accessibilityLabel)
         .accessibilityIdentifier(showing == .estimate ? "game.estimate.clear" : "game.chat.preview.return")
@@ -348,35 +478,23 @@ struct GameControlRow: View {
         action()
     }
 
-    private func confirm(_ kind: GameControlConfirmation.Kind) {
-        performGameAction { state.confirm(kind, gameID: game.ID, accountID: ogs.user?.id) }
+    func playControls(using service: OGSService, review: AppReviewCoordinator?) -> GamePlayControls {
+        GamePlayControls(game: game, state: state, ogs: service, appReviewCoordinator: review,
+                         pendingMove: pendingMove, pendingPosition: pendingPosition,
+                         analysis: previewOnly, hasPreview: chatPreview != nil, endPreview: endChatPreview)
     }
 
-    func submitMove(move: Move) {
+    private var controls: GamePlayControls {
+        playControls(using: ogs, review: appReviewCoordinator)
+    }
+
+    private func acceptRemovedStones() {
         guard !blocksGameActions else { return }
-        let pendingMove = pendingMove
-        let pendingPosition = pendingPosition
-        state.submitMove(
-            move, game: game, using: ogs,
-            reviewCoordinator: appReviewCoordinator
-        ) {
-            pendingMove.wrappedValue = nil
-            pendingPosition.wrappedValue = nil
+        if WindowCommandHost.isSupported {
+            controls.perform(.acceptScore)
+        } else {
+            state.acceptRemovedStones(game: game, using: ogs)
         }
-    }
-
-    func acceptRemovedStones() {
-        guard !blocksGameActions else { return }
-        state.acceptRemovedStones(game: game, using: ogs)
-    }
-
-    func estimateTerritory() {
-        guard !state.blocksGameActions else { return }
-        // One thing at a time: an estimate ends a chat variation on the board.
-        endChatPreview()
-        pendingMove.wrappedValue = nil
-        pendingPosition.wrappedValue = nil
-        state.estimateTerritory(game: game, using: ogs)
     }
 
     /// The Estimate chip's tap: the board goes back to the game, and a second
@@ -396,7 +514,7 @@ struct GameControlRow: View {
 
     private var nextGameCount: Int? {
         guard game.isUserPlaying,
-              let gameSpeed = game.gameData?.timeControl.speed else {
+              let gameSpeed = game.resolvedSpeed else {
             return nil
         }
 
@@ -409,6 +527,12 @@ struct GameControlRow: View {
     var actionsMenu: some View {
         Menu {
             Section {
+                if WindowCommandHost.isSupported, controls.availability.actions.contains(.clear) {
+                    Button { controls.clear() } label: {
+                        Label("Clear pending stone", systemImage: "xmark.circle")
+                    }
+                    .accessibilityIdentifier("game.pending.clear")
+                }
                 if game.gamePhase == .finished,
                    let goToNextGame,
                    let gamesWaiting = nextGameCount {
@@ -423,10 +547,16 @@ struct GameControlRow: View {
                         SurroundUITestContract.AccessibilityID.gameNext
                     )
                 }
+                if WindowCommandHost.isSupported && controls.availability.actions.contains(.enterCoordinate) {
+                    Button { controls.perform(.enterCoordinate) } label: {
+                        Label("Enter Coordinate…", systemImage: "keyboard")
+                    }
+                    .accessibilityIdentifier("game.menu.coordinate")
+                }
                 if game.gamePhase == .play {
-                    Button(action: { self.estimateTerritory() }) {
+                    Button(action: { controls.estimate() }) {
                         Label("Estimate score", systemImage: "dot.squareshape.split.2x2")
-                    }.disabled(state.blocksGameActions || (
+                    }.disabled(controls.blocked || (
                         game.isUserPlaying
                         && (game.gameData?.disableAnalysis ?? false)
                     ))
@@ -463,9 +593,9 @@ struct GameControlRow: View {
                             }.disabled(blocksGameActions)
                         }
                         if !game.rengo && game.undoRequest == nil {
-                            Button(action: { performGameAction { ogs.requestUndo(game: game) } }) {
+                            Button(action: { controls.perform(.undo) }) {
                                 Label("Request undo", systemImage: "arrow.uturn.left")
-                            }.disabled(blocksGameActions || !game.undoable || pendingMove.wrappedValue != nil)
+                            }.disabled(!controls.availability.actions.contains(.undo))
                         }
                         if game.pauseControl?.userPauseDetail == nil {
                             Button(action: { performGameAction { ogs.pause(game: game) } }) {
@@ -484,7 +614,7 @@ struct GameControlRow: View {
                             Text("Toggle single point").tag(StoneRemovalOption.toggleSinglePoint)
                         }
                         .disabled(blocksGameActions)
-                        Button(action: { confirm(.resume) }) {
+                        Button(action: { controls.confirm(.resume) }) {
                             Label("Resume game", systemImage: "play")
                                 .foregroundColor(.red)
                         }
@@ -492,20 +622,30 @@ struct GameControlRow: View {
                     }
                 }
             }
-            Section {
-                Button(action: { SystemPlatformServices.shared.open(game.ogsURL!) }) {
-                    Label("Open in browser", systemImage: "safari")
+            if let id = game.ogsID, id > 0, let url = game.ogsURL {
+                Section {
+                    if let windowActions {
+                        Button { windowActions.open(true) } label: {
+                            Label("Move Game to New Window", systemImage: "macwindow.badge.plus")
+                        }
+                        .disabled(!windowActions.canMove)
+                        .accessibilityIdentifier("game.menu.moveWindow")
+                    }
+                    if WindowCommandHost.isSupported { GameLinkActions(url: url) }
+                    Button(action: { SystemPlatformServices.shared.open(url) }) {
+                        Label("Open in browser", systemImage: "safari")
+                    }
                 }
             }
             if game.isUserPlaying && game.gamePhase != .finished {
                 Section {
                     if game.canBeCancelled {
-                        Button(action: { confirm(.cancel) }) {
+                        Button(action: { controls.confirm(.cancel) }) {
                             Label("Cancel game", systemImage: "xmark").foregroundColor(.red)
                         }
                         .disabled(blocksGameActions)
                     } else {
-                        Button(role: .destructive, action: { confirm(.resign) }) {
+                        Button(role: .destructive, action: { controls.confirm(.resign) }) {
                             Label("Resign", systemImage: "flag")
                         }
                         .accessibilityIdentifier(
@@ -519,17 +659,33 @@ struct GameControlRow: View {
         label: {
             Label("More actions", systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
-                .font(.system(size: 18 * metrics.moreButtonDiameter / GameControlRowMetrics.moreDiameter,
+                .font(.system(size: 18 * metrics.faceHeight / GameControlRowMetrics.moreDiameter,
                               weight: .semibold))
                 .foregroundStyle(moreForeground)
                 .frame(width: metrics.moreButtonDiameter, height: metrics.moreButtonDiameter)
                 .contentShape(Circle())
+                #if !targetEnvironment(macCatalyst)
                 .modifier(GameControlGlass(shape: Circle()))
-                .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
+                #endif
                 .accessibilityShowsLargeContentViewer()
         }
+        #if targetEnvironment(macCatalyst)
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        #endif
         .buttonStyle(.plain)
         .frame(width: metrics.moreButtonDiameter, height: metrics.moreButtonDiameter)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst stretches glass inside a Menu label to the full click
+        // target. Paint it independently, at the height of the Pass button.
+        .background {
+            Color.clear
+                .frame(width: metrics.faceHeight, height: metrics.faceHeight)
+                .modifier(GameControlGlass(shape: Circle(), interactive: false))
+                .allowsHitTesting(false)
+        }
+        #endif
+        .help("More actions")
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.gameActionsMenu
         )
@@ -546,9 +702,9 @@ struct GameControlRow: View {
                 // The persistent recovery banner owns Refresh; normal scoring
                 // actions stay unavailable until a fresh snapshot arrives.
                 EmptyView()
-            } else if !state.isBusy {
+            } else if !state.isBusy && !ogs.hasPendingMove(in: game) {
                 if let userColor = game.userStoneColor {
-                    let isUserTurnToPlay = game.gamePhase == .play && game.isUserTurn
+                    let isUserTurnToPlay = controls.canPlay
                     let userNeedsToAcceptStoneRemoval =
                         game.isUserPlaying
                         && game.gamePhase == .stoneRemoval
@@ -568,10 +724,11 @@ struct GameControlRow: View {
                         } else if isUserTurnToPlay {
                             if let pendingMove = pendingMove.wrappedValue {
                                 if !game.hasCurrentUndoRequest {
-                                    connectionGatedButton(Text("Submit move")) { submitMove(move: pendingMove) }
+                                    connectionGatedButton(Text("Submit move")) { controls.submit(pendingMove) }
+                                        .help("Submit move (⌘↩)")
                                 }
                             } else if !isHandicapPlacement {
-                                connectionGatedButton(Text("Pass")) { confirm(.pass) }
+                                connectionGatedButton(Text("Pass")) { controls.confirm(.pass) }
                             }
                         } else if userNeedsToAcceptStoneRemoval {
                             connectionGatedButton(Text("Accept removed stones",
@@ -587,6 +744,7 @@ struct GameControlRow: View {
                                             .font(Font.caption2.bold())
                                     }
                                 }
+                                .help("Next Game That Needs You")
                                 .accessibilityIdentifier(
                                     SurroundUITestContract.AccessibilityID.gameNext
                                 )
@@ -598,10 +756,9 @@ struct GameControlRow: View {
                 }
             } else {
                 ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: usesMacLayout ? metrics.faceHeight : .infinity)
                     .tint(.white)
                     .modifier(GameControlGlass(shape: Capsule(), interactive: false, prominent: true))
-                    .modifier(SummitMistAtmosphereExclusion(cornerRadius: 1000))
                     .accessibilityLabel("Sending")
             }
         }
@@ -609,7 +766,8 @@ struct GameControlRow: View {
     
     private var metrics: GameControlRowMetrics {
         GameControlRowMetrics(dynamicTypeSize: dynamicTypeSize, locale: locale,
-                              phase: game.gamePhase, relabelsOffline: connectionAction == .relabelled)
+                              phase: game.gamePhase, relabelsOffline: connectionAction == .relabelled,
+                              usesMacLayout: usesMacLayout)
     }
 
     /// The adaptive layout owns this banner's slot, so recovery cannot resize
@@ -632,6 +790,7 @@ struct GameControlRow: View {
             ZStack { mainActionButton }
                 .buttonStyle(GameMainActionStyle(
                     font: horizontal && !columnRow ? metrics.font : metrics.columnFont,
+                    minimumHeight: usesMacLayout ? metrics.faceHeight : GameControlRowMetrics.moreDiameter,
                     lineLimit: columnRow ? 2 : (horizontal ? (wrapsMainAction ? nil : 1) : 2),
                     horizontal: horizontal || columnRow,
                     alignsToBottom: alignsControlsToBottom,
@@ -650,7 +809,11 @@ struct GameControlRow: View {
 
     var body: some View {
         Group {
-            if #available(iOS 26, *) {
+            if previewOnly {
+                // The board returns to Analysis. The game's live actions
+                // and score estimate don't belong to this position.
+                if let chatPreview { showingChip(chatPreview) }
+            } else if #available(iOS 26, *) {
                 GlassEffectContainer(spacing: 4) { actionButtons }
             } else {
                 actionButtons
@@ -662,8 +825,8 @@ struct GameControlRow: View {
                     var shouldAutoSubmitMove = timeControl.speed == .correspondence && autoSubmitForCorrespondenceGames
                     shouldAutoSubmitMove = shouldAutoSubmitMove
                         || (timeControl.speed?.isRealtime == true && autoSubmitForLiveGames)
-                    if shouldAutoSubmitMove {
-                        self.submitMove(move: newPendingMove)
+                    if shouldAutoSubmitMove && state.canAutoSubmit(pendingPosition.wrappedValue) {
+                        controls.submit(newPendingMove)
                     }
                 }
             }
@@ -678,6 +841,9 @@ struct GameControlPresentation: ViewModifier {
     @ObservedObject var game: Game
     var pendingMove: Binding<Move?>
     var pendingPosition: Binding<BoardPosition?>
+    var showsLivePosition: Bool
+    var stoneRemovalOption: StoneRemovalOption
+    var stoneRemovalSelection: Binding<Set<[Int]>>
     @EnvironmentObject private var ogs: OGSService
     /// For the rematch sheet: a presented stack takes the window's navigation
     /// from its presenter (`takesNavigation(of:)`).
@@ -694,6 +860,32 @@ struct GameControlPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .sheet(item: $state.coordinateRequest) { request in
+                if request.isScoring {
+                    ScoringCoordinateEntry(board: request.board.position, option: stoneRemovalOption) { selection in
+                        guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
+                              let points = request.reviewedPoints(selection, in: game, account: ogs.user?.id)
+                        else { return }
+                        state.coordinateRequest = nil
+                        // Use the same pending marks, network request and recovery as a click.
+                        stoneRemovalSelection.wrappedValue = points
+                    }
+                } else {
+                    BoardCoordinateEntry(request: request.board) { coordinate in
+                        // Return only stages the stone. The usual Submit button
+                        // and the Game menu still own the network action.
+                        guard state.coordinateRequest?.id == request.id, coordinateStillApplies,
+                              let next = request.board.candidate(coordinate) else { return }
+                        state.typedStone = next.position
+                        pendingPosition.wrappedValue = next.position
+                        pendingMove.wrappedValue = next.move
+                        state.coordinateRequest = nil
+                    }
+                }
+            }
+            .onChange(of: coordinateStillApplies) { _, applies in
+                if !applies { state.coordinateRequest = nil }
+            }
             .sheet(item: $state.rematchPresentation) { presentation in
                 RematchChallengeSheet(challenge: presentation.challenge)
                     .takesNavigation(of: nav)
@@ -710,24 +902,24 @@ struct GameControlPresentation: ViewModifier {
             }
     }
 
+    private var coordinateStillApplies: Bool {
+        guard let request = state.coordinateRequest else { return true }
+        return showsLivePosition && request.matches(game, account: ogs.user?.id)
+            && !ogs.hasPendingMove(in: game)
+            && state.matches(gameID: game.ID, accountID: ogs.user?.id)
+            && !state.blocksGameActions && state.confirmation == nil && state.rematchPresentation == nil
+            && pendingMove.wrappedValue == nil && ogs.socketStatus == .connected && ogs.superchatCover == nil
+    }
+
     private func updateContext() {
-        state.updateContext(gameID: game.ID, accountID: ogs.user?.id)
+        state.observeScoring(for: game, using: ogs)
     }
 
     /// A confirmation answers for the game as it stood when it was asked.
     /// Once a move, a phase change or the result rules its action out, it
     /// closes, and an answer already on its way is dropped.
-    private func stillApplies(_ kind: GameControlConfirmation.Kind) -> Bool {
-        switch kind {
-        case .pass: return game.gamePhase == .play && game.isUserTurn
-        case .resume: return game.isUserPlaying && game.gamePhase == .stoneRemoval
-        case .resign: return game.isUserPlaying && game.gamePhase != .finished
-        case .cancel: return game.isUserPlaying && game.canBeCancelled
-        }
-    }
-
     private var confirmationStillApplies: Bool {
-        state.confirmation.map { stillApplies($0.kind) } ?? true
+        state.confirmation.map { !ogs.hasPendingMove(in: game) && $0.kind.applies(to: game) } ?? true
     }
 
     private func confirmationAlert(
@@ -736,6 +928,9 @@ struct GameControlPresentation: ViewModifier {
         let title: LocalizedStringKey
         let actionTitle: LocalizedStringKey
         switch confirmation.kind {
+        case .acceptScore:
+            title = "Accept the current removed stones?"
+            actionTitle = "Accept removed stones"
         case .pass:
             title = "Are you sure you want to pass?"
             actionTitle = "Pass"
@@ -768,8 +963,8 @@ struct GameControlPresentation: ViewModifier {
               state.matches(
                 gameID: confirmation.gameID,
                 accountID: confirmation.accountID
-              ), !state.blocksGameActions, ogs.socketStatus == .connected,
-              stillApplies(confirmation.kind) else { return }
+              ), !state.blocksGameActions, !ogs.hasPendingMove(in: game), ogs.socketStatus == .connected,
+              confirmation.kind.applies(to: game) else { return }
         switch confirmation.kind {
         case .pass:
             let pendingMove = pendingMove
@@ -781,6 +976,8 @@ struct GameControlPresentation: ViewModifier {
                 pendingMove.wrappedValue = nil
                 pendingPosition.wrappedValue = nil
             }
+        case .acceptScore:
+            state.acceptRemovedStones(game: game, using: ogs)
         case .resume:
             state.resumeGameFromStoneRemoval(game: game, using: ogs)
         case .resign:
@@ -838,7 +1035,7 @@ private struct GameScoringRecoveryStatus: View {
         .buttonStyle(.borderless)
         .padding(.leading, 8)
         .frame(height: 44)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .modifier(GameNoticeSurface(cornerRadius: 10))
         .modifier(SummitMistAtmosphereExclusion(cornerRadius: 10))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("game.scoring.recovery")

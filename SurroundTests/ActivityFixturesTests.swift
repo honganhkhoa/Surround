@@ -198,6 +198,8 @@ final class ActivityFixturesTests: XCTestCase {
                                inGame: "dot")
         case .searching:
             return Expectation(lead: q1, list: [q1], baseIsLive: false, inGame: "base +0")
+        case .hostingRengo:
+            return Expectation(lead: "no bar", list: ["waiting-rengo-95301"], baseIsLive: false, inGame: "base +0")
         case .waiting:
             return Expectation(lead: "waiting-open-95101",
                                list: [q2, "waiting-rengo-95301", "waiting-open-95101", q1, "waiting-sent-95201"],
@@ -567,6 +569,36 @@ final class ActivityFixturesTests: XCTestCase {
         }
     }
 
+    func testRengoOrganizerCanRecoverFromAnUnconfirmedAssignment() throws {
+        let actions = Fixtures.Actions(mode: .failOnce, clock: clock, delay: 0)
+        let (ogs, _) = try service(.hostingRengo, actions: actions)
+        let id = ID.rengoChallengeID
+        let nominee = Fixtures.Cast.amberKite
+        let original = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertNil(ogs.participatingRengoChallengeById[id])
+        XCTAssertEqual(ogs.pendingRengoGames, 1)
+        XCTAssertFalse(original.game.rengoReadyToStart)
+        func assign(_ color: StoneColor?) throws {
+            let current = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+            try answer(ogs.assignRengoTeam(challenge: current, player: nominee, color: color))
+        }
+        XCTAssertThrowsError(try assign(.black))
+        XCTAssertEqual(ogs.hostingRengoChallengeById[id], original)
+
+        try assign(.black)
+        let assigned = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertEqual(assigned.game.rengoBlackTeam, [Fixtures.Cast.cedarWave.id, nominee.id])
+        XCTAssertEqual(assigned.game.rengoNominees, [])
+        XCTAssertTrue(assigned.game.rengoReadyToStart)
+        try assign(.white)
+        let switched = try XCTUnwrap(ogs.hostingRengoChallengeById[id])
+        XCTAssertEqual(switched.game.rengoBlackTeam, original.game.rengoBlackTeam)
+        XCTAssertEqual(switched.game.rengoWhiteTeam, [Fixtures.Cast.quietPine.id, nominee.id])
+        try assign(nil)
+        XCTAssertEqual(ogs.hostingRengoChallengeById[id], original)
+        XCTAssertNil(ogs.participatingRengoChallengeById[id])
+    }
+
     func testTheBootstrapCarriesSentChallengesAndRengo() {
         let sent = OGSChallengeSampleData.sampleChallenge
         let joined = OGSChallengeSampleData.sampleRengoChallenge
@@ -735,6 +767,33 @@ final class ActivityFixturesTests: XCTestCase {
         let unknown = Contract.ActivityActionsError.unknownValue("x").description
         XCTAssertTrue(unknown.contains("succeed") && unknown.contains("fail-once") && unknown.contains("succeed-listed"))
         XCTAssertEqual(Contract.ActivityActions.allCases.filter(\.removesTheItem), [.succeed, .failOnce])
+    }
+
+    func testAcceptAndRejectCannotRaceAcrossTwoWindows() throws {
+        for acceptsFirst in [true, false] {
+            let actions = Fixtures.Actions(mode: .succeed, clock: clock, delay: 0)
+            let (ogs, _) = try service(.challengeReceived, actions: actions)
+            let challenge = try XCTUnwrap(ogs.challengesReceived.first)
+            let id = challenge.id
+            let expected = ID.acceptedGameID(id)
+            if acceptsFirst {
+                let accept = ogs.acceptChallenge(challenge: challenge)
+                XCTAssertTrue(ogs.hasPendingChallengeAction(id))
+                let reject = ogs.withdrawOrDeclineChallenge(challenge: challenge)
+                XCTAssertThrowsError(try answer(reject))
+                XCTAssertEqual(try answer(accept), expected)
+                XCTAssertNotNil(ogs.activeGames[expected])
+            } else {
+                let reject = ogs.withdrawOrDeclineChallenge(challenge: challenge)
+                XCTAssertTrue(ogs.hasPendingChallengeAction(id))
+                let accept = ogs.acceptChallenge(challenge: challenge)
+                XCTAssertThrowsError(try answer(accept))
+                try answer(reject)
+                XCTAssertNil(ogs.activeGames[expected])
+            }
+            XCTAssertFalse(ogs.hasPendingChallengeAction(id))
+            XCTAssertTrue(ogs.challengesReceived.isEmpty)
+        }
     }
 
     func testTheActionFixtureAnswersAsOGSWould() throws {

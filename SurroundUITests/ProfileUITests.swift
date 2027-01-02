@@ -62,11 +62,27 @@ final class ProfileUITests: SurroundJourneyUITestCase {
 
     @discardableResult
     private func revealProfileControl(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        let profileID = SurroundUITestContract.AccessibilityID.screenPlayerProfile
+        #if targetEnvironment(macCatalyst)
+        // The Settings sheet can expose the profile and its rows without
+        // the enclosing ScrollView. Keep both the lookup and any wheel
+        // events in the window that owns the loaded profile.
+        let window = app.windows.containing(.any, identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
+            .firstMatch
+        XCTAssertTrue(window.exists(within: 5))
+        let control = window.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        let area = window.scrollViews[profileID].firstMatch
+        let scroll = area.exists ? area : window
+        #else
         let control = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-        let scroll = app.scrollViews[SurroundUITestContract.AccessibilityID.screenPlayerProfile].firstMatch
+        let scroll = app.scrollViews[profileID].firstMatch
         XCTAssertTrue(scroll.exists(within: 10))
+        #endif
         let interactionPoint = CGVector(dx: 0.5, dy: 0.5)
         for _ in 0..<14 {
+            #if targetEnvironment(macCatalyst)
+            let safeFrame = scroll.frame.intersection(window.frame).insetBy(dx: 0, dy: 12)
+            #else
             var safeFrame = scroll.frame.intersection(app.frame).insetBy(dx: 0, dy: 12)
             // The scroll view extends behind system chrome. A large history
             // card can exceed the visible reading area even when it is shorter
@@ -78,17 +94,26 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                                    width: safeFrame.width,
                                    height: max(0, safeFrame.maxY - top - 12))
             }
+            #endif
             guard control.exists else {
                 // A lazy grid does not expose the target's position until
                 // its row approaches the viewport.
+                #if targetEnvironment(macCatalyst)
+                center(of: scroll).scroll(byDeltaX: 0, deltaY: -safeFrame.height * 0.5)
+                #else
                 scroll.swipeUp()
+                #endif
                 continue
             }
             let targetFrame = control.frame
-            let center = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
+            let midpoint = CGPoint(x: targetFrame.midX, y: targetFrame.midY)
             let visibleEnough = safeFrame.contains(targetFrame)
-                || (targetFrame.height > safeFrame.height && safeFrame.contains(center))
+                || (targetFrame.height > safeFrame.height && safeFrame.contains(midpoint))
+            #if targetEnvironment(macCatalyst)
+            if visibleEnough { return control }
+            #else
             if visibleEnough && control.isHittable { return control }
+            #endif
             // Full swipes can repeatedly overshoot a large Dynamic Type
             // headline. Move toward its measured center in bounded steps.
             guard dragScrollView(
@@ -832,14 +857,18 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                           "Recent results must use the signed-in viewer's perspective.")
         }
         keepScreenshot("Profile – viewer-relative head-to-head", in: app)
+        #if targetEnvironment(macCatalyst)
+        let previewCount = 8
+        #else
         let previewCount = UIDevice.current.userInterfaceIdiom == .phone ? 2 : 4
+        #endif
         _ = revealProfileControl(SurroundUITestContract.AccessibilityID.profileHistoryGame(historyIDs[0]), in: app)
         for gameID in historyIDs.prefix(previewCount) {
             element(SurroundUITestContract.AccessibilityID.profileHistoryGame(gameID), in: app)
         }
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.profileHistoryGame(historyIDs[previewCount])).firstMatch.exists,
-            "The profile history preview must show two games on phone and four at regular width.")
+            "The profile history preview must stop at \(previewCount) games.")
         let history = revealProfileControl(SurroundUITestContract.AccessibilityID.profileAllHistory, in: app)
         tap(history, description: "See the player's complete game history", in: app)
         element(SurroundUITestContract.AccessibilityID.screenProfileGameHistory, in: app)
@@ -873,13 +902,22 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let firstID = SurroundUITestContract.AccessibilityID.profileHistoryGame(ids[0])
         let secondID = SurroundUITestContract.AccessibilityID.profileHistoryGame(ids[1])
         let first = revealProfileControl(firstID, in: app)
+        #if targetEnvironment(macCatalyst)
+        // The Mac table never requests a replay. All metadata, including
+        // Rapid and the player's stone, comes from the surviving listing.
+        XCTAssertTrue(first.label.contains("Rapid"))
+        XCTAssertTrue(first.label.contains("Black"))
+        XCTAssertFalse(first.label.contains("Loading board"))
+        XCTAssertFalse(first.label.contains("Board unavailable"))
+        #else
         let previewFailed = NSPredicate(format: "label CONTAINS %@", "Board unavailable")
         XCTAssertEqual(waitWithFinalCheck(for: [XCTNSPredicateExpectation(predicate: previewFailed, object: first)],
                                           timeout: stateSettleTimeout), .completed)
-        XCTAssertTrue(first.label.contains("Lost"))
-        XCTAssertTrue(first.label.contains("by resignation"))
         XCTAssertTrue(first.label.contains("Board unavailable"),
                       "The row must distinguish a missing replay from an empty final board.")
+        #endif
+        XCTAssertTrue(first.label.contains("Lost"))
+        XCTAssertTrue(first.label.contains("by resignation"))
         let second = revealProfileControl(secondID, in: app)
         XCTAssertTrue(second.label.contains("Won"))
         XCTAssertFalse(second.label.contains("Board unavailable"))
@@ -893,7 +931,12 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let filtered = element(firstID, in: app)
         XCTAssertTrue(filtered.label.contains("Won"), "The listing keeps the viewer's head-to-head perspective.")
         XCTAssertTrue(filtered.label.contains("CopperKoi"))
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(filtered.label.contains("Rapid"))
+        XCTAssertTrue(filtered.label.contains("White"))
+        #else
         XCTAssertTrue(filtered.label.contains("Board unavailable"))
+        #endif
         elementAfterScrolling(SurroundUITestContract.AccessibilityID.profileHistoryGame(ids.last!), in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameHistoryError).firstMatch.exists)
@@ -904,7 +947,12 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             description: "Reopen general history after preview demand was cancelled", in: app)
         let reopened = element(firstID, in: app)
         XCTAssertTrue(reopened.label.contains("Lost"))
+        #if targetEnvironment(macCatalyst)
+        XCTAssertTrue(reopened.label.contains("Rapid"))
+        XCTAssertTrue(reopened.label.contains("Black"))
+        #else
         XCTAssertTrue(reopened.label.contains("Board unavailable"))
+        #endif
         elementAfterScrolling(SurroundUITestContract.AccessibilityID.profileHistoryGame(ids.last!), in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.gameHistoryError).firstMatch.exists)
@@ -968,9 +1016,30 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         XCTAssertTrue((element(SurroundUITestContract.AccessibilityID.profileRatingCategory("9x9"), in: app).value as? String ?? "").contains("1650"))
     }
 
+    private func openProfileFromSettings(in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        openMacSettings(in: app)
+        selectMacSettingsTab("Account", in: app)
+        click(element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app), name: "Profile")
+        #else
+        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        #endif
+    }
+
+    private func returnToSettings(in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        let done = element("settings.mac.done", in: app)
+        click(done, name: "Done")
+        XCTAssertTrue(pollUntil(timeout: 10) { !done.exists })
+        #else
+        navigateBackFromPlayerProfile(in: app)
+        #endif
+    }
+
     func testOwnProfileOmitsOpponentSectionsAndHonorsHiddenRatings() {
         let app = launchProfileContent(scene: .settings)
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         element(SurroundUITestContract.AccessibilityID.profileRatings, in: app)
         let key = revealProfileControl(SurroundUITestContract.AccessibilityID.profileRatingKey, in: app)
@@ -983,7 +1052,21 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         }
         _ = revealProfileControl(SurroundUITestContract.AccessibilityID.profileAllHistory, in: app)
         keepScreenshot("Own profile – ratings and game history", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
+        #if targetEnvironment(macCatalyst)
+        selectMacSettingsTab("Appearance", in: app)
+        let hideRatings = element("settings.mac.hideRatings", in: app)
+        let settings = app.windows.matching(NSPredicate(format: "title == %@", "Settings")).firstMatch
+        for _ in 0..<4 where !settings.frame.contains(hideRatings.frame) {
+            settings.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                .scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertTrue(settings.frame.contains(hideRatings.frame))
+        hideRatings.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).click()
+        selectMacSettingsTab("Account", in: app)
+        click(element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app), name: "Profile")
+        #else
         let settings = element(SurroundUITestContract.AccessibilityID.screenSettings,
                                in: app, matching: .scrollView)
         let hideRatings = settings.switches["Hide ranks and ratings"].firstMatch
@@ -1031,6 +1114,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let profileEntry = element(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
         scrollIntoTappableArea(profileEntry, in: app)
         tap(profileEntry, description: "Reopen own profile with ratings hidden", in: app)
+        #endif
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier:
             SurroundUITestContract.AccessibilityID.profileRatings).firstMatch.exists,
@@ -1045,7 +1129,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             "-UIPreferredContentSizeCategoryName",
             UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         let identity = element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
         XCTAssertTrue(app.navigationBars["Profile"].exists(within: 10), "The own-profile title remains Profile.")
         XCTAssertTrue(waitForValue("dark", in: identity, timeout: stateSettleTimeout))
@@ -1152,6 +1236,118 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.screenshotPrimaryGameID), in: app)
     }
 
+    #if targetEnvironment(macCatalyst)
+    private func launchMacProfileHome() -> XCUIApplication {
+        typealias Contract = SurroundUITestContract
+        return launchMac([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument, Contract.CompatibilityScene.home.rawValue,
+            Contract.profileContentLaunchArgument,
+        ], size: CGSize(width: 1200, height: 760))
+    }
+
+    func testMacSettingsHistoryKeepsTheOriginalGameAndReusesItsOwnWindow() throws {
+        typealias Contract = SurroundUITestContract
+        let ids = Contract.AccessibilityID.self
+        let app = launchMacProfileHome()
+        let primary = Contract.screenshotPrimaryGameID
+        let finished = try XCTUnwrap(Contract.screenshotHistoryGameIDs.first)
+        XCTAssertNotEqual(primary, finished)
+        click(element(ids.homeGame(primary), in: app), name: "Open a live board")
+        element(ids.gameDetail(primary), in: app)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let original = scenes.containing(.any, identifier: ids.gameDetail(primary))
+        let history = scenes.containing(.any, identifier: ids.gameDetail(finished))
+
+        for _ in 0..<2 {
+            openMacSettings(in: app)
+            selectMacSettingsTab("Account", in: app)
+            click(element(ids.profileSettingsEntry, in: app), name: "Profile")
+            assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
+            let row = revealProfileControl(ids.profileHistoryGame(finished), in: app)
+            click(row, name: "Open the finished game from Settings")
+            XCTAssertTrue(pollUntil(timeout: 12) { original.count == 1 && history.count == 1 })
+            XCTAssertTrue(pollUntil(timeout: 6) { !app.buttons["settings.mac.done"].firstMatch.exists })
+        }
+        keepWindowScreenshots("Settings history and the original board", in: app)
+        // The window count alone would also pass if the second pick just
+        // dismissed the profile. Close must go to the reused history board.
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) { history.count == 0 && original.count == 1 },
+                      "The second history pick should bring its game to the front.")
+    }
+
+    func testMacBackAndProfileGamePicksStayWithTheirGameWindow() throws {
+        typealias Contract = SurroundUITestContract
+        let ids = Contract.AccessibilityID.self
+        let app = launchMacProfileHome()
+        let game = Contract.screenshotPrimaryGameID
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        let home = scenes.containing(.any, identifier: ids.screenHome)
+        let board = scenes.containing(.any, identifier: ids.gameDetail(game))
+        let profile = scenes.containing(.any, identifier: ids.profileLoaded)
+        let row = element(ids.homeGame(game), in: app)
+        center(of: row).rightClick()
+        requiredMenuButton(ids.gameMenuWindow(game), title: "Open in New Window", in: app).click()
+        XCTAssertTrue(pollUntil(timeout: 12) { scenes.count == 2 && home.count == 1 && board.count == 1 })
+        let avatar = app.buttons[ids.profileBannerAvatarEntry(Contract.profileFixtureOpponentID)].firstMatch
+        click(avatar, name: "Open CopperKoi’s profile")
+        assertLoadedProfile(named: "CopperKoi", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
+        })
+        click(avatar, name: "Reopen CopperKoi’s profile after Back")
+        assertLoadedProfile(named: "CopperKoi", in: app)
+        app.typeKey("o", modifierFlags: [.command])
+        let link = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(link.exists(within: 5))
+        link.typeText("https://online-go.com/game/\(game)")
+        let reveal = app.buttons["game.link.open"].firstMatch
+        XCTAssertTrue(pollUntil(timeout: 5) { reveal.exists && reveal.isEnabled })
+        reveal.click()
+        XCTAssertTrue(pollUntil(timeout: 8) {
+            scenes.count == 2 && home.count == 1 && profile.count == 0 && board.count == 1
+        })
+        click(avatar, name: "Reopen CopperKoi’s profile after opening a link")
+        assertLoadedProfile(named: "CopperKoi", in: app)
+        let related = try XCTUnwrap(Contract.profileFixtureActiveGameIDs.first)
+        let other = scenes.containing(.any, identifier: ids.gameDetail(related))
+        let active = revealProfileControl(ids.profileActiveGame(related), in: app)
+        click(active, name: "Open another game from a dedicated window")
+        XCTAssertTrue(pollUntil(timeout: 12) {
+            scenes.count == 3 && home.count == 1 && profile.count == 1 && other.count == 1
+        })
+        keepWindowScreenshots("A related game leaves Home and the player profile in place", in: app)
+    }
+    #endif
+
+    func testGameRowOpenActionsKeepHomeAsTheOrigin() throws {
+        #if !targetEnvironment(macCatalyst)
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Mac and iPad row actions")
+        #endif
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchProfileContent()
+        let gameID = Contract.screenshotPrimaryGameID
+        let row = elementAfterScrolling(id.homeGame(gameID), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuOpen(gameID),
+                                          title: "Open game", in: app)
+        XCTAssertTrue(menuButton(id.gameMenuBrowser(gameID), title: "Open in browser", in: app).exists)
+        XCTAssertTrue(menuButton(id.profileGameMenuEntry(gameID, Contract.profileFixtureOpponentID),
+                                 title: "View Profile", in: app).exists)
+        tap(open, description: "Open this game from its context menu", in: app)
+        element(id.gameDetail(gameID), in: app)
+        #if targetEnvironment(macCatalyst)
+        goBack(in: app)
+        #else
+        let back = try XCTUnwrap(backButtonOfPushedScreen(in: app))
+        tap(back, description: "Return to Home", in: app)
+        #endif
+        element(id.screenHome, in: app)
+        XCTAssertTrue(row.exists(within: 5))
+    }
+
     func testHomeGameMenusOpenOpponentProfilesWithoutOpeningGames() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1245,6 +1441,78 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         element(SurroundUITestContract.AccessibilityID.gameDetail(gameID), in: app)
     }
 
+    /// Catalyst exposes a sheet heading and Back button, while the
+    /// mobile profile pushes a navigation bar above the challenge list.
+    private func returnFromChallengeProfile(_ username: String, in app: XCUIApplication) {
+        #if targetEnvironment(macCatalyst)
+        let header = element(SurroundUITestContract.AccessibilityID.profileLoaded, in: app)
+        XCTAssertTrue(header.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", username, username + " ["
+        )).firstMatch.exists(within: 10))
+        let back = element("BackButton", in: app, matching: .button)
+        let titles = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ OR title == %@", username, username
+        ))
+        let titleRow = back.frame
+        XCTAssertTrue(titles.allElementsBoundByIndex.contains {
+            !$0.frame.isEmpty && (titleRow.minY...titleRow.maxY).contains($0.frame.midY)
+        }, "The sheet title should identify the player next to Back.")
+        tap(back, description: "Return to Open Challenges", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !header.exists })
+        #else
+        assertLoadedProfile(named: username, in: app)
+        navigateBackFromPlayerProfile(in: app)
+        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        #endif
+    }
+
+    private func revealOpenChallenge(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+        #if targetEnvironment(macCatalyst)
+        // The Mac list exposes the cards directly, including pop-up
+        // buttons, without a named scroll view around them.
+        let control = element(identifier, in: app)
+        scrollIntoTappableArea(control, in: app)
+        #else
+        let list = app.scrollViews[SurroundUITestContract.AccessibilityID.screenOpenChallenges].firstMatch
+        XCTAssertTrue(list.exists(within: 10))
+        let control = list.buttons[identifier].firstMatch
+        XCTAssertTrue(control.exists(within: 10))
+        if app.frame.height < 420 {
+            // Keep the search banner and pickers in the scrollable content.
+            // Pinning all three left only 180 pt for the list on iPhone.
+            XCTAssertGreaterThan(list.frame.height, app.frame.height * 0.65)
+        }
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        for _ in 0..<10 {
+            // The modal covers Home's tab bar. Drag the actual list, not
+            // the middle of the app or the team's horizontal avatar strip.
+            let safe = list.frame.intersection(app.frame).insetBy(dx: 0, dy: 16)
+            if control.isHittable && safe.contains(control.frame) { return control }
+            guard dragScrollView(
+                list, axis: .vertical, targetFrame: control.frame,
+                containerFrame: safe, interactionPoint: center,
+                dragStartPoint: CGPoint(x: safe.midX, y: safe.midY),
+                dragVelocity: .default, dragHoldDuration: 0.15
+            ) else { break }
+        }
+        #endif
+        XCTAssertTrue(control.isHittable, "Expected \(identifier) in the challenge list.")
+        return control
+    }
+
+    private func assertOpenChallengeAction(_ name: String, host: String, in app: XCUIApplication) {
+        // Check the exact challenge from the profile. Another row may also
+        // have an Accept or Join button. Never press either during this test.
+        let action = app.buttons.matching(NSPredicate(
+            format: "(label == %@ OR title == %@) AND value BEGINSWITH %@",
+            name, name, host
+        )).firstMatch
+        XCTAssertTrue(action.exists(within: 5), "\(name) should identify \(host) after navigation.")
+        let summary = action.value as? String ?? ""
+        XCTAssertTrue(summary.contains("19×19"), summary)
+        XCTAssertTrue(summary.contains("Simple"), summary)
+    }
+
     func testChallengeIdentityOpensProfileWithoutAccepting() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1252,19 +1520,39 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.openChallenges.rawValue,
         ])
         let entryID = SurroundUITestContract.AccessibilityID.profileChallengeEntry(91_001, 801_001)
-        let entry = elementAfterScrolling(entryID, in: app, matching: .button)
-        scrollIntoTappableArea(entry, in: app)
+        let entry = revealOpenChallenge(entryID, in: app)
         keepScreenshot("Challenge card – compact profile target", in: app)
         tap(entry, description: "View the challenger", in: app)
-        assertLoadedProfile(named: "BambooPath", in: app)
-        navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        returnFromChallengeProfile("BambooPath", in: app)
         element(entryID, in: app, matching: .button)
-        XCTAssertTrue(app.buttons["Accept"].firstMatch.exists,
-                      "Viewing a challenger must leave their challenge available.")
+        assertOpenChallengeAction("Accept", host: "BambooPath", in: app)
         XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
+    #if targetEnvironment(macCatalyst)
+    func testMacRengoPlayerNameOpensProfileWithoutTeamActions() {
+        let app = launchApp(additionalLaunchArguments: [
+            SurroundUITestContract.compatibilityScreenshotLaunchArgument,
+            SurroundUITestContract.compatibilitySceneLaunchArgument,
+            SurroundUITestContract.CompatibilityScene.rengoOpenChallenges.rawValue,
+        ])
+        let playerID = 802_019
+        let challengeID = 92_019
+        let entry = SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID)
+        let menu = SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeID, playerID)
+        let player = revealOpenChallenge(entry, in: app)
+        XCTAssertTrue(player.label.hasPrefix("AutumnCircle"))
+        XCTAssertEqual(player.value as? String, "Black")
+        XCTAssertGreaterThan(player.frame.width, 60, "The player button needs room for its name.")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: menu).firstMatch.exists)
+        assertOpenChallengeAction("Join", host: "AutumnCircle", in: app)
+        keepScreenshot("Rengo – player names and team counts", in: app)
+        tap(player, description: "View AutumnCircle without joining", in: app)
+        returnFromChallengeProfile("AutumnCircle", in: app)
+        XCTAssertTrue(revealOpenChallenge(entry, in: app).isEnabled)
+        assertOpenChallengeAction("Join", host: "AutumnCircle", in: app)
+    }
+    #else
     func testRengoPlayerMenuOpensProfileForNonOrganizer() {
         let app = launchApp(additionalLaunchArguments: [
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
@@ -1272,15 +1560,15 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.rengoOpenChallenges.rawValue,
         ])
         let prefix = SurroundUITestContract.AccessibilityID.profileRengoMenuPrefix
-        let avatars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        let avatars = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
         XCTAssertTrue(avatars.firstMatch.exists(within: 10))
         // The fixture's twenty challenges are grouped and sorted by clock.
         // Exercise the first visible participant, without hunting a specific
         // card across the entire challenge list.
-        let avatar = avatars.allElementsBoundByIndex.first(where: { $0.isHittable })
-            ?? avatars.firstMatch
-        scrollIntoTappableArea(avatar, in: app)
-        let menuID = avatar.identifier
+        let menuID = (avatars.allElementsBoundByIndex.first(where: { $0.isHittable })
+            ?? avatars.firstMatch).identifier
+        let avatar = revealOpenChallenge(menuID, in: app)
+        keepScreenshot("Rengo – team member in the challenge list", in: app)
         let identifiers = menuID.dropFirst(prefix.count).split(separator: ".")
         guard identifiers.count == 2,
               let challengeID = Int(identifiers[0]),
@@ -1291,20 +1579,24 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         let playerLabel = avatar.label
         let username = playerLabel.range(of: " [", options: .backwards)
             .map { String(playerLabel[..<$0.lowerBound]) } ?? playerLabel
+        assertOpenChallengeAction("Join", host: username, in: app)
         tap(avatar, description: "Open the Rengo player's menu", in: app)
         let profileAction = requiredMenuButton(
             SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeID, playerID),
             title: "View Profile", in: app
         )
-        XCTAssertFalse(app.buttons["Move to White team"].exists)
-        XCTAssertFalse(app.menuItems["Move to White team"].exists,
-                       "A nonorganizer must not gain team-management actions.")
+        let ids = SurroundUITestContract.AccessibilityID.self
+        for (id, title) in [(ids.rengoMoveToBlack, "Move to Black team"),
+                            (ids.rengoMoveToWhite, "Move to White team"),
+                            (ids.rengoUnassign, "Unassign")] {
+            XCTAssertFalse(app.buttons[title].exists || app.menuItems[title].exists)
+            XCTAssertFalse(menuButton(id, title: title, in: app).exists, "A visitor should not see \(title).")
+        }
         tap(profileAction, description: "View the Rengo player's profile", in: app)
-        assertLoadedProfile(named: username, in: app)
-        navigateBackFromPlayerProfile(in: app)
-        element(SurroundUITestContract.AccessibilityID.screenOpenChallenges, in: app)
+        returnFromChallengeProfile(username, in: app)
         element(menuID, in: app)
     }
+    #endif
 
     func testOwnProfileFromSettingsOffersAccountActions() {
         let app = launchApp(additionalLaunchArguments: [
@@ -1312,15 +1604,24 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.settings.rawValue,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         assertLoadedProfile(named: "JuniperStone", isOwnProfile: true, in: app)
         element(SurroundUITestContract.AccessibilityID.profileEdit, in: app)
+        #if targetEnvironment(macCatalyst)
+        // Catalyst bridges ShareLink to a native toolbar button by title.
+        let share = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR title == 'Share profile' OR label == 'Share profile'",
+            SurroundUITestContract.AccessibilityID.profileShare
+        )).firstMatch
+        XCTAssertTrue(share.exists(within: 10))
+        #else
         element(SurroundUITestContract.AccessibilityID.profileShare, in: app)
+        #endif
         XCTAssertFalse(app.buttons[SurroundUITestContract.AccessibilityID.profileChallenge].exists)
         XCTAssertFalse(app.buttons[SurroundUITestContract.AccessibilityID.profileMessage].exists)
 
         keepScreenshot("Own profile – loaded from Settings", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
     }
 
@@ -1344,18 +1645,18 @@ final class ProfileUITests: SurroundJourneyUITestCase {
                       "The profile must resolve the requested appearance, independent of the test host.")
         keepScreenshot("Own profile – \(appearance.rawValue) appearance", in: app)
         #if !targetEnvironment(macCatalyst)
-        let usesIPadAccountSheets = UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        let usesIPadAccountSheets = false
-        #endif
-        if usesIPadAccountSheets {
+        if UIDevice.current.userInterfaceIdiom == .pad {
             let done = element("account.sheet.done", in: app, matching: .button)
             tap(done, description: "Dismiss the own Profile appearance sheet", in: app)
             let dismissed = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == false"), object: done
             )
             XCTAssertEqual(waitWithFinalCheck(for: [dismissed], timeout: stateSettleTimeout), .completed)
-        } else if usesAccountMenu {
+            element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+            return
+        }
+        #endif
+        if usesAccountMenu {
             navigateBackFromPlayerProfile(in: app)
         } else {
             selectMainNavigation(SurroundUITestContract.AccessibilityID.navigationHome, in: app)
@@ -1587,7 +1888,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.compatibilityScreenshotLaunchArgument,
             SurroundUITestContract.compatibilitySceneLaunchArgument,
             SurroundUITestContract.CompatibilityScene.customGame.rawValue,
-        ])
+        ], orientation: UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .landscapeLeft)
         let name = revealCustomGameControl(SurroundUITestContract.AccessibilityID.customGameName, in: app, matching: .textField)
         let oldName = name.value as? String ?? ""
         // Acquire focus and place the caret in one interaction. A second tap
@@ -1704,7 +2005,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
             SurroundUITestContract.CompatibilityScene.settings.rawValue,
             SurroundUITestContract.unavailableProfileLaunchArgument,
         ])
-        tap(SurroundUITestContract.AccessibilityID.profileSettingsEntry, in: app)
+        openProfileFromSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.profileError, in: app)
         XCTAssertFalse(app.descendants(matching: .any)
             .matching(identifier: SurroundUITestContract.AccessibilityID.profileLoaded)
@@ -1712,7 +2013,7 @@ final class ProfileUITests: SurroundJourneyUITestCase {
         tap(SurroundUITestContract.AccessibilityID.profileRetry, in: app)
         element(SurroundUITestContract.AccessibilityID.profileError, in: app)
         keepScreenshot("Profile – unavailable with retry", in: app)
-        navigateBackFromPlayerProfile(in: app)
+        returnToSettings(in: app)
         element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
     }
 

@@ -267,6 +267,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
         for scene in scenes {
             let app = launchApp(for: scene, forceEnglishLocale: true)
+            #if targetEnvironment(macCatalyst)
+            let close = macNewGameClose(in: app)
+            let homeNewGame = macToolbarItem("New Game", identifier: SurroundUITestContract.AccessibilityID.homeNewGame, in: app)
+            #else
             let close = app.buttons
                 .matching(
                     identifier: SurroundUITestContract.AccessibilityID
@@ -279,6 +283,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                         .homeNewGame
                 )
                 .firstMatch
+            #endif
             let readinessMarker = app.descendants(matching: .any)
                 .matching(
                     identifier: SurroundUITestContract.AccessibilityID
@@ -291,15 +296,24 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                     close.waitForExistence(timeout: 10),
                     "Expected Close in the \(scene.rawValue) sheet."
                 )
+                #if targetEnvironment(macCatalyst)
+                XCTAssertTrue(close.label == "Close" || close.title == "Close")
+                close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                #else
                 XCTAssertEqual(close.label, "Close")
                 XCTAssertTrue(close.isHittable)
                 close.tap()
+                #endif
 
                 let sheetDismissed = XCTNSPredicateExpectation(
                     predicate: NSPredicate { _, _ in
-                        homeNewGame.isHittable
+                        #if targetEnvironment(macCatalyst)
+                        return homeNewGame.exists && !close.exists && !readinessMarker.exists
+                        #else
+                        return homeNewGame.isHittable
                             && !close.exists
                             && !readinessMarker.exists
+                        #endif
                     },
                     object: app
                 )
@@ -310,7 +324,11 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 )
 
                 if dismissal == 0 {
+                    #if targetEnvironment(macCatalyst)
+                    homeNewGame.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                    #else
                     homeNewGame.tap()
+                    #endif
                     element(
                         SurroundUITestContract.AccessibilityID
                             .compatibilityScreen(scene),
@@ -508,8 +526,6 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             .home,
             .publicGames,
             .messagesInbox,
-            .settings,
-            .about,
             .browser,
             .activeGameBoard,
         ]
@@ -540,12 +556,70 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                     scene: scene,
                     captureName: captureName
                 )
+                if scene == .publicGames {
+                    let id = SurroundUITestContract.AccessibilityID.publicGame(
+                        SurroundUITestContract.screenshotPublicGameID)
+                    let card = element(id, in: app)
+                    XCTAssertTrue(card.isHittable)
+                    for player in ["MapleLeaf", "SilverPine"] {
+                        XCTAssertTrue(card.label.contains(player), "The game button names both players")
+                    }
+                    XCTAssertGreaterThanOrEqual(card.frame.width, 282, "A 266 pt board and two 8 pt insets")
+                    XCTAssertTrue(appWindow.frame.contains(card.frame))
+                    XCTAssertFalse(app.descendants(matching: .any)["publicGames.placeholder"].exists)
+                }
                 keepWindowScreenshot(
                     captureName,
                     appWindow: appWindow
                 )
                 app.terminate()
             }
+            let profileName = "mac-\(profile.name)-profile"
+            expectedNames.append(profileName)
+            captureMacProfile(name: profileName, size: profile.size)
+        }
+
+        // Now has its own fixture families. Mixing these launches with
+        // compatibility scenes would silently change their Home data.
+        typealias State = SurroundUITestContract.ActivityFixtureState
+        let now: [(state: State, offline: Bool)] = [
+            (.nothingWaiting, false), (.liveYourMove, false), (.lowTime, false),
+            (.challengeReceived, false), (.searching, false), (.several, false),
+            (.nothingWaiting, true), (.several, true),
+        ]
+        for sample in now {
+            let name = "mac-now-\(sample.state.rawValue)" + (sample.offline ? "-offline" : "")
+            expectedNames.append(name)
+            captureMacNow(name: name, state: sample.state, offline: sample.offline, size: defaultSize)
+        }
+
+        // Settings and the standard About panel have their own sizes.
+        // Launch each through its actual menu command, once from Home.
+        for scene in [SurroundUITestContract.CompatibilityScene.settings, .about] {
+            let name = "mac-\(scene.rawValue)"
+            expectedNames.append(name)
+            let app = launchApp(for: scene, catalystWindowSize: defaultSize)
+            let main = stableAppWindow(in: app, requestedSize: defaultSize, captureName: name)
+            let mainTitle = main.title
+            let menu = app.menuBars.menuBarItems["Surround"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.click()
+            let item = menu.menuItems[scene == .settings ? "Settings…" : "About Surround"].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.click()
+            let window = app.windows.matching(NSPredicate(format: "title != %@", mainTitle)).firstMatch
+            XCTAssertTrue(window.waitForExistence(timeout: 10), "Expected \(name) to open beside Home.")
+            if scene == .settings {
+                element(SurroundUITestContract.AccessibilityID.screenSettings, in: app)
+                XCTAssertEqual(window.title, "Settings")
+            } else {
+                XCTAssertTrue(window.staticTexts.matching(NSPredicate(
+                    format: "label BEGINSWITH 'Surround' OR value BEGINSWITH 'Surround'"
+                )).firstMatch.waitForExistence(timeout: 5))
+            }
+            XCTAssertNotNil(waitForStableWindowFrame(window, timeout: 10) { !$0.isEmpty })
+            keepWindowScreenshot(name, appWindow: window)
+            app.terminate()
         }
 
         for scene in [
@@ -597,7 +671,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
         // The fixed game captures exercise the normal navigation title. This
         // additional assertion protects the Catalyst title while Zen mode
-        // hides the in-window navigation chrome without adding a 31st image.
+        // hides the in-window navigation chrome without another attachment.
         let zenApp = launchApp(
             for: .zenMode,
             catalystWindowSize: defaultSize
@@ -627,6 +701,188 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         #endif
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// The Mac audit includes system-owned controls. Keep all findings
+    /// and their windows for review. In strict mode also fail the run at
+    /// the end so every scene gets a report even if Home has an issue.
+    func testMacAccessibilityReview() throws {
+        guard let mode = ProcessInfo.processInfo.environment["SURROUND_MAC_ACCESSIBILITY_REVIEW"] else {
+            throw XCTSkip("Set SURROUND_MAC_ACCESSIBILITY_REVIEW to report or strict for a desktop review.")
+        }
+        guard ["report", "strict"].contains(mode) else { return XCTFail("Expected report or strict.") }
+        let size = CGSize(width: 900, height: 600)
+        let scenes: [SurroundUITestContract.CompatibilityScene] = [
+            .home, .activeGameBoard, .gameAnalysis, .publicGames, .messagesInbox,
+        ]
+        var total = 0
+        for enhanced in [false, true] {
+            let profile = enhanced ? "dark-high-contrast-ax3" : "light"
+            for scene in scenes {
+                let name = "mac-accessibility-\(profile)-\(scene.rawValue)"
+                let app = launchApp(for: scene, catalystWindowSize: size, forceEnglishLocale: true,
+                                    accessibilityTraits: enhanced, readsBoard: true)
+                defer { app.terminate() }
+                let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+                if enhanced {
+                    let traits = catalystWindowGeometryProbe(in: window).value as? String
+                    XCTAssertTrue(traits?.hasSuffix("|high-contrast-ax3") == true,
+                                  "The fixture must confirm the larger text and contrast traits.")
+                }
+                let capture = XCTAttachment(screenshot: window.screenshot(), quality: .original)
+                capture.name = name
+                capture.lifetime = .keepAlways
+                add(capture)
+
+                var issues = [[String: String]]()
+                try app.performAccessibilityAudit { issue in
+                    var record = ["summary": issue.compactDescription, "detail": issue.detailedDescription,
+                                  "type": String(issue.auditType.rawValue)]
+                    if let element = issue.element, element.exists {
+                        record["identifier"] = element.identifier
+                        record["label"] = element.label
+                        record["frame"] = String(describing: element.frame)
+                    }
+                    issues.append(record)
+                    return true
+                }
+                let report = try JSONSerialization.data(withJSONObject: issues, options: [.prettyPrinted, .sortedKeys])
+                let attachment = XCTAttachment(data: report, uniformTypeIdentifier: "public.json")
+                attachment.name = "\(name)-issues"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                print("\(name) \(issues.count) findings")
+                total += issues.count
+            }
+        }
+        if mode == "strict" { XCTAssertEqual(total, 0, "See the audit reports attached to this run.") }
+    }
+
+    /// An opt-in native screenshot pilot. Keep the 36-window compatibility
+    /// matrix independent of the locale, file names and store dimensions.
+    func testMacNativeListingScreenshots() throws {
+        guard let locale = ProcessInfo.processInfo.environment["SURROUND_MAC_LISTING_LOCALE"] else {
+            throw XCTSkip("Supply a screenshot configuration to capture a Mac listing.")
+        }
+        guard locale.range(of: #"^[a-z]{2}(?:-[A-Z][a-z]{3})?-[A-Z]{2}$"#,
+                           options: .regularExpression) != nil else {
+            return XCTFail("Expected a screenshot configuration such as en-US or zh-Hant-TW.")
+        }
+        let native = CGSize(width: 1280, height: 800)
+        let scenes: [(String, SurroundUITestContract.CompatibilityScene)] = [
+            ("01-home", .home), ("02-game", .activeGameBoard),
+            ("03-analysis", .gameAnalysis), ("04-public-games", .publicGames),
+            ("05-messages", .messagesInbox),
+        ]
+        var pixelWidth: Int?
+        for (name, scene) in scenes {
+            let prefix = "mac-listing-\(locale)-\(name)"
+            var size = CGSize(width: native.width, height: native.height - 52)
+            var app = launchApp(for: scene, catalystWindowSize: size, listingLocale: locale)
+            defer { app.terminate() }
+            var window = stableAppWindow(in: app, requestedSize: size, captureName: prefix)
+            // Different OS releases and toolbars need different insets.
+            // Adjust the actual content area and relaunch, never scale a PNG.
+            if window.frame.height != native.height {
+                size.height += native.height - window.frame.height
+                guard size.height >= 600, size.height <= native.height else {
+                    return XCTFail("The display cannot fit the requested Mac window.")
+                }
+                app.terminate()
+                app = launchApp(for: scene, catalystWindowSize: size, listingLocale: locale)
+                window = stableAppWindow(in: app, requestedSize: size, captureName: prefix)
+            }
+            guard window.frame.size == native else {
+                return XCTFail("Unexpected \(prefix) window size \(window.frame.size)")
+            }
+            if scene == .gameAnalysis {
+                element(SurroundUITestContract.AccessibilityID.gameAnalyzeControlBar, in: app)
+            }
+            let image = window.screenshot().image
+            let raw = try XCTUnwrap(image.cgImage)
+            guard [1280, 2560].contains(raw.width), raw.width * 5 == raw.height * 8,
+                  pixelWidth == nil || pixelWidth == raw.width, image.imageOrientation == .up else {
+                return XCTFail("Unexpected native raster for \(prefix): \(raw.width) × \(raw.height)")
+            }
+            pixelWidth = raw.width
+            // The window server leaves transparent corners. Keep native
+            // pixels and fill just that unpainted area against white.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            let bounds = CGRect(x: 0, y: 0, width: raw.width, height: raw.height)
+            let data = UIGraphicsImageRenderer(bounds: bounds, format: format).pngData { renderer in
+                UIColor.white.setFill()
+                renderer.fill(bounds)
+                image.draw(in: bounds)
+            }
+            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+            attachment.name = prefix
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func launchMacFixture(_ arguments: [String], size: CGSize) -> XCUIApplication {
+        typealias Contract = SurroundUITestContract
+        let app = XCUIApplication()
+        app.launchArguments = [
+            Contract.launchArgument, Contract.catalystWindowSizeLaunchArgument,
+            "\(Int(size.width))x\(Int(size.height))",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ] + arguments
+        registerAppTermination(app)
+        app.launch()
+        activeApp = app
+        app.activate()
+        element(Contract.AccessibilityID.screenHome, in: app)
+        return app
+    }
+
+    private func captureMacProfile(name: String, size: CGSize) {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        // Profile content adds ratings to both fixtures. Only the Home
+        // compatibility fixture contains this account's ten finished games.
+        let app = launchMacFixture([
+            Contract.compatibilityScreenshotLaunchArgument,
+            Contract.compatibilitySceneLaunchArgument,
+            Contract.CompatibilityScene.home.rawValue,
+            Contract.profileContentLaunchArgument,
+        ], size: size)
+        defer { app.terminate() }
+        let row = element(id.navigationProfile, in: app)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        element(id.screenPlayerProfile, in: app)
+        element(id.profileLoaded, in: app)
+        element(id.profileRatings, in: app)
+        element(id.profileHistoryGame(Contract.screenshotHistoryGameIDs[0]), in: app)
+        let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+        XCTAssertEqual(window.title, "Profile")
+        keepWindowScreenshot(name, appWindow: window)
+    }
+
+    private func captureMacNow(name: String, state: SurroundUITestContract.ActivityFixtureState,
+                               offline: Bool, size: CGSize) {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        var arguments = [Contract.activityStateLaunchArgument, state.rawValue,
+                         Contract.activityClockLaunchArgument, Contract.ActivityFixtureClock.frozen.rawValue]
+        if offline {
+            arguments += [Contract.activityConnectionLaunchArgument, Contract.ActivityFixtureConnection.offline.rawValue]
+        }
+        let app = launchMacFixture(arguments, size: size)
+        defer { app.terminate() }
+        if offline { element(id.rootConnectionStatus, in: app) }
+        if state != .nothingWaiting { element(id.activityNowAll, in: app) }
+        let window = stableAppWindow(in: app, requestedSize: size, captureName: name)
+        let all = app.descendants(matching: .any).matching(identifier: id.activityNowAll).firstMatch
+        XCTAssertEqual(all.exists, state != .nothingWaiting, name)
+        assertExpectedWindowTitle(window, in: app, scene: .home, captureName: name)
+        keepWindowScreenshot(name, appWindow: window)
+    }
+    #endif
+
     func testMacWindowSizingContract() throws {
         #if targetEnvironment(macCatalyst)
         assertCatalystWindowSizeContract(
@@ -646,7 +902,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         widgetGameCount: Int? = nil,
         catalystWindowSize: CGSize? = nil,
         useCatalystDefaultWindowSize: Bool = false,
-        forceEnglishLocale: Bool = false
+        forceEnglishLocale: Bool = false,
+        listingLocale: String? = nil,
+        accessibilityTraits: Bool = false,
+        readsBoard: Bool = false
     ) -> XCUIApplication {
         setCaptureOrientation()
 
@@ -659,7 +918,21 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             "-AppleInterfaceStyle",
             "Light",
         ]
-        if forceEnglishLocale {
+        if readsBoard {
+            launchArguments.append(SurroundUITestContract.boardReadingLaunchArgument)
+        }
+        if accessibilityTraits {
+            launchArguments += [
+                SurroundUITestContract.catalystAccessibilityLaunchArgument,
+                SurroundUITestContract.appearanceLaunchArgument, "dark",
+            ]
+        }
+        if let listingLocale {
+            launchArguments += [
+                "-AppleLanguages", "(\(listingLocale))",
+                "-AppleLocale", listingLocale.replacingOccurrences(of: "-", with: "_"),
+            ]
+        } else if forceEnglishLocale {
             launchArguments += [
                 "-AppleLanguages", "(en)",
                 "-AppleLocale", "en_US",
@@ -801,18 +1074,21 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             for: .home,
             useCatalystDefaultWindowSize: true
         )
-        // `.defaultSize` applies to a newly created scene, while a relaunch
-        // correctly restores the user's latest geometry. The Debug fixture
-        // replaces its restored bootstrap with a fresh WindowGroup scene and
-        // marks only that scene's geometry probe. Require one root-content
-        // outcome and corroborate its outer size through UIWindow bounds,
-        // effectiveGeometry.systemFrame, and XCTest's application-window frame.
+        // A relaunch can restore any size. Use File > New Window after
+        // Home is ready and measure only that new scene. Keep the first
+        // one open so its teardown cannot affect the new title bar.
+        let id = SurroundUITestContract.AccessibilityID.self
+        let scenes = defaultApp.windows.matching(identifier: "SceneWindow")
+        let original = element(id.catalystWindowGeometry, in: defaultApp)
+        XCTAssertTrue(waitUntil(timeout: 10) { scenes.count == 1 })
+        defaultApp.typeKey("n", modifierFlags: [.shift, .command])
+        let fresh = scenes.containing(.any, identifier: id.catalystFreshWindowGeometry)
         _ = stableAppWindow(
             in: defaultApp,
+            window: fresh.firstMatch,
             requestedSize: defaultSize,
             captureName: "mac-default-window-size-contract",
-            geometryIdentifier: SurroundUITestContract.AccessibilityID
-                .catalystFreshWindowGeometry,
+            geometryIdentifier: id.catalystFreshWindowGeometry,
             geometryMatches: { value, outerFrame in
                 let rootGeometry = self.catalystWindowGeometryValue(
                     for: defaultSize
@@ -829,6 +1105,9 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             },
             requiredStableFrameCount: 10
         )
+        XCTAssertTrue(original.exists)
+        XCTAssertEqual(scenes.count, 2)
+        XCTAssertEqual(fresh.count, 1)
         defaultApp.terminate()
 
         let belowMinimumSize = CGSize(width: 800, height: 500)
@@ -882,6 +1161,10 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
             )
         case .messagesInbox, .messageThread:
             labeledElement("hakhoa", in: app)
+        #if targetEnvironment(macCatalyst)
+        case .settings, .about:
+            element(SurroundUITestContract.AccessibilityID.screenHome, in: app)
+        #else
         case .settings:
             element(
                 SurroundUITestContract.AccessibilityID.screenSettings,
@@ -892,6 +1175,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
                 SurroundUITestContract.AccessibilityID.screenAbout,
                 in: app
             )
+        #endif
         case .thanks:
             labeledElement("Thanks to", in: app)
         case .supporter:
@@ -1061,6 +1345,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
 
     private func stableAppWindow(
         in app: XCUIApplication,
+        window requestedWindow: XCUIElement? = nil,
         requestedSize: CGSize,
         captureName: String,
         geometryIdentifier: String = SurroundUITestContract.AccessibilityID
@@ -1070,7 +1355,7 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> XCUIElement {
-        let appWindow = app.windows.firstMatch
+        let appWindow = requestedWindow ?? app.windows.firstMatch
         XCTAssertTrue(
             appWindow.waitForExistence(timeout: 15),
             "Expected an application window before capturing \(captureName).",
@@ -1201,19 +1486,17 @@ final class CompatibilityScreenshotTests: SurroundUITestCase {
         let expectedTitle: String
         switch scene {
         case .home:
-            expectedTitle = "Active games"
+            expectedTitle = "Home"
         case .publicGames:
             expectedTitle = "Public live games"
         case .messagesInbox:
             expectedTitle = "Messages"
-        case .settings:
-            expectedTitle = "Settings"
-        case .about:
-            expectedTitle = "About"
         case .browser:
             expectedTitle = "Web version"
         case .activeGameBoard, .zenMode:
-            expectedTitle = "Tournament Game: Through the Years: Long Correspondence (59567) R:2 (CopperKoi vs JuniperStone)"
+            // A participant's game keeps the opponent and rank in the
+            // window title, including while Zen hides the game controls.
+            expectedTitle = "vs CopperKoi [4k]"
         default:
             XCTFail(
                 "No desktop window-title contract exists for \(scene.rawValue).",

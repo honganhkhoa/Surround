@@ -1970,6 +1970,20 @@ extension SurroundTheme {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Small timestamps, ranks and clock labels must remain readable
+    /// on a gray window, a white card and the sidebar's material.
+    static let macSecondaryLabel = Color(uiColor: UIColor { traits in
+        let opacity: CGFloat = traits.accessibilityContrast == .high ? 0.92 : 0.76
+        return UIColor.label.resolvedColor(with: traits).withAlphaComponent(opacity)
+    })
+
+    /// Short labels on a tinted selection or an inactive window.
+    static func macAccentLabel(on scheme: ColorScheme) -> Color {
+        Color(themeHex: scheme == .dark ? 0xC2BFFF : 0x3F3AB2)
+    }
+    #endif
+
     /// Secondary information in opaque detail panels needs its own pigment;
     /// hierarchical opacity becomes too faint over the meadow's cream.
     var detailSecondaryForeground: Color {
@@ -1988,7 +2002,11 @@ extension SurroundTheme {
         case .summitMist: SummitMist.detailSecondary
         case .festivalDeck: FestivalDeck.rose
         case .dahliaNursery: DahliaNursery.detailSecondary
+        #if targetEnvironment(macCatalyst)
+        default: Self.macSecondaryLabel
+        #else
         default: .secondary
+        #endif
         }
     }
 
@@ -2221,6 +2239,32 @@ extension SurroundTheme {
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    /// Who can read a message must remain legible on each tinted bubble.
+    /// Catalyst's secondary label drops to 3:1 on the Personal tint.
+    static var chatPrivacyLabel: Color { Color(uiColor: .label) }
+    #endif
+
+    /// The empty field also tells the player who can read their message.
+    /// System placeholder text washes out on Catalyst and Paper Blossoms.
+    var chatPlaceholder: Color {
+        if self == .paperBlossoms { return detailSecondaryForeground }
+        #if targetEnvironment(macCatalyst)
+        return Self.macSecondaryLabel
+        #else
+        return Color(.placeholderText)
+        #endif
+    }
+
+    func chatBubble(for channel: OGSChatChannel) -> Color {
+        switch channel {
+        case .malkovich: Color(.systemGreen).opacity(0.2)
+        case .personal: Color(.systemBlue).opacity(0.2)
+        case .hidden: Color(.systemPurple).opacity(0.2)
+        case .main, .spectator, .shadowban: chatBubble
+        }
+    }
+
     /// Main-channel chat bubbles.
     var chatBubble: Color {
         switch self {
@@ -2450,6 +2494,17 @@ extension SurroundTheme {
             return [.init(color: clockSolidSurface(color), location: 0),
                     .init(color: clockSolidSurface(color), location: 1)]
         case .standard:
+            #if targetEnvironment(macCatalyst)
+            // Toolbar text can reach even the first gradient stop.
+            if color == .black {
+                return [.init(color: Color(themeHex: 0x575857), location: 0),
+                        .init(color: Color(white: 51 / 255), location: 0.5),
+                        .init(color: Color(white: 14 / 255), location: 1)]
+            }
+            return [.init(color: Color(themeHex: 0xBCBDBC), location: 0),
+                    .init(color: Color(white: 238 / 255), location: 0.3),
+                    .init(color: scheme == .dark ? Color(white: 239 / 255) : .white, location: 1)]
+            #else
             if color == .black {
                 if scheme == .dark {
                     return [.init(color: Color(white: 125 / 255), location: 0),
@@ -2467,6 +2522,7 @@ extension SurroundTheme {
             return [.init(color: Color(white: 204 / 255), location: 0),
                     .init(color: Color(white: 238 / 255), location: 0.3),
                     .init(color: .white, location: 1)]
+            #endif
         case .nebulaPearl:
             if color == .black {
                 return [.init(color: Color(themeHex: 0x6447BE), location: 0),
@@ -2538,6 +2594,17 @@ extension SurroundTheme {
         }
     }
 
+    /// Catalyst can darken even a pale glass tint when a window loses focus.
+    /// Keep the clock and the rank on the same face as their stone, inside
+    /// the native glass edge. Mobile glass keeps its translucent center.
+    func playerGlassBacking(_ color: StoneColor) -> Color {
+        #if targetEnvironment(macCatalyst)
+        clockSolidSurface(color)
+        #else
+        .clear
+        #endif
+    }
+
     /// The clock surface under Reduce Transparency or Increase Contrast.
     func clockSolidSurface(_ color: StoneColor) -> Color {
         switch self {
@@ -2594,8 +2661,13 @@ extension SurroundTheme {
             // White clocks keep dark text even when filled actions lighten
             // against the charcoal page. Metadata needs text-level contrast.
             color == .black ? .white : flowingInkColors.ink
+        #if targetEnvironment(macCatalyst)
+        case .standard: Color(themeHex: color == .black ? 0xD4D3FF : 0x393697)
+        case .nebulaPearl: Color(themeHex: color == .black ? 0xE1D4FF : 0x5B3FC4)
+        #else
         case .standard: Color(uiColor: .systemIndigo)
         case .nebulaPearl: color == .black ? Color(themeHex: 0xCDBEFF) : Color(themeHex: 0x5B3FC4)
+        #endif
         case .rakedGarden: color == .black ? RakedGardenColors.blackAccent : RakedGardenColors.whiteAccent
         case .surroundStudio: color == .black ? SurroundStudioColors.blackAccent : SurroundStudioColors.whiteAccent
         case .frostPine: color == .black ? FrostPineColors.blackAccent : FrostPineColors.whiteAccent
@@ -2623,6 +2695,9 @@ extension SurroundTheme {
 
     /// Warning lettering on the player's own clock surface.
     func clockSuddenDeathAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if self == .standard { return Color(themeHex: color == .white ? 0x851820 : 0xFFC9C4) }
+        #endif
         if self == .surroundStudio, scheme == .dark { return Color(themeHex: 0xFFD2CF) }
         if usesTintedClockShoulder || self == .koiPond {
             return Color(themeHex: color == .white ? 0x611520 : 0xFFD5C9)
@@ -2649,11 +2724,34 @@ extension SurroundTheme {
         if self == .surroundStudio, scheme == .dark {
             return Color(themeHex: 0x8B3434)
         }
+        #if targetEnvironment(macCatalyst)
+        return Color(themeHex: 0xB52134)
+        #else
         return .red
+        #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// The toolbar uses the same status text on solid faces and gradients.
+    /// Check both ends of each gradient when changing these colours.
+    private func usesMacClockAccents(in scheme: ColorScheme) -> Bool {
+        switch self {
+        case .standard, .nebulaPearl, .rakedGarden: true
+        // Studio darkens both clock faces at night. Use its light status text for both.
+        case .surroundStudio: scheme == .light
+        default: false
+        }
+    }
+    #endif
 
     /// Scoring acceptance remains green, with a deeper pigment on night ivory.
     func clockAgreementAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if usesMacClockAccents(in: scheme) {
+            if color == .black { return Color(themeHex: 0xC2EFC6) }
+            return Color(themeHex: self == .rakedGarden ? 0x14381F : 0x1B4C2A)
+        }
+        #endif
         if isFlowingInk, scheme == .dark, color == .white { return Color(themeHex: 0x284B31) }
         if usesWarmClockStatusColors { return Color(themeHex: color == .white ? 0x284B31 : 0xBDDEA9) }
         if self == .frostPine {
@@ -2671,6 +2769,12 @@ extension SurroundTheme {
 
     /// The auto-resign countdown and disconnected label share an amber accent.
     func clockDisconnectedAccent(_ color: StoneColor, scheme: ColorScheme) -> Color {
+        #if targetEnvironment(macCatalyst)
+        if usesMacClockAccents(in: scheme) {
+            if color == .black { return Color(themeHex: 0xFFD39C) }
+            return Color(themeHex: self == .rakedGarden ? 0x4D2709 : 0x63310A)
+        }
+        #endif
         if isFlowingInk, scheme == .dark, color == .white { return Color(themeHex: 0x633D15) }
         if self == .whittledWoodland, color == .white { return Color(themeHex: 0x552F12) }
         if usesWarmClockStatusColors { return Color(themeHex: color == .white ? 0x633D15 : 0xF3D39B) }
@@ -2714,7 +2818,11 @@ extension SurroundTheme {
         if self == .surroundStudio, scheme == .dark {
             return Color(themeHex: 0x835122)
         }
+        #if targetEnvironment(macCatalyst)
+        return Color(themeHex: 0x995100)
+        #else
         return Color(red: 196 / 255, green: 106 / 255, blue: 0)
+        #endif
     }
 
     /// The running clock's outline outside sudden death.
@@ -2772,12 +2880,25 @@ extension SurroundTheme {
         }
     }
 
+    /// Passed and waiting for the first move use a neutral capsule.
+    static var inactiveClockBadge: Color {
+        #if targetEnvironment(macCatalyst)
+        Color(white: 0.38)
+        #else
+        Color(uiColor: .systemGray)
+        #endif
+    }
+
     /// The status capsule (Your move, reconnecting) behind white text.
     var statusBadge: Color {
         switch self {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             flowingInkAction
+        #if targetEnvironment(macCatalyst)
+        case .standard: prominentActionFill
+        #else
         case .standard: Color(uiColor: .systemIndigo)
+        #endif
         case .nebulaPearl: Color(themeHex: 0x6A4FD6)
         // Maple carries the badge's white text at over 6:1. Lantern amber
         // remains the turn glow; it is too light for white status text.
@@ -2947,7 +3068,11 @@ extension SurroundTheme {
         case .flowingInk, .flowingInkJade, .flowingInkJadePlain, .flowingInkPlain:
             color == .black ? Color(themeHex: 0xDADADA) : Color(themeHex: 0x555555)
         case .standard:
+            #if targetEnvironment(macCatalyst)
+            Color(themeHex: color == .black ? 0xAEAEAE : 0x636367)
+            #else
             color == .black ? Color(white: 174 / 255) : Color(red: 108 / 255, green: 108 / 255, blue: 112 / 255)
+            #endif
         case .nebulaPearl:
             color == .black ? Color(themeHex: 0xC9BEEB) : Color(themeHex: 0x5E5670)
         case .rakedGarden:
@@ -3125,9 +3250,14 @@ extension SurroundTheme {
     /// dark for its black chip, so Home uses the canvas's lighter indigo there.
     func homeChipAccent(_ color: StoneColor) -> Color {
         guard self == .standard else { return clockAccent(color) }
+        #if targetEnvironment(macCatalyst)
+        // The same small type appears on a tinted turn badge in Live.
+        return Self.macAccentLabel(on: color == .black ? .dark : .light)
+        #else
         return color == .black
             ? Color(red: 165 / 255, green: 163 / 255, blue: 1)
             : Color(red: 88 / 255, green: 86 / 255, blue: 214 / 255)
+        #endif
     }
 
     /// Text links sit directly on Home's cards. Night Garden's bronze/lantern
@@ -3152,9 +3282,9 @@ extension SurroundTheme {
         }
     }
 
-    /// Home's New game fill. Standard deepens the app's indigo so the white
-    /// title stays readable in both appearances.
-    var homeActionFill: Color {
+    /// Filled actions with white labels. The system indigo gets lighter
+    /// in dark mode with increased contrast, which washes out white text.
+    var prominentActionFill: Color {
         actionTint ?? Color(red: 80 / 255, green: 78 / 255, blue: 206 / 255)
     }
 
@@ -3171,8 +3301,37 @@ extension SurroundTheme {
         // The surface decides the role variant even in the opposite system
         // appearance, just as a white stone remains white in Dark Mode.
         let traits = UITraitCollection(userInterfaceStyle: surface == .black ? .dark : .light)
-        return Color(uiColor: UIColor(player.uiColor).resolvedColor(with: traits))
+        return Color(uiColor: UIColor(player.nameLabelColor).resolvedColor(with: traits))
     }
+}
+
+extension OGSUser {
+    /// OGS role hues for small text. On Mac the system tints can wash out
+    /// against a pale avatar or a stone chip, especially at higher contrast.
+    var nameLabelColor: Color {
+        #if targetEnvironment(macCatalyst)
+        if isOGSModerator || isOGSAdmin { return Self.moderatorLabel }
+        if isOGSProfessional { return Self.professionalLabel }
+        if isOGSSupporter { return Self.supporterLabel }
+        if isBot == true || uiClass?.contains("bot") == true { return Self.botLabel }
+        return Self.playerLabel
+        #else
+        return uiColor
+        #endif
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private static let moderatorLabel = nameColor(0x7431A3, 0xDAA0FF)
+    private static let professionalLabel = nameColor(0x0F6B33, 0x64DB8E)
+    private static let supporterLabel = nameColor(0x994708, 0xFFAF58)
+    private static let botLabel = nameColor(0x52565E, 0xC0C2CA)
+    private static let playerLabel = nameColor(0x0054A6, 0x78C5FF)
+
+    private static func nameColor(_ light: UInt32, _ dark: UInt32) -> Color {
+        let day = UIColor(Color(themeHex: light)), night = UIColor(Color(themeHex: dark))
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? night : day })
+    }
+    #endif
 }
 
 // MARK: - Paper Blossoms
@@ -4649,7 +4808,6 @@ struct GameDetailSurfaceStyle: ShapeStyle {
 }
 
 /// Material themes use a contrast-checked pigment on detail panels.
-/// Other themes retain their hierarchical secondary style.
 struct GameDetailSecondaryText: ViewModifier {
     @Environment(\.surroundTheme) private var theme
 
@@ -4657,12 +4815,31 @@ struct GameDetailSecondaryText: ViewModifier {
         if theme.isFlowingInk || theme.usesCustomDetailTint {
             content.foregroundStyle(theme.detailSecondaryForeground)
         } else {
-            content.foregroundStyle(.secondary)
+            content.systemSecondaryText()
         }
     }
 }
 
+extension Text {
+    /// Coordinate and game-link examples carry input instructions.
+    func fieldExample() -> Text {
+        #if targetEnvironment(macCatalyst)
+        foregroundStyle(SurroundTheme.macSecondaryLabel)
+        #else
+        self
+        #endif
+    }
+}
+
 extension View {
+    @ViewBuilder func systemSecondaryText() -> some View {
+        #if targetEnvironment(macCatalyst)
+        foregroundStyle(SurroundTheme.macSecondaryLabel)
+        #else
+        foregroundStyle(.secondary)
+        #endif
+    }
+
     func gameDetailSecondaryText() -> some View {
         modifier(GameDetailSecondaryText())
     }
@@ -4677,9 +4854,31 @@ extension View {
 /// pages need neither.
 struct HomeSceneLegibility: ViewModifier {
     @Environment(\.surroundTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
         if theme.showsSceneArt {
+            sceneText(content)
+                .transformEnvironment(\.colorScheme) { scheme in
+                    scheme = theme.sceneTextScheme(in: scheme)
+                }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func sceneText(_ content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(theme.pageBackground)
+                        .padding(-4)
+                        .allowsHitTesting(false)
+                }
+        } else {
             content
                 .shadow(color: theme.pageBackground.opacity(0.9), radius: 1)
                 .background {
@@ -4688,11 +4887,6 @@ struct HomeSceneLegibility: ViewModifier {
                         .padding(-8)
                         .blur(radius: 10)
                 }
-                .transformEnvironment(\.colorScheme) { scheme in
-                    scheme = theme.sceneTextScheme(in: scheme)
-                }
-        } else {
-            content
         }
     }
 }
@@ -7245,6 +7439,18 @@ private struct ThemeStarField: View {
 }
 
 extension Color {
+    /// Orange text for warnings on system backgrounds and grouped cards.
+    /// The system orange is too light on a white or light gray surface.
+    static let readableWarning = Color(UIColor { traits in
+        if traits.userInterfaceStyle == .dark {
+            return UIColor(red: 1, green: 0.70, blue: 0.25, alpha: 1)
+        }
+        // Increase Contrast darkens the light gray used behind game details.
+        return traits.accessibilityContrast == .high
+            ? UIColor(red: 0.56, green: 0.23, blue: 0, alpha: 1)
+            : UIColor(red: 0.63, green: 0.29, blue: 0, alpha: 1)
+    })
+
     /// An sRGB color from a 0xRRGGBB literal, as the theme designs specify.
     init(themeHex value: UInt32) {
         self.init(.sRGB,

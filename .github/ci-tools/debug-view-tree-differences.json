@@ -12,12 +12,11 @@
     },
     {
       "file": "Surround/Components/ChallengeCell.swift",
-      "where": "ChallengeCell.playerInfos",
+      "where": "ChallengeCell.avatar",
       "class": "view",
       "starts": "if SurroundUITestContract.isCapturingAppStoreScreenshots { AppStoreScreenshotAvatar(player",
       "parts": 2,
-      "count": 2,
-      "digest": "073f4db40161",
+      "digest": "fecbdbb067cd",
       "purpose": "App Store capture: bundled avatar art in place of the remote image."
     },
     {
@@ -30,16 +29,7 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.body",
-      "class": "view",
-      "starts": "if let previewDependencies { previewRootView(using:",
-      "parts": 2,
-      "digest": "e64fc5986502",
-      "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
-    },
-    {
-      "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.productionRootView",
+      "where": "LiveAccountWindow.body",
       "class": "modifier",
       "starts": ".onAppear { BetaSimulatorLoginBridge.startIfRequested(service",
       "digest": "e77c4d01ae29",
@@ -47,11 +37,20 @@
     },
     {
       "file": "Surround/MainViewWrapper.swift",
-      "where": "MainViewWrapper.productionRootView",
+      "where": "LiveAccountWindow.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .top)",
       "digest": "8b6f9e1b49db",
       "purpose": "The connection status probe, behind --surround-connection-status-probe."
+    },
+    {
+      "file": "Surround/MainViewWrapper.swift",
+      "where": "MainViewWrapper.body",
+      "class": "view",
+      "starts": "if let previewDependencies { previewRootView(using:",
+      "parts": 2,
+      "digest": "1db6b3b4eccb",
+      "purpose": "The offline UI-test root, or a preview's root, in place of the production root."
     },
     {
       "file": "Surround/Services/ActivityAccessoryHost.swift",
@@ -67,7 +66,7 @@
       "class": "view",
       "starts": "if SurroundUITestContract.isEnabled { VStack(spacing",
       "parts": 2,
-      "digest": "427ccee3f67c",
+      "digest": "00b9e8e6df91",
       "purpose": "Offline UI tests: a placeholder in place of the web view."
     },
     {
@@ -140,16 +139,8 @@
       "where": "AppReviewScene.body",
       "class": "modifier",
       "starts": ".overlay(alignment: .bottomLeading)",
-      "digest": "a150fae88dfd",
+      "digest": "97cea916968e",
       "purpose": "UI tests: element with the App review context, behind --surround-app-review-presentation."
-    },
-    {
-      "file": "Surround/Views/DemoGameView.swift",
-      "where": "DemoGameContent.board",
-      "class": "modifier",
-      "starts": ".overlay { if SurroundUITestContract.isEnabled {",
-      "digest": "3e23cee13ae0",
-      "purpose": "UI tests: an accessibility element for the demo game's board canvas, with the position as its value."
     },
     {
       "file": "Surround/Views/GameDetail/AppStoreScreenshotAvatar.swift",
@@ -242,9 +233,9 @@
       "file": "Surround/Views/GameDetail/SingleGameView.swift",
       "where": "SingleGameView.boardView",
       "class": "view",
-      "starts": "if SurroundUITestContract.isEnabled { Color.clear",
-      "digest": "83769eb6edde",
-      "purpose": "UI tests: an accessibility element for the board's canvas, with the position as its value."
+      "starts": "if NoticesProbeBoardMarker.logs { NoticesProbeBoardMarker()",
+      "digest": "aa5dc64e5f13",
+      "purpose": "With --surround-activity-hidden-log only, log the board frame in window coordinates as the Activity bar changes."
     },
     {
       "file": "Surround/Views/GameDetail/SingleGameView.swift",
@@ -260,7 +251,7 @@
       "where": "SingleGameView.gameContent",
       "class": "modifier",
       "starts": ".overlay(alignment: .topLeading)",
-      "digest": "f807266dd605",
+      "digest": "fb0b7eb320f2",
       "purpose": "UI tests: hidden elements with the layout geometry, the chat panel's sizes and the clock model."
     },
     {

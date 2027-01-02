@@ -24,6 +24,7 @@ struct FinishedGameSummary: Decodable, Equatable {
     let rengoBlackTeamIDs: [Int]?
     let rengoWhiteTeamIDs: [Int]?
     let ranked: Bool?
+    let speed: TimeControlSpeed?
 
     init(
         gameID: Int, blackPlayerID: Int, whitePlayerID: Int, width: Int, height: Int,
@@ -31,7 +32,8 @@ struct FinishedGameSummary: Decodable, Equatable {
         annulled: Bool? = nil, name: String? = nil, ended: Date? = nil,
         handicap: Int? = nil, komi: Double? = nil, rules: OGSRule? = nil,
         rengo: Bool? = nil, rengoBlackTeamIDs: [Int]? = nil,
-        rengoWhiteTeamIDs: [Int]? = nil, ranked: Bool? = nil
+        rengoWhiteTeamIDs: [Int]? = nil, ranked: Bool? = nil,
+        speed: TimeControlSpeed? = nil
     ) {
         self.gameID = gameID
         self.blackPlayerID = blackPlayerID
@@ -51,11 +53,13 @@ struct FinishedGameSummary: Decodable, Equatable {
         self.rengoBlackTeamIDs = rengoBlackTeamIDs
         self.rengoWhiteTeamIDs = rengoWhiteTeamIDs
         self.ranked = ranked
+        self.speed = speed
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, players, width, height, outcome, blackLost, whiteLost, annulled
         case name, ended, handicap, komi, rules, rengo, rengoBlackTeam, rengoWhiteTeam, ranked
+        case timeControlParameters, timePerMove
     }
 
     private enum PlayerKeys: String, CodingKey {
@@ -101,6 +105,25 @@ struct FinishedGameSummary: Decodable, Equatable {
         rengoBlackTeamIDs = Self.validTeam(try? container.decodeIfPresent([Int].self, forKey: .rengoBlackTeam))
         rengoWhiteTeamIDs = Self.validTeam(try? container.decodeIfPresent([Int].self, forKey: .rengoWhiteTeam))
         ranked = try? container.decodeIfPresent(Bool.self, forKey: .ranked)
+        speed = Self.listingSpeed(in: container)
+    }
+
+    /// The history endpoint serializes the clock as JSON text. Also accept
+    /// a clock object. Preserve an explicit Rapid label before falling back
+    /// to the web history table's legacy time-per-move boundaries.
+    private static func listingSpeed(in container: KeyedDecodingContainer<CodingKeys>) -> TimeControlSpeed? {
+        struct Clock: Decodable { let speed: TimeControlSpeed }
+        if let clock = try? container.decode(Clock.self, forKey: .timeControlParameters) {
+            return clock.speed
+        }
+        if let text = try? container.decode(String.self, forKey: .timeControlParameters),
+           let clock = try? JSONDecoder().decode(Clock.self, from: Data(text.utf8)) {
+            return clock.speed
+        }
+        guard let seconds = try? container.decode(Double.self, forKey: .timePerMove),
+              seconds >= 0, seconds.isFinite else { return nil }
+        if seconds == 0 || seconds >= 3600 { return .correspondence }
+        return seconds >= 10 ? .live : .blitz
     }
 
     var winnerColor: StoneColor? {

@@ -942,6 +942,28 @@ struct StoneMarkerGeometry {
     var casingWidth: CGFloat { min(0.6, max(0.25, cellSize * 0.02)) }
     var scoreLineWidth: CGFloat { min(1.25, max(0.5, cellSize * 0.035)) }
 
+    struct CoordinateBrackets {
+        let lineWidth: CGFloat
+        let casingWidth: CGFloat
+        let side: CGFloat
+        let arm: CGFloat
+    }
+
+    /// Brackets can straddle pixels even on an integer-sized grid. Aim
+    /// for two pixels of ink and one of casing, leaving room for a mark
+    /// inside the corners on small diagrams and non-Retina displays.
+    func coordinateBrackets(displayScale: CGFloat) -> CoordinateBrackets {
+        let pixel = 1 / displayScale
+        let line = max(actionLineWidth, min(2 * pixel, cellSize / 4))
+        // Let the casing fill the remaining quarter-cell allowance.
+        // Keep the existing minimum line weights on the smallest boards.
+        let edge = max(casingWidth, min(pixel, (cellSize / 4 - line) / 2))
+        let gap = min(pixel, cellSize / 16)
+        let side = max(pixel, cellSize - line - 2 * edge - gap)
+        let arm = min(side * 0.23, max(0, (side - line - pixel) / 2))
+        return CoordinateBrackets(lineWidth: line, casingWidth: edge, side: side, arm: arm)
+    }
+
     // Axis-aligned plus signs straddle pixel boundaries. Keep a solid core
     // and a distinct casing even on the smallest 2× thumbnails.
     func restoreLineWidth(displayScale: CGFloat) -> CGFloat {
@@ -1640,7 +1662,10 @@ struct BoardAppearance: Equatable {
             highlight: .white,
             shade: Color(red: 0.8, green: 0.8, blue: 0.8),
             flat: .white,
-            outline: .gray,
+            // The stone and wood are constant across appearances. System
+            // gray in Mac Dark falls below 3:1 against both. This edge
+            // clears 3:1 on wood and 6:1 on the stone in either appearance.
+            outline: Color(white: 0.38),
             // Dark enough to read on white stones at thumbnail sizes too.
             lastMove: Color(white: 0.3),
             label: .black

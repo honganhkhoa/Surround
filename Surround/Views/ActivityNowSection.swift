@@ -4,8 +4,8 @@
 //
 //  The sidebar's Now section: what needs the user now, below the sidebar's
 //  tab rows. "Now", the rows the window's bar state lists, two or one in a
-//  short window, and All activity with what else waits, at the third row
-//  density (`ActivityNowRowMetrics`). During an outage the window's status
+//  short window, and All activity with what else waits. The Mac uses plain
+//  rows and iPad the third row density. During an outage the window's status
 //  takes its first row, with Retry once OGS can't be reached, on every
 //  screen but a game, which says its status itself; signed out, or with
 //  nothing waiting, the section is that row alone. It draws nothing when
@@ -28,6 +28,14 @@ import SwiftUI
 import UIKit
 
 private typealias ID = SurroundUITestContract.AccessibilityID
+
+/// The Mac uses the sidebar's type and spacing, with the same rows,
+/// separate actions and 44 pt hit areas as on iPad.
+#if targetEnvironment(macCatalyst)
+private let plainNowRows = true
+#else
+private let plainNowRows = false
+#endif
 
 struct ActivityNowSection: View {
     @ObservedObject var bar: ActivityBarState
@@ -75,13 +83,13 @@ private struct ActivityNowSectionBody: View {
                 isOffline: ActivityBarHosting.isOffline(bar), counted: section.counted, openers: openers,
                 open: open
             )
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: plainNowRows ? 0 : 2) {
                 Text(verbatim: ActivityBarAccessibility.nowHeader)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .font(plainNowRows ? .caption.weight(.semibold) : .headline)
+                    .systemSecondaryText()
                     .lineLimit(1)
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
+                    .padding(.horizontal, plainNowRows ? 10 : 12)
+                    .frame(height: plainNowRows ? 20 : 40)
                     .accessibilityAddTraits(.isHeader)
                 if let statusRow = section.statusRow {
                     ActivityNowStatusRow(row: statusRow, context: context)
@@ -94,7 +102,7 @@ private struct ActivityNowSectionBody: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 10)
+            .padding(.top, plainNowRows ? 6 : 10)
             .overlay(alignment: .top) {
                 Rectangle()
                     .fill(Color(uiColor: .separator))
@@ -102,7 +110,7 @@ private struct ActivityNowSectionBody: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
+            .padding(.bottom, plainNowRows ? 4 : 10)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(ID.activityNow)
         }
@@ -117,21 +125,22 @@ private struct ActivityNowSectionBody: View {
         return Button { open(.top, from: opener) } label: {
             HStack(spacing: 6) {
                 Text(verbatim: ActivityBarAccessibility.allActivityTitle)
-                    .font(.subheadline.weight(.semibold))
+                    .font(plainNowRows ? .body : .subheadline.weight(.semibold))
                     .foregroundStyle(ActivityBarStyle.accent)
                     .lineLimit(1)
+                if plainNowRows { Spacer(minLength: 4) }
                 if section.plusN > 0 {
                     Text(verbatim: ActivityBarMetrics.countText(section.plusN))
                         .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .systemSecondaryText()
                         .fixedSize()
                 }
-                Spacer(minLength: 4)
+                if !plainNowRows { Spacer(minLength: 4) }
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .systemSecondaryText()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, plainNowRows ? 10 : 12)
             .frame(minHeight: ActivityBarMetrics.targetSize)
             .contentShape(Rectangle())
         }
@@ -221,7 +230,7 @@ private struct ActivityNowContext {
 /// One row: a lead's kind, or the chrome's result on its item.
 private struct ActivityNowRow: View {
     let entry: ActivityNowEntry
-    /// The first row, which is tinted.
+    /// The first row, marked by a filled dot on the Mac and tinted on iPad.
     let isLead: Bool
     let context: ActivityNowContext
 
@@ -255,6 +264,7 @@ private struct ActivityNowRow: View {
 /// A live game, on your move or theirs, or one that started elsewhere, with
 /// Open game. Observing the game redraws its clock each second.
 private struct ActivityNowGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     /// The game's item (`ActivityModel.Item.id`).
     let itemID: String
@@ -274,14 +284,16 @@ private struct ActivityNowGameRow: View {
         ActivityNowRowFace(model: model, isLead: isLead, context: context)
             .environment(\.surroundTheme, SurroundTheme.current(storedID: gameThemeID,
                                                                 appliesToWholeApp: themeAppliesToWholeApp))
+            .modifier(ActivityGameMenu(game: game, open: open))
+    }
+
+    private var open: () -> Void {
+        { [nav, game] in nav.goToActiveGame(game: game) }
     }
 
     private var model: ActivityNowRowModel {
         let facts = HomeGameFacts(game: game, user: ogs.user)
         let name = facts.opponent?.username ?? ""
-        let nav = nav
-        let game = game
-        let open = { nav.goToActiveGame(game: game) }
         if isStarted {
             let details = [name, ActivityRowContents.board(width: game.width, height: game.height),
                            game.gameData?.timeControl.system.shortDescription ?? ""].filter { !$0.isEmpty }
@@ -302,7 +314,8 @@ private struct ActivityNowGameRow: View {
         let clockState = facts.clock(color)
         let timeLeft = facts.chipTimeLeft(color)
         let isSuddenDeath = isYourMove && clockState.running && clockState.suddenDeath
-        let rank = ActivityRowContents.rank(facts.opponent)
+        let content = ActivityRowContents.liveGame(facts, hidesRank: hidesRank)
+        let rank = content.rank
         let clock = ActivityBarClockFace(
             time: timeLeft.map(GameControlClock.init(timeLeft:)), color: color,
             mark: isSuddenDeath ? ActivityBarMarks.suddenDeath : nil,
@@ -312,7 +325,7 @@ private struct ActivityNowGameRow: View {
         )
         return ActivityNowRowModel(
             itemID: itemID, tile: .user(facts.opponent), lineOne: name, rank: rank,
-            lineTwo: ActivityRowContents.liveGame(facts).detail, clock: clock,
+            lineTwo: ActivityNowRowModel.gameDetails(content.details), clock: clock,
             accessibility: .liveGame(opponent: name, rank: rank, isYourMove: isYourMove, isSuddenDeath: isSuddenDeath,
                                      state: ActivityRowContents.pauseState(of: game), timeLeft: timeLeft,
                                      ticks: clockState.chipTimeTicks),
@@ -324,20 +337,21 @@ private struct ActivityNowGameRow: View {
 /// A live challenge sent to you: View opens its full card in Activity, and
 /// the rest of the row opens Activity.
 private struct ActivityNowChallengeRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let challenge: OGSDirectChallenge
     let model: ActivityModel.Challenge
     let isLead: Bool
     let context: ActivityNowContext
 
     var body: some View {
-        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive)
+        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive, hidesRank: hidesRank)
         let itemID = ActivityModel.Item.challenge(model).id
         let name = content.title
         let context = context
         ActivityNowRowFace(
             model: ActivityNowRowModel(
                 itemID: itemID, tile: .user(challenge.challenger), lineOne: name, rank: content.rank,
-                lineTwo: ([ActivityBarWords.challenge] + content.details).joined(separator: " · "),
+                lineTwo: ActivityNowRowModel.gameDetails([ActivityBarWords.challenge] + content.details),
                 accessibility: .challenge(challenger: name, rank: content.rank, details: content.details),
                 largeContent: name, tap: { context.open(.top, itemID) },
                 action: ActivityNowActionModel(
@@ -403,8 +417,11 @@ private struct ActivityNowWaitingFace: View {
         var isSearch = false
         switch target {
         case .search:
-            lineOne = ActivityBarWords.searching
-            lineTwo = [content.title] + content.details
+            // Alongside Withdraw, the sidebar has room for the match
+            // type, speed and board size. Activity and VoiceOver retain
+            // the full status and the elapsed time.
+            lineOne = plainNowRows ? content.title : ActivityBarWords.searching
+            lineTwo = plainNowRows ? steady : [content.title] + content.details
             subject = .search
             isSearch = true
         case .openChallenge:
@@ -435,7 +452,7 @@ private struct ActivityNowWaitingFace: View {
             action: withdrawsInPlace ? ActivityNowActionModel(
                 action: .withdraw, label: ActivityBarWords.action(.withdraw),
                 accessibilityLabel: ActivityBarAccessibility.withdraw(title: content.title, details: steady),
-                isEnabled: !context.isOffline,
+                isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                 tap: {
                     switch target {
                     case .search(let entry):
@@ -523,6 +540,7 @@ private struct ActivityNowResultRow: View {
     let result: ActivityBarResult
     let isLead: Bool
     let context: ActivityNowContext
+    @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
 
     var body: some View {
@@ -542,9 +560,13 @@ private struct ActivityNowResultRow: View {
                 accessibility: accessibility, largeContent: accessibility.label, tap: nil,
                 action: result.state == .failed ? ActivityNowActionModel(
                     action: .retry, label: ActivityBarWords.action(.retry),
-                    accessibilityLabel: ActivityBarWords.action(.retry), isEnabled: !context.isOffline,
+                    accessibilityLabel: ActivityBarWords.action(.retry),
+                    isOffline: context.isOffline, isPending: ogs.hasPendingChallengeAction(forActivity: itemID),
                     tap: { results.retry(itemID: itemID, session: results.chromeSession) }
-                ) : nil
+                ) : nil,
+                // A localized failure may not fit even beside Retry's
+                // symbol. The Mac can give it the same lines as an outage.
+                isStatus: plainNowRows && result.state == .failed
             ),
             isLead: isLead, context: context
         )
@@ -578,32 +600,50 @@ private struct ActivityNowRowModel {
     var identifier: String?
     /// The status row, whose words read whole.
     var isStatus = false
+
+    /// On Mac the second line stops at the board size. Activity keeps the full details.
+    static func gameDetails(_ parts: [String]) -> String {
+        parts.prefix(plainNowRows ? 2 : parts.count).joined(separator: " · ")
+    }
 }
 
 private struct ActivityNowActionModel {
     var action: ActivityBarAction
     var label: String
     var accessibilityLabel: String
-    var isEnabled = true
+    var isOffline = false
+    var isPending = false
+    var isEnabled: Bool { !isOffline && !isPending }
     /// The action's identifier, where it isn't its row's: the status row's
     /// Retry.
     var identifier: String?
     var tap: () -> Void
 }
 
-/// A 60 pt row: the tile, the name with its rank and line two, then one
+/// A row: the marker, the name with its rank and line two, then one
 /// trailing part, a live game's clock or the row's action. Line one keeps
 /// its floor (`ActivityNowRowMetrics.floor(of:)`): where it wouldn't, the
 /// hourglass drops, then the tile, then the rank, and last the action is
 /// drawn as its symbol; the clock and the action never drop. The status
 /// row's words read whole, on as many lines as `statusLayout` gives them.
-/// The lead's row is tinted.
+/// The iPad keeps the 60 pt row with its tile and tinted lead. On the Mac
+/// the marker, action and text take no more width than the measured iPad
+/// parts, so the same drop order and status-line checks still apply.
 private struct ActivityNowRowFace: View {
     let model: ActivityNowRowModel
     let isLead: Bool
     let context: ActivityNowContext
 
     private var metrics: ActivityNowRowMetrics { context.metrics }
+
+    private var titleFont: UIFont {
+        plainNowRows ? .systemFont(ofSize: metrics.lineOneFont.pointSize * 13 / 15, weight: .medium)
+            : metrics.lineOneFont
+    }
+
+    private var detailFont: UIFont {
+        plainNowRows ? metrics.detailFont.withSize(metrics.detailFont.pointSize * 11 / 13) : metrics.detailFont
+    }
 
     /// The opener name of a row's action, apart from the row's own.
     static func actionOpener(_ itemID: String) -> String { "\(itemID).action" }
@@ -614,13 +654,20 @@ private struct ActivityNowRowFace: View {
         let face = Face(drawsSymbol: status?.actionAsSymbol ?? metrics.actionDrawsSymbol(parts, text: text),
                         lines: status?.lines ?? 1, text: text)
         ViewThatFits(in: .horizontal) {
+            #if !targetEnvironment(macCatalyst)
             row(face, showsHourglass: true, showsTile: true, showsRank: true)
+            #endif
             row(face, showsHourglass: false, showsTile: true, showsRank: true)
             row(face, showsHourglass: false, showsTile: false, showsRank: true)
             if model.rank?.isEmpty == false {
                 row(face, showsHourglass: false, showsTile: false, showsRank: false)
             }
         }
+        #if targetEnvironment(macCatalyst)
+        // Let tall scripts and a wrapped outage message grow the row.
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #else
         .frame(height: status?.height ?? ActivityNowRowMetrics.height)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
@@ -630,6 +677,7 @@ private struct ActivityNowRowFace: View {
                     .accessibilityHidden(true)
             }
         }
+        #endif
     }
 
     /// What every variant of the row draws alike: the action as words or
@@ -675,7 +723,7 @@ private struct ActivityNowRowFace: View {
     private func lead(_ face: Face, showsHourglass: Bool, showsTile: Bool, showsRank: Bool) -> some View {
         let accessibility = model.accessibility
         let floor = lineOneFloor(face, showsRank: showsRank)
-        let row = HStack(spacing: metrics.spacing.between) {
+        let row = HStack(spacing: plainNowRows ? 8 : metrics.spacing.between) {
             if showsTile {
                 tile
             }
@@ -686,11 +734,21 @@ private struct ActivityNowRowFace: View {
             lines(showsRank: showsRank, lineOneLines: face.lines)
                 .frame(minWidth: 0, idealWidth: floor, maxWidth: .infinity, alignment: .leading)
             if let clock = model.clock {
-                ActivityBarClockChip(clock: clock, sizes: metrics.clockChip, showsHourglass: showsHourglass)
-                    .fixedSize()
+                if plainNowRows, let time = clock.time, !clock.warns {
+                    Text(verbatim: time.text)
+                        .font(Font(metrics.clockFont.withSize(titleFont.pointSize) as CTFont))
+                        .foregroundStyle(clock.glows ? ActivityBarStyle.accent : Color.primary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                } else {
+                    // Keep the warning ring and sudden-death mark, or the
+                    // hourglass alone for a game without a countdown.
+                    ActivityBarClockChip(clock: clock, sizes: metrics.clockChip, showsHourglass: showsHourglass)
+                        .fixedSize()
+                }
             }
         }
-        .frame(maxHeight: .infinity)
+        .frame(minHeight: plainNowRows ? ActivityBarMetrics.targetSize : nil, maxHeight: .infinity)
         .contentShape(Rectangle())
         Group {
             if let tap = model.tap {
@@ -726,6 +784,21 @@ private struct ActivityNowRowFace: View {
     }
 
     private var tile: some View {
+        #if targetEnvironment(macCatalyst)
+        Group {
+            if case let .glyph(name, tint, _) = model.tile {
+                Image(systemName: name)
+                    .font(.caption)
+                    .foregroundStyle(tint)
+            } else if isLead {
+                Circle().fill(ActivityBarStyle.accent).frame(width: 8, height: 8)
+            } else {
+                Circle().strokeBorder(.secondary, lineWidth: 1.5).frame(width: 8, height: 8)
+            }
+        }
+        .frame(width: 8)
+        .accessibilityHidden(true)
+        #else
         Group {
             switch model.tile {
             case .user(let user):
@@ -744,28 +817,29 @@ private struct ActivityNowRowFace: View {
         }
         .frame(width: ActivityNowRowMetrics.tileSize, height: ActivityNowRowMetrics.tileSize)
         .accessibilityHidden(true)
+        #endif
     }
 
     private func lines(showsRank: Bool, lineOneLines: Int) -> some View {
         VStack(alignment: .leading, spacing: ActivityBarMetrics.lineGap) {
             HStack(alignment: .firstTextBaseline, spacing: ActivityBarMetrics.rankGap) {
                 Text(verbatim: model.lineOne)
-                    .font(Font(metrics.lineOneFont as CTFont))
+                    .font(Font(titleFont as CTFont))
                     .foregroundStyle(.primary)
                     .lineLimit(lineOneLines)
                     .truncationMode(.tail)
                 if showsRank, let rank = model.rank, !rank.isEmpty {
                     Text(verbatim: rank)
-                        .font(Font(metrics.detailFont as CTFont))
-                        .foregroundStyle(.secondary)
+                        .font(Font(detailFont as CTFont))
+                        .systemSecondaryText()
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
             if !model.lineTwo.isEmpty {
                 Text(verbatim: model.lineTwo)
-                    .font(Font(metrics.detailFont as CTFont).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(Font(detailFont as CTFont).monospacedDigit())
+                    .systemSecondaryText()
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -773,29 +847,41 @@ private struct ActivityNowRowFace: View {
         .accessibilityHidden(true)
     }
 
-    /// View, Open game and Retry as indigo-tinted pills; Withdraw as accent
-    /// text; each in a 44 pt target, in the bar's own tint. Where the words
-    /// would leave line one short of its floor, the action's symbol in a pill
+    /// Compact neutral buttons on Mac. On iPad, View, Open game and Retry
+    /// as indigo-tinted pills and Withdraw as accent text. Where the words
+    /// would leave line one short of its floor, the action's symbol shows
     /// instead, with the words as its tooltip on the Mac and its Large
     /// Content Viewer; VoiceOver reads the same label either way.
     private func actionButton(_ action: ActivityNowActionModel, face: Face) -> some View {
         let drawsSymbol = face.drawsSymbol
-        let isPill = drawsSymbol || action.action != .withdraw
+        #if targetEnvironment(macCatalyst)
+        let font = metrics.actionFont.withSize(metrics.actionFont.pointSize * 12 / 14)
+        #else
+        let font = metrics.actionFont
         let width = drawsSymbol ? metrics.symbolActionWidth(action.action)
             : metrics.width(of: .action(action.action), face.text)
+        let isPill = drawsSymbol || action.action != .withdraw
+        #endif
         let opener = Self.actionOpener(model.itemID)
         return Button(action: action.tap) {
             Group {
                 if drawsSymbol {
                     Image(systemName: ActivityNowRowMetrics.symbolName(action.action))
-                        .font(.system(size: metrics.actionFont.pointSize, weight: .semibold))
+                        .font(.system(size: font.pointSize, weight: .semibold))
                 } else {
                     Text(verbatim: action.label)
-                        .font(Font(metrics.actionFont as CTFont))
+                        .font(Font(font as CTFont))
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .frame(minWidth: ActivityBarMetrics.targetSize, minHeight: 23)
+            .background(.fill.secondary, in: RoundedRectangle(cornerRadius: 6))
+            .opacity(action.isEnabled ? 1 : 0.5)
+            #else
             .foregroundStyle(ActivityBarStyle.accent)
             .frame(width: width, height: isPill ? ActivityNowRowMetrics.pillHeight : ActivityBarMetrics.targetSize)
             .background {
@@ -803,16 +889,21 @@ private struct ActivityNowRowFace: View {
                     Capsule().fill(MessagesStyle.accent.opacity(0.12))
                 }
             }
+            #endif
             .frame(height: ActivityBarMetrics.targetSize)
             .contentShape(Rectangle())
         }
         .buttonStyle(ActivityBarPressStyle())
+        #if targetEnvironment(macCatalyst)
+        .fixedSize()
+        #else
         .frame(width: width)
+        #endif
         .disabled(!action.isEnabled)
         .focusable()
         .modifier(ActivityNowSymbolTooltip(words: drawsSymbol ? action.label : nil))
         .accessibilityLabel(Text(verbatim: action.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: action.isEnabled ? "" : ActivityBarWords.reconnecting))
+        .accessibilityValue(Text(verbatim: action.isOffline ? ActivityBarWords.reconnecting : ""))
         .accessibilityShowsLargeContentViewer {
             Text(verbatim: action.label)
         }
@@ -851,6 +942,80 @@ extension ActivityNowRowMetrics {
 // MARK: - The Mac
 
 #if targetEnvironment(macCatalyst)
+/// Keep the system sidebar, including its disclosure controls, unread
+/// badges and keyboard navigation. Only the destination rows change.
+@MainActor
+private final class MacSidebarAppearance: NSObject, UITabBarController.Sidebar.Delegate {
+    // SwiftUI owns the tab bar. Preserve its sidebar callbacks, including
+    // updates for selection, accessibility identifiers and badges.
+    private weak var original: UITabBarController.Sidebar.Delegate?
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    func install(on controller: UITabBarController) {
+        let sidebar = controller.sidebar
+        guard sidebar.delegate !== self else { return }
+        original = sidebar.delegate
+        sidebar.delegate = self
+        refreshSelection(in: controller)
+    }
+
+    func refreshSelection(in controller: UITabBarController) {
+        let sidebar = controller.sidebar
+        for tab in controller.tabs {
+            if let group = tab as? UITabGroup {
+                for child in group.children { sidebar.reconfigureItem(for: child) }
+            } else {
+                sidebar.reconfigureItem(for: tab)
+            }
+        }
+    }
+
+    func tabBarController(_ controller: UITabBarController, sidebar: UITabBarController.Sidebar,
+                          itemFor request: UITabSidebarItem.Request) -> UITabSidebarItem {
+        let item = original?.tabBarController?(controller, sidebar: sidebar, itemFor: request)
+            ?? UITabSidebarItem(request: request)
+        style(item, in: controller)
+        return item
+    }
+
+    func tabBarController(_ controller: UITabBarController, sidebar: UITabBarController.Sidebar,
+                          update item: UITabSidebarItem) {
+        original?.tabBarController?(controller, sidebar: sidebar, update: item)
+        style(item, in: controller)
+    }
+
+    private func style(_ item: UITabSidebarItem, in controller: UITabBarController) {
+        guard case .tab(let tab) = item.content, !(tab is UITabGroup) else { return }
+        var row = item.defaultContentConfiguration()
+        row.textProperties.font = .systemFont(ofSize: 13)
+        row.textProperties.color = .label
+        row.textProperties.colorTransformer = nil
+        row.imageProperties.preferredSymbolConfiguration = .init(pointSize: 14, weight: .regular)
+        row.imageProperties.reservedLayoutSize = CGSize(width: 18, height: 18)
+        row.imageProperties.tintColor = controller.view.tintColor
+        row.imageProperties.tintColorTransformer = nil
+        row.imageToTextPadding = 7
+        row.directionalLayoutMargins = .init(top: 5, leading: 9, bottom: 5, trailing: 9)
+        item.contentConfiguration = row
+
+        // Catalyst can reuse the last selection fill in its default
+        // configuration when a tab's badge changes. Set the background
+        // in every state, including the one a tab returns to on deselection.
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = controller.selectedTab === tab ? .tertiarySystemFill
+            : item.configurationState.isHighlighted ? .quaternarySystemFill : .clear
+        background.cornerRadius = 6
+        item.backgroundConfiguration = background
+    }
+}
+
 /// The Mac's Now section, in UIKit's sidebar bottom bar on the TabView's own
 /// UITabBarController, as the iPad's container hosts its own: SwiftUI's
 /// bottom bar never changes its height after its first layout, so rows that
@@ -863,6 +1028,7 @@ extension ActivityNowRowMetrics {
 /// controller; never from layout or a timer. MainView places it behind its
 /// TabView, and it connects the window's Activity command to the section.
 struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
+    @Environment(\.catalystGameWindow) private var gameWindow
     let nav: NavigationService
     let isLoggedIn: Bool
     let menuTarget: ActivityMenuTarget
@@ -890,7 +1056,11 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
     final class Coordinator {
         private let host = UIHostingController(rootView: AnyView(EmptyView()))
         private let openers = ActivityNowOpeners()
+        private let sidebarAppearance = MacSidebarAppearance()
+        private weak var tabs: UITabBarController?
+        private var selectedRoot: RootView?
         weak var anchor: AnchorController?
+        private weak var gameWindow: CatalystGameWindow?
         private var isLoggedIn: Bool?
         private var isInstalled = false
 
@@ -900,8 +1070,20 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
         }
 
         func update(_ parent: ActivityMacNowSectionHost) {
+            gameWindow = parent.gameWindow
+            // TabView updates selection after this representable, and
+            // Catalyst doesn't always reconfigure either affected row.
+            if selectedRoot != parent.nav.rootView {
+                selectedRoot = parent.nav.rootView
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let tabs, tabs.sidebar.delegate === sidebarAppearance else { return }
+                    sidebarAppearance.refreshSelection(in: tabs)
+                }
+            }
             host.rootView = parent.content(openers)
-            parent.menuTarget.connect(nav: parent.nav, openers: openers) { [weak self] in self?.anchor?.view.window }
+            parent.menuTarget.connect(nav: parent.nav, openers: openers, gameWindow: gameWindow) { [weak self] in
+                self?.anchor?.view.window
+            }
             let signInChanged = isLoggedIn.map { $0 != parent.isLoggedIn } ?? false
             isLoggedIn = parent.isLoggedIn
             if signInChanged {
@@ -937,6 +1119,9 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
                 return
             }
             isInstalled = true
+            self.tabs = tabs
+            gameWindow?.attach(to: tabs)
+            sidebarAppearance.install(on: tabs)
             guard tabs.sidebar.bottomBarView !== host.view else {
                 log("kept", reason: reason)
                 return
@@ -1014,17 +1199,22 @@ struct ActivityMacNowSectionHost: UIViewControllerRepresentable {
 final class ActivityMenuTarget {
     private weak var nav: NavigationService?
     private weak var openers: ActivityNowOpeners?
+    private weak var gameWindow: CatalystGameWindow?
     private var window: () -> UIWindow? = { nil }
 
-    func connect(nav: NavigationService, openers: ActivityNowOpeners, window: @escaping () -> UIWindow?) {
+    func connect(nav: NavigationService, openers: ActivityNowOpeners, gameWindow: CatalystGameWindow?,
+                 window: @escaping () -> UIWindow?) {
         self.nav = nav
         self.openers = openers
+        self.gameWindow = gameWindow
         self.window = window
     }
 
     func open() {
-        guard let nav else { return }
-        let allActivity = openers?.frames[ActivityNowOpeners.allActivity]
+        guard let nav, nav.canToggleMacActivity else { return }
+        // A hidden sidebar can keep the last measured row frame. Resolve
+        // visibility at command time, including a manual sidebar toggle.
+        let allActivity = gameWindow?.isSidebarVisible == true ? openers?.frames[ActivityNowOpeners.allActivity] : nil
         if allActivity != nil {
             openers?.opened = ActivityNowOpeners.allActivity
             openers?.openedSource = .menuCommand

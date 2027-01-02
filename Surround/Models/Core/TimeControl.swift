@@ -66,6 +66,63 @@ func durationString(seconds: Int, longFormat: Bool = false) -> String {
     return  String(localized: "\(weeksString) \(daysString) \(hoursString) \(minutesString) \(secondsString)", comment: "Duration string [weeks days hours minutes seconds]").trimmingCharacters(in: .whitespaces)
 }
 
+/// A saved challenge or rematch can use a duration between the local
+/// presets. Keep that value until the person steps in either direction.
+struct GameDurationSteps {
+    let range: ClosedRange<Int>
+    let canBeZero: Bool
+
+    var bounds: ClosedRange<Int> {
+        canBeZero ? 0...range.upperBound : range
+    }
+
+    func adjust(_ current: Int, toward requested: Int) -> Int {
+        if requested > current {
+            return Self.presets.first { $0 > current && range.contains($0) } ?? current
+        }
+        if requested < current {
+            return Self.presets.last { $0 < current && range.contains($0) }
+                // A custom Fischer cap can stop at a saved initial time
+                // between presets, such as 37 seconds.
+                ?? (canBeZero ? 0 : min(current, range.lowerBound))
+        }
+        return current
+    }
+
+    private static let presets = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+        15, 20, 25, 30, 35, 40, 45, 50, 55, 60,
+        70, 80, 90,
+        105, 120,
+        150, 180, 210, 240, 270, 300,
+        360, 420, 480, 540, 600, 720,
+        900, 1200, 1500, 1800, 2100, 2400, 2700, 3000, 3300, 3600,
+        4200, 4800, 5400, 6000, 6600, 7200,
+        8100, 9000, 9900, 10800,
+        12600, 14400,
+        16200, 18000, 19800, 21600,
+        25200, 28800, 36000, 43200,
+        57600, 72000,
+        86400,
+        86400 + 43200,
+        86400 * 2,
+        86400 * 3,
+        86400 * 4,
+        86400 * 5,
+        86400 * 6,
+        86400 * 7,
+        86400 * 8,
+        86400 * 9,
+        86400 * 10,
+        86400 * 11,
+        86400 * 12,
+        86400 * 13,
+        86400 * 14,
+        86400 * 21,
+        86400 * 28
+    ]
+}
+
 enum TimeControlSystem: Hashable {
     case Fischer(initialTime: Int, timeIncrement: Int, maxTime: Int)
     case ByoYomi(mainTime: Int, periods: Int, periodTime: Int)
@@ -162,6 +219,13 @@ enum TimeControlSystem: Hashable {
     var supportsClock: Bool {
         if case .Unknown = self { return false }
         return true
+    }
+
+    /// The OGS editor keeps the Fischer cap at least as large as both
+    /// the starting clock and the amount added after a move.
+    var minimumFischerMaxTime: Int? {
+        guard case .Fischer(let initialTime, let timeIncrement, _) = self else { return nil }
+        return max(initialTime, timeIncrement)
     }
 
     var averageSecondsPerMove: Double? {
@@ -307,6 +371,28 @@ struct TimeControl: Codable, Equatable, Hashable {
             self.pauseOnWeekends = pauseOnWeekends
         }
         
+        /// Goban clocks name the system once. Older responses may have only
+        /// time_control, or carry both fields with different values.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            system = try container.decodeIfPresent(String.self, forKey: .system)
+            guard let name = try container.decodeIfPresent(String.self, forKey: .timeControl) ?? system else {
+                throw DecodingError.dataCorruptedError(forKey: .system, in: container, debugDescription: "Missing clock system")
+            }
+            timeControl = name
+            initialTime = try container.decodeIfPresent(Int.self, forKey: .initialTime)
+            timeIncrement = try container.decodeIfPresent(Int.self, forKey: .timeIncrement)
+            maxTime = try container.decodeIfPresent(Int.self, forKey: .maxTime)
+            mainTime = try container.decodeIfPresent(Int.self, forKey: .mainTime)
+            periods = try container.decodeIfPresent(Int.self, forKey: .periods)
+            periodTime = try container.decodeIfPresent(Int.self, forKey: .periodTime)
+            perMove = try container.decodeIfPresent(Int.self, forKey: .perMove)
+            stonesPerPeriod = try container.decodeIfPresent(Int.self, forKey: .stonesPerPeriod)
+            totalTime = try container.decodeIfPresent(Int.self, forKey: .totalTime)
+            speed = try container.decodeIfPresent(String.self, forKey: .speed)
+            pauseOnWeekends = try container.decodeIfPresent(Bool.self, forKey: .pauseOnWeekends)
+        }
+
         var timeControl: String
         var system: String?
         var initialTime: Int?
@@ -320,7 +406,7 @@ struct TimeControl: Codable, Equatable, Hashable {
         var totalTime: Int?
         /// Raw OGS wire value. Keep the transport representation separate from
         /// the app's supported speed classifications so future values remain
-        /// decodable without requiring a hand-written codec for every field.
+        /// decodable without coercing them to a known speed.
         var speed: String?
         var pauseOnWeekends: Bool?
 

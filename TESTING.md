@@ -240,7 +240,11 @@ On iPadOS 26 and later, `SurroundJourneyUITestCase.launchApp` restores a full-si
 
 The five initial Messages history tests pass `restoreIPadWindow: false`. They measure the opening layout at the actual window width before any gesture can change it.
 
-The shared iPadOS and Mac Catalyst journeys cover top-level sidebar navigation including the own Profile entry, an empty Messages inbox, signed-out navigation without Messages, opening the bundled fixture game, switching active games through the toolbar popover, and entering and leaving Zen mode. Game Detail uses native Analyze and Chat toolbar toggles. Chat and Analyze are mutually exclusive in every layout. Switching or closing a panel retains its draft, selected analysis position and tools; resizing never restores a second panel. Regular landscape keeps a fixed side column for the clock and the selected panel, while portrait panels open above the board. iPad games hide the app tab bar, and the native sidebar overlays the unchanged content. On iPad, the in-game control, in Active games' place, uses the top toolbar before Analyze and Chat, and Mac Catalyst keeps it in the same place. iPhone portrait and narrow iPad windows place it in the bottom bar, and the shared navigation container adapts it to the Duo’s vertical toolbar. `--surround-empty-messages` clears only offline private-message threads for the empty-inbox regression. The suite selects landscape orientation itself:
+The shared iPadOS and Mac Catalyst journeys cover top-level sidebar navigation including the own Profile entry, an empty Messages inbox, signed-out navigation without Messages, opening the bundled fixture game, switching active games through the toolbar popover, and entering and leaving Zen mode. Game Detail uses native toolbar controls and retains the draft, selected analysis position and tools when a panel closes. On iPhone and iPad, opening Chat or Analyze replaces the other panel. Regular landscape keeps a fixed side column for the clock and the selected panel, while portrait panels open above the board. iPad games hide the app tab bar, and the native sidebar overlays the unchanged content. On iPad and Mac Catalyst, Activity comes before Conditional moves, Analyze and Chat in the top toolbar. iPhone portrait and narrow iPad windows place it in the bottom bar, and the shared navigation container adapts it to the Duo’s vertical toolbar.
+
+On Mac Catalyst, `SurroundUITests/testMacGamePanelsAndClocks` opens a game from Home in a 900 × 600 pt window. Chat opens by default, and Analysis opens independently. The test checks that adding the second panel widens the window to 962 pt for a 400 pt board, that the clocks switch between the title bar and a column without reducing the board, and that closing a panel or returning Home releases the minimum. The test uses a signed build and needs enough desktop space to resize the window to 1440 × 760 pt plus the title bar.
+
+`--surround-empty-messages` clears only offline private-message threads for the empty-inbox regression. The suite selects landscape orientation itself:
 
 ```sh
 simulator_id="$(.github/ci-tools/select-ios-simulator.sh 26 iPad)"
@@ -262,9 +266,13 @@ The keyboard helper stops the Simulator.app host, shuts down only the selected s
 
 On GitHub's runners the keyboard helper, and the iPhone script in each test step, switch off the booted simulator's push notification service (`apsd`) with `.github/ci-tools/stop-simulator-push-service.py`. A hosted simulator gets no device certificate from Apple, so `apsd` connects to Apple's push server and drops the connection again many times a second, and logs every attempt. Together with the simulator's and the Mac's `diagnosticd`, which handle those lines, it took 0.8 to 1.2 of the runner's three cores in six composer and continuity steps of December 21 and 22, 2026. The offline UI tests never register for push. On December 23 two hosted simulators were measured with and without the service, without Surround. While Settings was launched again and again, the three processes fell from 1.1 cores with it to 0.2 without on iPadOS 18.6, and from 0.5 to 0.3 on 26.5; the median launch fell from 4.3 seconds to 2.0, and from 3.2 to 1.7. `launchctl bootout` ends the service in the boot under way, and `launchctl disable` is stored in the simulator, so a later boot by the supervisor or by `xcodebuild` keeps it off; `simctl boot --disabledJob=com.apple.apsd` exits 0 and has no effect. The switch runs beside other work, the helper's launch of Simulator.app or `xcodebuild`'s start, because `launchctl` calls through `simctl spawn` are slow on a runner that has just booted a simulator. In a hosted run of December 24 its three calls took up to two minutes together, each with a limit of one, and in 3 of 10 UI jobs the service ran on after them. So each call may take two minutes, and the switch begins new attempts for four. Its line in the step's log says how long that took and what the last failed attempt met. The keyboard helper stops waiting for it once its step, which has ten minutes, is nine minutes old. If no attempt works, the switch warns and the tests run with the service. A simulator that has not booted within the iPhone script's five minutes keeps the service until the next test step. Outside GitHub Actions the switch does nothing, so a local simulator keeps its push service. The unit test steps, whose simulator `xcodebuild` boots, keep it too.
 
-The `activity-bar` phase detaches the selected simulator's hardware keyboard for itself alone, on every iPadOS. Two of its journeys need a docked software keyboard and fail without one, and iPadOS 18.6 keeps the connected hardware keyboard the helper prefers through XCTest's typing, so no software keyboard shows there; iPadOS 26.5 disconnects it at the first typed key. Before its tests the phase reads the booted simulator's `GSEventHardwareKeyboardAttached` notify state, whose low byte says that a hardware keyboard is attached (the helper's guest state), sets it to 13369344, which clears that byte, and posts it, with `xcrun simctl spawn <UDID> notifyutil`. When the phase ends, whatever its tests did, it sets back the value it found and posts that, and its output gives each value. No preference changes, so the next boot starts from Simulator's own, and a test the supervisor reruns after a simulator crash meets the keyboard of that boot. If the state can't be read, the phase warns and runs with the keyboard as found. With the keyboard detached, the keyboard journey passes on a local iPadOS 18.6 simulator, where with it connected no software keyboard shows. On November 24 the detach held on hosted iPadOS 18 and 26 runners, with Simulator.app running as CI's keyboard helper leaves it: the phase found 1, read 13369344 after the tests and set 1 back, and the keyboard journey passed on both.
+Two `activity-bar` journeys require a docked software keyboard. This phase temporarily detaches the simulator’s hardware keyboard by posting 13369344 to `GSEventHardwareKeyboardAttached` with `xcrun simctl spawn <UDID> notifyutil`. That clears the low byte that reports attachment. On November 24 the hosted iPadOS 18 and 26 tests both reported 1 before the phase and 13369344 after the tests, then restored 1.
 
-The runner builds once per job, then separates the main, Profile, Messages, Activity, Activity bar, game control, composer, and continuity journeys. The profile and friendship journeys live in the `ProfileUITests` class, which the `profile` phase runs and the `main` phase skips; add new profile journeys there. The entire `MessagesNavigationUITests` class runs in the `messages` phase and is excluded from `main`, including conversation-heading Profile navigation and exact draft restoration after Back. CI runs the main and Profile phases in three parts, the Messages phase in four and the continuity phase in two instead. `messages-2`, `messages-3` and `messages-4` run every fourth test declaration in their class, starting with the second, the third and the fourth. `continuity-2` runs every second declaration of `GameContinuityUITests`, starting with the second. `profile-2` and `profile-3` run every third declaration in theirs, starting with the second and the third, and `main-2` and `main-3` do the same in the `SurroundUITests` class, less the preflight and composer tests main skips. To balance the three parts, `main-2` also runs the whole `ThemedScreensUITests` class; main's other classes, `ThemePickerUITests` included, stay in part 1. Until November 2026 `main-2` ran the Malay and Indonesian localization journeys instead. They were removed because no other language had such journeys; without them part 1 would have been ten minutes longer than part 2 on iPadOS 26, so `ThemedScreensUITests` moved to `main-2`. `main-3` runs only its share of `SurroundUITests`, because that share holds the own-game navigation journey, which took 9 to 14 minutes on hosted iPads at four cycles on November 18. With the two theme classes still in `main-3`, a slow hosted iPadOS 26 run on November 16 reached its 46-minute deadline in that part, while part 1 had finished in 26 minutes. `main-1`, `profile-1`, `messages-1` and `continuity-1` run the rest of their phase by skipping exactly what the later parts run, so a test the declaration scan misses still runs in part 1. Alternating declarations keeps the parts balanced as tests are added. Add a new test at the end of its class: one declared earlier moves every later test to another part. `GameContinuityUITests` has its own `continuity` phase, `ActivityListUITests` and `ActivityConversationUITests` share the `activity` phase, `ActivityBarUITests` has the `activity-bar` phase, and `GameControlUITests` has the `game-control` phase; `main` skips all four. The runner sets `TEST_RUNNER_SURROUND_UI_OWN_GAME_NAVIGATION_CYCLES` to 4 unless its caller sets it, so main runs the own-game freeze regression at four cycles. Every class the runner names inherits its shared launch, element-resolution, and navigation helpers from `SurroundJourneyUITestCase`. Each test phase writes its own `.xcresult` bundle under `TestResults`. CI runs each phase whenever its job's shared build succeeds and the job is not cancelled, even when the preflight or preceding UI phase fails, preserving complete app-test diagnostics while reporting each failure directly. The runner reruns no failed test except those, at most three, that a hosted simulator crash killed or a stalled UI query failed during a supervised step (see below), and does not disable XCTest quiescence. The preflight allows five minutes per test; other UI phases allow fifteen, and up to twenty to a test that asks for more. The own-game freeze regression asks for five minutes a cycle: at four cycles a hosted iPadOS 18 runner took nearly 14 of its former 15 on November 18.
+The `main` parts and `game-control` use hardware shortcuts. On a hosted iPadOS 26.5 simulator, the first app registered its commands and received Command-[. XCTest detached the keyboard. Later launches had no registered commands, and the system tried to match Command-L in SpringBoard. Detaching the keyboard before the phase lost the first shortcut as well.
+
+In GitHub Actions these phases set `TEST_RUNNER_SURROUND_UI_IPAD_SHORTCUT_KEYBOARD=1`. Before launching the app, the iPad simulator test runner checks the same notification. If its low byte is zero, the runner sets the attachment bit, leaves the other flags alone and posts the change. XCTest still sends the real keys and checks the app’s response. The script saves the initial value once per phase and restores it on exit, including on test failure. If it cannot read the initial value it leaves the keyboard alone. None of these steps writes a Simulator preference.
+
+The runner builds once per job, then separates the main, Profile, Messages, Activity, Activity bar, game control, composer, and continuity journeys. The profile and friendship journeys live in the `ProfileUITests` class, which the `profile` phase runs and the `main` phase skips; add new profile journeys there. The entire `MessagesNavigationUITests` class runs in the `messages` phase and is excluded from `main`, including conversation-heading Profile navigation and exact draft restoration after Back. CI runs the main and Profile phases in three parts, the Messages phase in four and the continuity phase in two instead. `messages-2`, `messages-3` and `messages-4` run every fourth test declaration in their class, starting with the second, the third and the fourth. `continuity-2` runs every second declaration of `GameContinuityUITests`, starting with the second. `profile-2` and `profile-3` run every third declaration in theirs, starting with the second and the third, and `main-2` and `main-3` do the same in the `SurroundUITests` class, less the preflight and composer tests main skips. To balance the three parts, `main-2` also runs the whole `ThemedScreensUITests` class; main's other classes, `ThemePickerUITests` included, stay in part 1. Until November 2026 `main-2` ran the Malay and Indonesian localization journeys instead. They were removed because no other language had such journeys; without them part 1 would have been ten minutes longer than part 2 on iPadOS 26, so `ThemedScreensUITests` moved to `main-2`. `main_part_tests` keeps the dedicated game window and three-appearance board alignment checks in `main-2` and the own-game navigation journey in `main-3`. They count toward the rotation and run only in their assigned part. Add new tests at the end of the class to keep later tests in their current parts. Even a Mac-only declaration can otherwise move these checks into `main-1` beside the theme picker. The own-game journey took 9 to 14 minutes on hosted iPads at four cycles on November 18. With the two theme classes still in `main-3`, a slow hosted iPadOS 26 run on November 16 reached its 46-minute deadline in that part, while part 1 had finished in 26 minutes. `main-1`, `profile-1`, `messages-1` and `continuity-1` run the rest of their phase by skipping exactly what the later parts run, so a test the declaration scan misses still runs in part 1. Alternating declarations keeps the parts balanced as tests are added. `GameContinuityUITests` has its own `continuity` phase, `ActivityListUITests` and `ActivityConversationUITests` share the `activity` phase, `ActivityBarUITests` has the `activity-bar` phase, and `GameControlUITests` has the `game-control` phase; `main` skips all four. The runner sets `TEST_RUNNER_SURROUND_UI_OWN_GAME_NAVIGATION_CYCLES` to 4 unless its caller sets it, so main runs the own-game freeze regression at four cycles. Every class the runner names inherits its shared launch, element-resolution, and navigation helpers from `SurroundJourneyUITestCase`. Each test phase writes its own `.xcresult` bundle under `TestResults`. CI runs each phase whenever its job's shared build succeeds and the job is not cancelled, even when the preflight or preceding UI phase fails, preserving complete app-test diagnostics while reporting each failure directly. The runner reruns no failed test except those, at most three, that a hosted simulator crash killed or a stalled UI query failed during a supervised step (see below), and does not disable XCTest quiescence. The preflight allows five minutes per test; other UI phases allow fifteen, and up to twenty to a test that asks for more. The own-game freeze regression asks for five minutes a cycle: at four cycles a hosted iPadOS 18 runner took nearly 14 of its former 15 on November 18.
 
 The four hosted iPad Messages parts set `TEST_RUNNER_SURROUND_UI_FULL_SIZE_IPAD=1`. The compact-only journeys use `launchCompactMessages` to skip before launching Surround on those full-size iPads. They keep their places in the four parts and appear as skipped in the results. Elsewhere the helper launches Messages and checks the actual layout. Use `launchMessages` for adaptive, wide and window-resizing journeys so they still run on CI. To exercise the early skips locally, set the same variable when running a Messages part on a full-size iPad.
 
@@ -359,12 +367,13 @@ The supervisor also samples stacks while XCTest waits, and decides nothing by th
 
 Once a step's outcome is final, the supervisor reads the simulator's log once more, and decides nothing by it (`stepLog` in `status.json`). It gives the app's pace, SpringBoard's minute ticks, every touch of the step and the corrections of XCTest's animation count (`animationCount`, see `XCTestAnimationCount` below), passing steps included, so that a failure's numbers have a baseline. UIKit logs each update sequence that it counts as a stall (`UpdateCycle.Stalls`), and Core Animation each such commit (`Transaction.Stalls`), as a signpost whose message holds the stall's start in mach ticks. In twelve CI steps read in December 2026 both lasted the whole step in the simulator's log, on iOS 26.5 and 18.6 alike. For each test, a rerun's too, `pace` gives the number, median, 90th percentile and longest of the update sequences, of the commits, and of each launch's first commit, apart: most commit stalls lie inside an update-sequence stall, and in those twelve steps a launch's first commit was the longest commit of each of 103 launches, 2.2 to 10.4 seconds on iOS 26.5 and 1.2 to 5.3 on 18.6. In the 28 steps of December 6 whose log was read whole (all ten cut reads were iPadOS 18.6), launch commits took 1.6 to 13.2 seconds on iOS 26.5 (18.0 in a skipped test) and 0.5 to 4.9 on 18.6, and in 4 of their 347 passing tests an ordinary commit outlasted the launch's. It also gives the time from the test's last stall to its end, at most 15.4 seconds in tests whose signposts were intact before December 6 and 35.0 in those 347 tests, 92 in a passing test inside a 232-second loss of every process's signposts, and 154 in the Zen test's hang of December 5, and counts RenderBox's errors, whose bursts of "no surface" came in passing tests too. A test with no stall at all lost its signposts or had no app running. A passing test had a 51-second update, and a test's 90th percentile varied up to threefold between passing runs, so compare a test with its own passing runs, or the step as a whole. SpringBoard's status-bar timer logs `Handle mach timer callback` about 33 milliseconds before each minute on iOS 26, and runs late when SpringBoard is busy across a minute: 21.5 and 24.2 seconds in the preflight's failures of December 5, 2026, and up to 10.5 in passing Composer steps. iOS 18.6 logs no such line; its `time is unchanged, still enabled`, which came within 0.05 seconds of each minute, stands in. `springBoardMinuteTicks` lists each tick more than a second late with the test it fell in. A tick's lateness is its time past the minute before it, and one in a minute's last second is early. The timer is set again for the next minute when it fires, so a tick that comes 60 + L seconds after its minute reads as L seconds late and also leaves a minute that no tick stood for; `missedMinutes` lists each such run with the test running at its first minute, beside the longest time between two ticks (`longestGapSeconds`). A SpringBoard that is down across a minute leaves a missed minute too, as in a Continuity step on December 1, 2026, while in the next step SpringBoard restarted within a minute and left neither a missed minute nor a late tick. The supervisor reads the ticks without the process that logged them, so it cannot tell a restart from a held tick, nor see a restart that left no missed minute (a failed step's kept log shows both, by `processID`), and it reads the restarted SpringBoard's first tick like any other: 1.04 seconds late in the first of those steps. A stall that crosses no minute leaves no late tick, as neither popover drag-off did. `touches` counts the step's touches, those that went down, dropped events or kept a latent destination, and those that did both, and lists each that did either, or was cancelled with its contact still touching, with its test. When the step failed, the supervisor then reads SpringBoard's own lines for each failed test in which a touch went down, at most five tests and the last ten minutes of each, and gives SpringBoard's longest silence inside each touch, on any thread (`springBoardSilences`): 1.40 seconds in each popover failure's drag-off and 5.4 to 11.6 in the preflights' held touches, against at most 0.49 in 334 passing touches of three Composer steps and 1.04 in a passing window-resize drag, so it labels nothing. Typing touches, whose contact never goes down, reached 0.9 seconds and are left out. When the read of the step's log was cut at its limit, the supervisor first reads each failed test's touches from that test's own window (`touchQuery`, into the file that `touchLog` names). For the five longest idle waits of the step that stayed quiet for 20 seconds, the supervisor also reads XCTest's own lines in the app over the wait (`idleWaits`). It counts XCTest's requests for the app to say when its animations and its main run loop are idle, the app's replies, and the stops of animations that XCTest never saw start (none while `XCTestAnimationCount` corrects the count), and gives the first request about animations that got no reply. In a hosted continuity hang of November 28, 2026, XCTest asked about once a minute whether the app's animations were idle and got no answer, while the app answered all 14 run-loop requests, nine within a tenth of a second and the slowest after 4.3 seconds. The queries run only on a booted simulator, from the step's start. Each may take 0.15 seconds for each second of log it asks for, and at least 45: on December 6 a read of the whole step took 9.1 to 45 seconds, 0.037 to 0.101 seconds for each second of an iOS 18.6 step and 0.0085 to 0.021 for an iOS 26.5 one in 18 of 19 reads (0.11 in an iPhone job's first step, on a saturated host), and the 45 seconds then allowed cut 10 of the 16 iPadOS 18.6 reads short. A read of the step's log cut at its limit records how much it wrote and the time of its last whole entry (`lastEntryUTC`, `readThroughSeconds`). A signal stops the queries, and they end by two minutes past the deadline. Their lines are kept only when the step failed (`simulator-step-log.ndjson`, `touch-log-<n>.ndjson`, `xctest-idle-log-<n>.ndjson`), and SpringBoard's only beside a silence of a second or more (`springboard-log-<n>.ndjson`).
 
-XCTest can also wait although nothing moves. Before and after each action it waits until no UIView animation runs, and after a minute it goes on with "App animations complete notification not received, will attempt to continue." It counts these animations inside the app: up when UIKit hears that one has started, down when UIKit hears that one has ended. Two faults in that count cause such waits:
+XCTest can also wait although nothing moves. Before and after each action it waits until no UIView animation runs, and after a minute it goes on with "App animations complete notification not received, will attempt to continue." It counts these animations inside the app: up when UIKit hears that one has started, down when UIKit hears that one has ended. Three situations can make XCTest wait.
 
 - **A start comes twice, or only after its end.** Core Animation, which runs these animations, holds some of them back, such as those that move with the system keyboard or a rotation, so that the app and the system begin together. As it lets them go, one of its own threads queues the reports of their starts for the main thread. If the main thread ends one of them at that moment, because what it moves has left the screen, both threads can queue the start, or the end can arrive first. UIKit ignores a second start, but XCTest counts it. XCTest also undoes an end that finds its count at zero, so a late start stays counted. Either way the count is one too high from then on. XCTest waits a minute before and a minute after every action, until an end without a start takes the count down again (pushing a page usually brings a few), the app is launched again or the test runs into its time limit. Recorded on simulators: a second start with iOS 27.2 and 26.5, a late one with iOS 27.2.
 - **An end finds the count at zero.** UIKit reports many ends that have no start: 75 to 98 on iOS 18 as a menu opens and a row in it is chosen, on iPhones and iPads alike, and 3 to 19 as a page is pushed or popped (a page brings none on an iPhone with iOS 18). XCTest takes its count below zero for such an end, logs it, and then puts the count back. If it asks in between whether the animations are idle, it sees a count that isn't zero, so the answer waits for the next animation to end, and none begins while the test waits. One action waits a minute, and the next one usually goes on at once. Recorded in a hosted run on iPadOS 18.6. In the hosted logs of November 13 to December 5, 2026, about 520 of the 548 waits on iOS 18.6 that came alone or in twos followed an action that opens a menu; none of the 20 on iOS 26.5 did.
+- **A drag preview waits for the next touch.** On iPadOS 26.5, opening a draggable game’s menu starts two basic animations, `opacity` and `uiFractionalProgress`. They stay at speed zero and time offset zero with removal on completion turned off. XCTest can spend a minute waiting after the press and another before choosing an action. The counter leaves out those held starts and their matching ends. It still counts a moving animation of either property.
 
-In UI-testing launches on iPhone and iPad, `XCTestAnimationCount` (Debug builds only) corrects both. XCTest's counter then hears only what this code tells it: an animation counts from its first start to its end, and no end takes the count below zero. A second or late start is left out, and so is an end whose start wasn't counted. The ends that a menu or a page brings are another kind, because UIKit reports them without an animation. They still take one off a count above zero, as they do without this code, so XCTest can still go on a little early. This is on purpose: they also free XCTest from a count that stays too high for another reason, like the hidden spinner below. UIKit still hears everything as Core Animation tells it. To do this, the code replaces two methods of UIKit's private `UIViewAnimationState` and two of XCTest's `XCTAnimationsIdleNotifier` while the app runs. If a later iOS or Xcode no longer has them, it corrects nothing, and `launches` (below) stays 0. In Xcode 26.2, 26.6 and 27.2, XCTest tells its counter nothing but these starts and ends. If a later XCTest tells it anything else, remove `XCTestAnimationCount.swift`, because the counter would not hear of it. `XCTestAnimationCountTests` checks the count in every order of up to four starts and ends. It uses stand-ins for both classes, so it can't notice a change in UIKit or XCTest.
+In UI-testing launches on iPhone and iPad, `XCTestAnimationCount` (Debug builds only) corrects all three. Each running animation counts from its first start to its end, and no end takes the count below zero. A second or late start is left out, and so is an end whose start wasn't counted. The ends that a menu or a page brings are another kind, because UIKit reports them without an animation. They still take one off a count above zero, as they do without this code, so XCTest can still go on a little early. This is on purpose: they also free XCTest from a count that stays too high for another reason, like the hidden spinner below. UIKit still hears everything as Core Animation tells it. To do this, the code replaces two methods of UIKit's private `UIViewAnimationState` and two of XCTest's `XCTAnimationsIdleNotifier` while the app runs. If a later iOS or Xcode no longer has them, it corrects nothing, and `launches` (below) stays 0. In Xcode 26.2, 26.6 and 27.2, XCTest tells its counter nothing but these starts and ends. If a later XCTest tells it anything else, remove `XCTestAnimationCount.swift`, because the counter would not hear of it. `XCTestAnimationCountTests` checks the count in every order of up to four starts and ends. It uses stand-ins for both classes, so it can't notice a change in UIKit or XCTest.
 
 The app logs one line in each launch in which it finds XCTest's counter, and one for each start that comes twice or late and each end that comes before its animation's start (category `XCTestAnimationCount`). `stepLog.animationCount` in `status.json` counts them for the step: `launches`, `startsTwice`, `startsAfterEnd` (including a second start that comes after the end) and `endsWithoutStart`. The start that belongs to such an early end still comes, so `endsWithoutStart` should be no larger than `startsAfterEnd`. If it is larger in a step that waits at every action, suspect the correction itself: it may have left out an end whose start was counted. An end that only finds the count at zero, like those that a menu brings, is neither logged nor counted, so these numbers say nothing about the second fault.
 
@@ -447,7 +456,7 @@ To check the first draft on iPadOS 18, run `testMoreMenuExposesOfferedUndoWithou
 
 `GameDetailClockStateTests` checks the read-only display projection for the supported time systems, pre-start and first-move clocks, pauses, sudden death, disconnection snapshots, confirmed scoring marks, and finished results. For native visual review, add `--surround-game-detail-clock-state <state>` to an offline `active-game-board` compatibility launch. Supported states are `byoyomi-main`, `byoyomi-overtime`, `sudden-death`, `fischer`, `canadian-main`, `canadian-overtime`, `simple`, `absolute`, `untimed`, `not-started`, `first-move`, `paused`, `disconnected` (opponent auto-resign countdown), `stone-removal`, `finished-points`, `finished-resignation`, `finished-timeout`, `draw`, `annulled`, and `canceled`, plus `estimate-white`, `estimate-black`, and `estimate-even` for deterministic +3.5 White, +0.5 Black, and tied estimates. These estimate fixtures keep Black’s clock running and leave the authoritative score untouched. This opt-in flag leaves the default screenshot scenes unchanged. `GameContinuityUITests/testEstimateLeadSurvivesChatAndClearsBackToTurn` checks the full clock, the portrait Chat title chip, and restoring the turn status after Clear estimates; its screenshots retain each state for visual review.
 
-The pending-move/pass journey verifies the confirmation can be dismissed without changing the game and that a tentative move survives native rotation with Submit still available. The offline UI transport does not acknowledge game commands; authoritative submission and scoring-recovery behavior is covered by the service/state tests, not inferred from these visual journeys. Playback coverage includes Back to live while checking that editing and sharing controls remain absent.
+The pending-move/pass journey verifies the confirmation can be dismissed without changing the game and that a tentative move survives native rotation with Submit still available. The offline UI transport leaves game commands unanswered except for the scoring review fixture’s local change to the marks. The service and state tests cover authoritative submission and recovery. Playback coverage includes Back to live while checking that editing and sharing controls remain absent.
 
 
 `GameControlStateTests` drives scoring deadlines, disconnections, and refresh responses without wall-clock waits or live commands. Recovery must never replay a scoring command or unlock from cached overview data; a fresh authoritative game snapshot or live scoring-phase exit unlocks controls, including updates delivered without a manual refresh. Explicit refresh retries start a new bounded recovery episode, while automatic recovery remains coalesced. Toggle confirmations match only the requested intersections so unrelated concurrent markings cannot leave controls waiting. `AppReviewPolicyTests` separately verifies that abandoning move observation releases its pending token without recording success or failure.
@@ -460,9 +469,40 @@ On iOS 27 a SwiftUI `Menu` item wrapped in a `Section` loses its accessibility i
 
 ### Opt-in push notification test
 
-`PushNotificationUITests` follows a real push through a simulator: the app registers with a companion server on the same Mac, that server sends through Apple's sandbox, the notification service extension rewrites the text, and a tap on the banner opens the game, from the background and from a closed app. It skips unless `TEST_RUNNER_SURROUND_PUSH_TEST_SERVER` names its server, so CI never runs it: hosted simulators cannot reach Apple's push service. The runner that starts the servers and holds the push key is not part of this repository.
+`PushNotificationUITests` follows a real push through a simulator: the app registers with a companion server on the same Mac, that server sends through Apple's sandbox, the notification service extension rewrites the text, and a tap on the banner opens the game, from the background and from a closed app. Both cases wait for the game's Options button to become tappable and check that the intended game is still open before capturing it. The test skips unless `TEST_RUNNER_SURROUND_PUSH_TEST_SERVER` names its server, so CI never runs it: hosted simulators cannot reach Apple's push service. The runner that starts the servers and holds the push key is not part of this repository.
 
 It launches the app without `--surround-ui-testing`, because the offline run leaves notifications out. Instead, a Debug simulator build reads the addresses of a stand-in for OGS and of the companion server from the app group (`LocalPushTestServers` in `OGSService.swift`), so the extension and a launch from a banner use them too. Only `http://127.0.0.1:<port>` is accepted. The two count only together: if one is missing or refused, the app uses the real OGS and no companion service, so nothing is registered. Build with signing on: `CODE_SIGNING_ALLOWED=NO` leaves out the entitlements for push and the app group.
+
+#### Signed Mac fixture
+
+For a local Catalyst delivery check, build the Surround Beta scheme in Beta
+Debug with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SURROUND_MAC_PUSH_TEST`.
+Use development signing and a separate, disposable product directory. This
+mode requires the Beta bundle identifier and the sandbox push entitlement.
+Ordinary Beta builds have no companion service and ignore the fixture.
+
+The local runner starts both servers and adds a `SurroundMacPushTest`
+dictionary to the temporary app's Info.plist **before signing**. Its `ogs`
+and `companion` strings must name distinct HTTP ports on 127.0.0.1.
+`expires` is a short-lived Unix timestamp. `config` is JSON data for a
+synthetic signed-in `OGSUIConfig`, and `session` is that fixture's session
+string. Never use a real account. The app uses a separate preferences
+suite and ephemeral OGS cookies, including on a cold launch. The sender
+alone holds the sandbox signing key.
+
+Check one registration, the plain alert and its game after a click. Cover
+the background, a closed app, and foreground windows with and without
+in-app activity. Compare the Dock badge on delivery to the count after
+refresh. A fresh overview reasserts the number of correspondence games
+requiring action, even if the app last wrote the same count. An empty
+list or logout clears it. Run these checks locally on an unlocked Mac.
+
+Quit with one correspondence move due and reopen the same signed app.
+Check the visible Dock tile before quitting, after the first game list
+returns and after playing the move. It should show 1, then 1 again,
+then no badge. A successful badge write can leave a new tile blank.
+During scoring, compare the player's acceptance with the proposed dead
+stones. The clock alone does not tell you who needs to review the score.
 
 ### Opt-in animation-stall diagnostics
 
@@ -823,7 +863,7 @@ The manual Game Detail artboard suites opt in with `TEST_RUNNER_SURROUND_ARTBOAR
 
 Each Raked Garden audit above also has `testSurroundStudioTheme…` and `testFeltMeadowTheme…` counterparts that reuse the same geometry and continuity checks. Theme attachments have a `raked-garden`, `surround-studio` or `felt-meadow` suffix so visual review can distinguish them from standard-theme artboards. A passing geometry audit still requires visual inspection of textures, controls, stones, small board marks and score overlays.
 
-People choose the theme in Settings › Appearance, a game's Options sheet, or Home's Appearance popover, which also holds the Compact/Large display mode. Settings also chooses where it applies: Whole app (the default), where Home, Settings, Public games and Game history wear it as well, or Games only, where they stay Classic. On the whole app a dark-only theme such as Nebula & Pearl also holds the window dark, so screens that do not wear themes yet, sheets and bars turn dark too. `ThemedScreensUITests` captures Public games and Game history in Raked Garden, Nebula & Pearl and Classic for review, and measures Messages dark with Nebula & Pearl on the whole app and light with Games only; it sets the Simulator to Light Mode and restores it. Add `--surround-ui-theme-games-only` to start on Games only. In those three places the picker is one row that scrolls sideways (`ThemeStrip`): the themes the person can use, then the locked ones, with a link to All themes, which holds the full list as a grid. `ThemePickerUITests` covers the three pickers, Debug-only themes and the scope choice on the compact iPhone layout. Its `testSettingsKeepsItsPlaceAsAThemeComesAndGoes`, on iPhone and iPad from iOS 26, chooses Surround Studio in Settings and then Classic again, at the usual and at a large text size, and checks that the tiles and the bar's height stay as they were. Of these systems only iOS 27 leaves a page too high afterwards, so on CI's iPads with iPadOS 26 it guards the title's height alone: run it on iOS 27 too after changing a scene's title. Each tile's preview square is hidden from VoiceOver but carries a `theme.preview.<theme>` identifier, which XCTest still lists; the tests check that every preview fills its tile, so a host shorter than its options must scroll them rather than squeeze some tiles more than others. Every tile of the row stays mounted, so the tests find all of them; `revealed` drags the row toward a tile that sits off its side before tapping it. `--surround-ui-appearance-popover-height 200` (Debug offline launches only) caps Home's Appearance popover; the row is one tile high, so only a very short popover is too short, and `testHomeAppearanceKeepsTileSizeInShortPopover` checks that the tiles keep their size there. Tiles grow with the text size and fewer show; in All themes the grid uses three columns at xxLarge text and above, and two at accessibility sizes. The iPad case opens the popover in landscape, at xxxLarge and accessibility text sizes, and in portrait. The popover hangs from the Appearance button itself. On iOS 26 and later it grows from the button without an arrow; earlier systems point an arrow at it. Every opening checks that it sits across from the button and starts between 20 pt above the button's top and 12 pt below its bottom, which a popover hanging below the large title fails, and that the bar shows Appearance and no More menu. The popover depends on that: a bar that folded Appearance into a More menu would open it at the top left. Home's bar holds only the account menu and Appearance, and `testHomeBarNeverFoldsAppearance` checks that it shows the button and no More menu: at the largest text size, right to left, at the top of Home and, where it has more than fits, scrolled, and on iPad in both orientations and in the native 375 × 548 window. Run it with `TEST_RUNNER_SURROUND_UI_LANGUAGE` set to a long language such as `de` after changing Home's bar or tab labels. Keep other actions out of Home's bar. The iPhone and iPad landscape cases reopen the popover after visiting a game and coming Back, and the iPad case turns to portrait and back while the app runs, and once more with the popover open. It first restores a full-size window if an earlier run left one resized.
+On iPhone and iPad, people choose the theme in Settings › Appearance, a game's Options sheet, or Home's Appearance popover, which also holds the Compact/Large display mode. Settings also chooses where it applies: Whole app (the default), where Home, Settings, Public games and Game history wear it as well, or Games only, where they stay Classic. On the whole app a dark-only theme such as Nebula & Pearl also holds the window dark, so screens that do not wear themes yet, sheets and bars turn dark too. `ThemedScreensUITests` captures Public games and Game history in Raked Garden, Nebula & Pearl and Classic for review, and measures Messages dark with Nebula & Pearl on the whole app and light with Games only; it sets the Simulator to Light Mode and restores it. Add `--surround-ui-theme-games-only` to start on Games only. In those three places the picker is one row that scrolls sideways (`ThemeStrip`): the themes the person can use, then the locked ones, with a link to All themes, which holds the full list as a grid. `ThemePickerUITests` covers the three pickers, Debug-only themes and the scope choice on the compact iPhone layout. Its `testSettingsKeepsItsPlaceAsAThemeComesAndGoes`, on iPhone and iPad from iOS 26, chooses Surround Studio in Settings and then Classic again, at the usual and at a large text size, and checks that the tiles and the bar's height stay as they were. Of these systems only iOS 27 leaves a page too high afterwards, so on CI's iPads with iPadOS 26 it guards the title's height alone: run it on iOS 27 too after changing a scene's title. Each tile's preview square is hidden from VoiceOver but carries a `theme.preview.<theme>` identifier, which XCTest still lists; the tests check that every preview fills its tile, so a host shorter than its options must scroll them rather than squeeze some tiles more than others. Every tile of the row stays mounted, so the tests find all of them; `revealed` drags the row toward a tile that sits off its side before tapping it. `--surround-ui-appearance-popover-height 200` (Debug offline launches only) caps Home's Appearance popover; the row is one tile high, so only a very short popover is too short, and `testHomeAppearanceKeepsTileSizeInShortPopover` checks that the tiles keep their size there. Tiles grow with the text size and fewer show; in All themes the grid uses three columns at xxLarge text and above, and two at accessibility sizes. The iPad case opens the popover in landscape, at xxxLarge and accessibility text sizes, and in portrait. The popover hangs from the Appearance button itself. On iOS 26 and later it grows from the button without an arrow; earlier systems point an arrow at it. Every opening checks that it sits across from the button and starts between 20 pt above the button's top and 12 pt below its bottom, which a popover hanging below the large title fails, and that the bar shows Appearance and no More menu. The popover depends on that: a bar that folded Appearance into a More menu would open it at the top left. Home's bar holds only the account menu and Appearance, and `testHomeBarNeverFoldsAppearance` checks that it shows the button and no More menu: at the largest text size, right to left, at the top of Home and, where it has more than fits, scrolled, and on iPad in both orientations and in the native 375 × 548 window. Run it with `TEST_RUNNER_SURROUND_UI_LANGUAGE` set to a long language such as `de` after changing Home's bar or tab labels. Keep other actions out of Home's bar. The iPhone and iPad landscape cases reopen the popover after visiting a game and coming Back, and the iPad case turns to portrait and back while the app runs, and once more with the popover open. It first restores a full-size window if an earlier run left one resized.
 
 The pickers show thumbnails from `Assets.xcassets/ThemePreviews`, rendered from the app's own `ThemeLivePreview`, so opening one never decodes every theme's full-size art. After changing a theme's scene, board or stones, or adding a theme, regenerate them: launch a Debug build on an iOS Simulator with `--surround-ui-testing --surround-theme-preview-export`, wait for `Documents/ThemePreviews/done` in the app's data container, then run `.github/ci-tools/update-theme-previews.py` with that folder. A theme without a thumbnail falls back to the live preview, and `SurroundThemeTests/testEveryThemeHasPickerThumbnails` fails until it has one. After changing the script, run `python3 .github/ci-tools/tests/test_update_theme_previews.py`.
 
@@ -833,13 +873,15 @@ Flowing Ink is a free family with one picker tile and four stored mode IDs: `flo
 
 `GameDetailIPadArtboardAuditTests/testFlowingInkJadeThemeOrientations` and `testFlowingInkJadeThemePanels` cover Light iPad layouts; `testFlowingInkNightThemeOrientations` and `testFlowingInkNightThemePanels` cover Dark monochrome. Run `testFlowingInkThemeNarrowWindow` (375 × 548) and `testFlowingInkThemeTallWindow` (375 × 1000) separately; both restore the native full-size window afterward. `testFlowingInkDarkHomeIconSurfaces` checks that the conditional-move control is visible and hittable in both Dark palettes, then captures its icon on the white clock surface for contrast review. `GameDetailDuoArtboardAuditTests/testFlowingInkThemeStates` and `testFlowingInkJadeNightThemeStates` use the same operator-selected physical pose contract as the other Duo audits. `testFlowingInkPhysicalFoldRetainsAnalysis` starts in Closed portrait, steps back from the fixture seed to a nondefault variation, then the host selects Open, Partially Open and Closed on its `[FlowingInkFoldReady]` markers without relaunching. It checks the exact retained variation and working Previous → Next after each physical transition. This focused journey does not claim a twelve-pose/rotation sweep. Artwork uses uniformly scaled corner plates, so review the waterfall and pine on phone portrait/landscape, a square picker tile, narrow iPad windows and Duo poses. The theme tests check all modes' small-board contrast, plain-mode surface semantics, adaptive surface readability, native flat stones and the actual clock outline at header/compact/full sizes and 2×/3×, an explicit Light override inside a dark environment, and scene proportions/landmark retention. For the native Increase Contrast check, record the current `simctl ui <device> increase_contrast` value, enable it for representative ordinary/header/score clocks, then restore the original value. The single family preview includes Light and Dark thumbnails.
 
-With Whole app, Home wears the same theme as Game Detail. For a visual check of Home's rows, add `--surround-home-states` to a plain offline launch (`--surround-ui-testing`, without compatibility mode). It adds games on low time, paused for the weekend, in stone removal, without an OGS speed tag, and with an unknown clock system, one of them awaiting the user's acceptance of stone removal. `--surround-home-finished-only` shows Home with no active games and one finished game. Compare them in Compact and Large display modes, with and without a theme. At 120 pt, boards draw the theme's flat colors; Large tiles keep boards at 266 pt or more, so they draw detailed stones and theme art.
+With Whole app, Home wears the same theme as Game Detail. For a visual check of Home's rows, add `--surround-home-states` to a plain offline launch (`--surround-ui-testing`, without compatibility mode). It adds games on low time, paused for the weekend, in stone removal, without an OGS speed tag, and with an unknown clock system, one of them awaiting the user's acceptance of stone removal. `--surround-home-finished-only` shows Home with no active games and one finished game. On iPhone and iPad, compare Compact and Large display modes, with and without a theme. At 120 pt, boards draw the theme’s flat colors. Large tiles keep boards at 266 pt or more, so they draw detailed stones and theme art. On Mac, compare Boards and List in the Home toolbar. Live boards stay at 120 pt in both modes. Correspondence boards measure 120 pt in List and at least 266 pt in Boards. Resize the window until a new column appears and check that 19×19 boards still show detailed stones.
 
 In a plain offline launch, game 26268404 is a live game on the user's move with the 30 minutes of its Fischer clock from the launch second, standing still there: its bundled clock, last moved in 2020, would read 0:00, low on time. The live-game banner fixture's ticking clocks (`--surround-fixture-clock-ticks`) and the Activity states time it again. In every UI-testing launch the time a search or one of the user's own challenges has waited stands still at the launch second too, as search spinners do (`SearchSpinner`), so no screen redraws each second for it; only an Activity state with `--surround-activity-clock running` keeps it moving.
 
-For Activity and notices work, add `--surround-activity-state <state>` to a plain offline launch (`--surround-ui-testing`, without compatibility or App Store mode). Game 26268404 stays the user's own game. Around it, the launch shows one fixed set of games, challenges, searches and conversations: `nothing-waiting`, `live-your-move`, `live-their-move`, `low-time`, `low-time-crossing`, `stone-removal`, `game-started`, `game-started-correspondence`, `challenge-received`, `unusual-challenge`, `searching`, `waiting`, `correspondence-your-move`, `nothing-leads`, `several`, `superchat`, `rematch-offered`, `rematch-both-asked` or `unusual-rematch`. Every time is a fixed offset from the launch second, and nothing ticks. `--surround-activity-clock running` lets time pass from there, and `--surround-fixture-clock-ticks` then moves the clocks too. `low-time-crossing` leaves the user 0:12 in the last period of a live game, so their clock falls below 10 seconds 2 s after launch; it needs both flags, and the app stops at launch without them. In `stone-removal` the opponent has accepted a removal of no stones and the user hasn't, so the game offers Accept. `game-started-correspondence` is `game-started` with game 26268404 a correspondence game. Captures and the App Review presentation ignore the state. The app stops at launch if the state is combined with a flag that rewrites the same data (Home states, finished-only, the live-game banner and widget routing journeys, or the Messages content flags), or with `--surround-fixture-clock-ticks` on a frozen clock. `ActivityFixturesTests` lists what each state shows.
+For Activity and notices work, add `--surround-activity-state <state>` to a plain offline launch (`--surround-ui-testing`, without compatibility or App Store mode). Game 26268404 stays the user's own game. Around it, the launch shows one fixed set of games, challenges, searches and conversations: `nothing-waiting`, `live-your-move`, `live-their-move`, `low-time`, `low-time-crossing`, `stone-removal`, `game-started`, `game-started-correspondence`, `challenge-received`, `unusual-challenge`, `searching`, `waiting`, `hosting-rengo`, `correspondence-your-move`, `nothing-leads`, `several`, `superchat`, `rematch-offered`, `rematch-both-asked` or `unusual-rematch`. Every time is a fixed offset from the launch second, and nothing ticks. `--surround-activity-clock running` lets time pass from there, and `--surround-fixture-clock-ticks` then moves the clocks too. `low-time-crossing` leaves the user 0:12 in the last period of a live game, so their clock falls below 10 seconds 2 s after launch; it needs both flags, and the app stops at launch without them. In `stone-removal` the opponent has accepted a removal of no stones and the user hasn't, so the game offers Accept. `game-started-correspondence` is `game-started` with game 26268404 a correspondence game. `hosting-rengo` gives an organizer outside both teams one player on each team and a third waiting for assignment. Launch with `--surround-activity-open sheet` and select the waiting row to open the Rengo card. With `--surround-activity-actions succeed`, assigning the third player enables Start. Unassigning them disables it again. With `fail-once`, the roster stays unchanged on the first request. Captures and the App Review presentation ignore the state. The app stops at launch if the state is combined with a flag that rewrites the same data (Home states, finished-only, the live-game banner and widget routing journeys, or the Messages content flags), or with `--surround-fixture-clock-ticks` on a frozen clock. `ActivityFixturesTests` lists what each state shows.
 
-`--surround-activity-open sheet` (Debug) opens the Activity list once at launch, as a sheet over the offline root, on iPad too; `game-popover` opens game 26268404 and then its in-game control's popover, which Game Detail presents from the control. `--surround-activity-actions succeed` (Debug) makes the offline service answer Accept, Reject and Withdraw itself, 0.35 s after each is sent, instead of failing at once: an accepted challenge starts an active game whose id is the challenge's plus 900000, live or correspondence as the challenge is, and a rejected or withdrawn challenge leaves its list. With `fail-once`, each challenge's first action fails and later ones succeed. `succeed-listed` answers as `succeed` does, but leaves each challenge in the service's lists, as OGS does until its next update, so only the app's own hiding takes it off the bar and the list. A Quick Match withdraw still goes to the offline socket, which never confirms it, so it fails after 8 s. Both flags need an Activity state, and the app stops at launch without one or with a malformed value. `ActivityListUITests` holds the list's journeys: each opener, the rows' actions and their results in place, offline dimming, and popovers that stay when their opener goes. At regular width every real opener shows a popover, so the journeys find the list by `activity.list` and check the style only where it is the point; the Searching card's popover journey runs on iPad only. `ActivityConversationUITests` holds the journeys that open Activity's conversations from the bar's "3 waiting", or the Now section's row, a draft typed in the list that Messages keeps, friend request results that keep their place in Messages' inbox until it goes off screen, and two of a conversation's own: the control that shows the live game that needs you, as the chip or as the icon with its badge, and the conversation going offline with its window, Send dimmed and its status line shown or hidden beside the root's. On iOS that journey drops the window's connection with the connection command below only once the conversation shows, so its 30 s of Reconnecting… start there however long the launch took. Those two have Mac branches, which run signed and under Automation Mode in Messages' pane, launched offline. The simulator has no VoiceOver, so neither class checks where focus moves. CI runs both classes in the `activity` phase, a step of its own in each Messages job. Together they take about seven and a half minutes on a local iPadOS 26 simulator, and hosted runners take up to twice as long: on December 28 and 29, before three of their 19 journeys were added, the Activity step took 10 to 15 of its 30 minutes on iPadOS 26 and 8 to 10 on 18; in seven runs of November 5–10, iPadOS 26 `messages-2` already took 33–45 minutes of its 46, and on November 9–10 the composer step took 19–27 of its 41, before the moderator cover's journeys joined it.
+`--surround-activity-open sheet` (Debug) opens the Activity list once at launch, as a sheet over the offline root, on iPad too; `game-popover` opens game 26268404 and then its in-game control's popover, which Game Detail presents from the control. `--surround-activity-actions succeed` (Debug) makes the offline service answer Accept, Reject, Withdraw and Rengo team assignments itself after 0.35 s. An accepted challenge starts an active game whose id is the challenge's plus 900000, live or correspondence as the challenge is, and a rejected or withdrawn challenge leaves its list. With `fail-once`, each challenge's first action fails and later ones succeed. `succeed-listed` answers as `succeed` does, but leaves each challenge in the service's lists, as OGS does until its next update, so only the app's own hiding takes it off the bar and the list. A Quick Match withdraw still goes to the offline socket, which never confirms it, so it fails after 8 s. Both flags need an Activity state, and the app stops at launch without one or with a malformed value. `ActivityListUITests` holds the list's journeys: each opener, the rows' actions and their results in place, offline dimming, and popovers that stay when their opener goes. At regular width every real opener shows a popover, so the journeys find the list by `activity.list` and check the style only where it is the point; the Searching card's popover journey runs on iPad only. `ActivityConversationUITests` holds the journeys that open Activity's conversations from the bar's "3 waiting", or the Now section's row, a draft typed in the list that Messages keeps, friend request results that keep their place in Messages' inbox until it goes off screen, and two of a conversation's own: the control that shows the live game that needs you, as the chip or as the icon with its badge, and the conversation going offline with its window, Send dimmed and its status line shown or hidden beside the root's. On iOS that journey drops the window's connection with the connection command below only once the conversation shows, so its 30 s of Reconnecting… start there however long the launch took. Those two have Mac branches, which run signed and under Automation Mode in Messages' pane, launched offline. The simulator has no VoiceOver, so neither class checks where focus moves. CI runs both classes in the `activity` phase, a step of its own in each Messages job. Together they take about seven and a half minutes on a local iPadOS 26 simulator, and hosted runners take up to twice as long: on December 28 and 29, before three of their 19 journeys were added, the Activity step took 10 to 15 of its 30 minutes on iPadOS 26 and 8 to 10 on 18; in seven runs of November 5–10, iPadOS 26 `messages-2` already took 33–45 minutes of its 46, and on November 9–10 the composer step took 19–27 of its 41, before the moderator cover's journeys joined it.
+
+`--surround-activity-state superchat` starts covered by the moderator cover in every window. The state starts WardenKestrel's superchat once per launch, so a window opened after Done stays uncovered. With an Activity state, `--surround-activity-connection offline` starts its socket down (`.reconnecting`); `online` is the default. `--surround-signed-out-offline` (Debug) starts a plain offline launch signed out, with every window's socket down the same way, for root screens with no account and no connection: the public games stay, the user's games, challenges and conversations go, and the connection commands below bring the socket back. The app stops at launch if it is combined with a capture, the App Review presentation or an Activity state. In every offline run except captures and the App Review presentation, with or without an Activity state, Debug commands stand in for OGS, and every window's service hears each one. Post them with `xcrun simctl spawn <device> notifyutil -p com.honganhkhoa.Surround.debug.superchat.<command>`, from a UI test through the Darwin notify center, or from the Superchat (Debug) menu on the Mac and in the iPadOS menu bar, whose disabled Covered or Not covered line reads the app's superchat store. The commands are `start` and `end` for WardenKestrel; `start-second` and `end-second` for SentinelHeron, a second moderator with no profile or history; `echo`, the moderator's own copy, which never covers; and `reconnect`, after which every window's socket authenticates again and OGS confirms it without a re-send, so the cover lifts once the 10 s re-send window passes. Two connection commands, `com.honganhkhoa.Surround.debug.connection.drop` and `com.honganhkhoa.Surround.debug.connection.restore`, are posted the same way: every window's socket goes to `.reconnecting`, as when the connection is lost, which freezes its games' clocks, and back; each logs `CONNECTION-DEBUG <name> services=<count>`. A third, `com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay`, belongs to `--surround-connection-outage-held` (Debug). With that option a window of the offline root waits an hour, not 30 seconds, before it says Can’t reach OGS, so an outage says Reconnecting… however long a journey's launch and its steps take, and the command passes the wait at once in every window. An outage that begins afterwards, by a Retry too, is held again; the 2-second rules keep real time; without the option the command does nothing. `SurroundJourneyUITestCase.launchApp` holds the timeout on both iOS and Mac so a slow XCTest launch cannot skip Reconnecting. Once the first status is visible, call `passUnreachableDelay(in: app)` to check Can’t reach OGS and Retry. On iOS this posts `.passUnreachableDelay`. A signed Mac test uses the offline Superchat (Debug) menu’s Advance Connection Timeout command (⌃⌥⌘U). `ConnectionStatusModelTests` checks the 30-second rule itself, and the held clock. For a device or the Mac, where `notifyutil` may not reach the app, `--surround-superchat-debug-script start@0,end@30,…` runs the commands at those seconds after launch; a malformed script stops the launch. Each command logs a `SUPERCHAT-DEBUG` line, and the cover's window logs lines that start with `NOTICES-COVER`, under subsystem `com.honganhkhoa.Surround`, categories `SuperchatDebug` and `NoticesCover`. XCTest still lists the elements under the cover, so UI tests assert that they aren't hittable. `SuperchatCoverUITests` holds the cover's journeys; on the Mac, those that post commands, turn the device or open links skip. Its link journeys hand a link to the running app with `XCUIDevice.shared.system.open`: `XCUIApplication.open` terminates the app and launches it again with the link, so the link would reach a fresh process. Its seven presentation journeys raise the cover over a sheet, a popover, an alert, a confirmation dialog, a context menu, the share sheet and a Safari view, and run only with `TEST_RUNNER_SURROUND_UI_SUPERCHAT_PRESENTATIONS=1`, because the share sheet and the Safari view are system UI that hosted simulators may draw differently. `testLargestTextLandscapeFits` launches offline at the largest text size and measures the cover by frames in landscape and portrait: the header with Reconnecting… under its title, and the end card with Done under its line. After changing the cover's wording, run that journey alone with `TEST_RUNNER_SURROUND_UI_LANGUAGE` set to a long language such as `fr`; the class's other journeys check English text. With `TEST_RUNNER_SURROUND_UI_SUPERCHAT_MIDWAY=1`, `testOwnGameNavigationAndSwitchingRemainResponsive` raises the cover over the open game after half its cycles, checks that the board underneath isn't hittable, ends the superchat, taps Done and finishes the remaining cycles; without it the journey is unchanged.
 
 `ActivityConversationUITests/testTheSidebarComesBackAfterALinksGameOverATypedReply` types a reply beside an iPad's open sidebar, follows a link to a game, and checks that Back brings the sidebar back. On iPadOS 27.2 the window's SwiftUI host took the keyboard's height from the tab container for a moment as the keyboard left. The app noted that size as the one with the sidebar beside content, and the sidebar stayed closed after the game. A page that comes together with its tab would also slide in squeezed to that height, which no test sees. The host now tracks no keyboard (`IPadTabBarController`), so the container keeps its height. In trials on iPadOS 18.6 and 26.5 it kept its height without that, so there the journey says little about it, and CI doesn't run iPadOS 27. There it needs a docked software keyboard and fails without one: detach the simulator's hardware keyboard first, as the `activity-bar` phase does.
 
@@ -867,7 +909,13 @@ The Duo's two journeys, `testTheDuosBarKeepsItsWidth` and `testTheDuosDrawerStep
 
 UIKit's list also has what is still opening or closing, and an open waits for that to settle. Before opens waited for it, a game opened 0.2 s after Home's Appearance began to open, or 0.3 s after a tap outside it, got three sets of bar items under a debugger on an iPhone on iOS 27.0. On the closed Duo so did a challenge's game when Appearance was tapped right after Accept, with the offline service's answer 0.35 s later (`--surround-activity-actions succeed`), and its control then presented three popovers and dismissed them all. No journey times an open that closely. In the tab container one function, `changeAccessory`, now runs both the bar's set and the unanimated clear after a fold or a turn, so what is asked inside either waits for it, and a tab-bar request goes before a recompute that waited with it (`ActivityAccessoryOrder.afterAccessoryChange`, in `ActivityBarModelTests`); before, that recompute ran first, from the record the request was about to change. By the code it set and cleared nothing more, since it read the records of the change just made. The host log of one unfold and one fold (iOS 27.1) shows no layout inside the unanimated clear: the layout comes inside the set that follows it. `openGameControlPopover` reads once whether the control is there. On an iPhone on iOS 27.0, about half a second after the control first shows in a game that was just pushed, the bottom bar is without its items for a tenth of a second: a test that looked every tenth of a second saw it in 5 of 38 runs. The helper used to read twice, and once the second read fell there, so it went for an overflow menu that was not there and its journey failed.
 
-The demo game's request is its window's (`DemoGameCoordinator`), so an open ends it as it starts to clear the window. Where a tab's own screen presents the demo, as Settings does on the Duo's open screen, a link used to leave that tab, the cover went, and the window's root presented it again, over the link's game. `testTheControlOpensAfterALinkClosedTheDemoGame` opens the demo from Settings, hands the app a link, and opens the control of the link's game; it reaches Settings from the account menu where the window has one, and from the window's own entries on an iPad and on the Duo's open screen. Before opens waited, and ended that request, it failed on the Duo's open screen: the cover was dismissed and presented again within 0.1 s while the game got 26 bar items, and the demo stayed over the game. On the closed Duo it passed all the same, in the one run made, but an iPhone on iOS 27.0 under a debugger dismissed Settings and the demo while it pushed the game, which got its five bar items three times. With the wait the game gets them once, after the demo has gone, and its control opens one popover.
+A demo belongs to its window (`DemoGameCoordinator`). In a single window, a link ends the demo and waits for its cover to close before opening the game. `testTheControlOpensAfterALinkClosedTheDemoGame` opens the demo from Settings, hands the app a link and opens the control in the linked game. It reaches Settings from the account menu where available or from the window’s own entries on an iPad or an open Duo.
+
+On the open Duo, leaving the Settings tab used to dismiss the cover and present it again within 0.1 s, leaving the demo over the game as the game received 26 bar items. The closed Duo passed the same check in one run. Under a debugger on iOS 27.0, an iPhone installed the game’s five bar items three times while dismissing Settings and the demo. Waiting for dismissal installs them once and opens one popover.
+
+On the Mac, the demo is a destination in the active tab. Back ends the session. Selecting another tab and returning keeps the board. A link routed through that same window clears its demo and store sheet. `StackRouterTests` checks those transitions and their isolation between windows.
+
+On Mac and on iPad with multiple windows enabled, `AppWindowCoordinator` can route a link to a different window to preserve a demo or an edited analysis branch. The iPad journeys record the original session and the open sessions before opening the link. With multiple windows enabled, they wait for a new active session that still lists the original. Then they check the controls in the receiving window, close it with Command-W and verify that the original presentation is still there. If a check fails first, teardown looks for that specific new session before trying to close it. Closing the linked window also keeps iPadOS 18 from restoring both sides of Split View in the next test.
 
 On iOS 27.2, opening a game link from another app over a locked theme’s demo could leave a visible game that took no touches. Settings and Game Options now push a locked tile’s page on the same stack as All themes. Home’s Appearance popover still uses a sheet because it has no stack.
 
@@ -1152,11 +1200,49 @@ xcrun xcresulttool export attachments \
   --output-path "$desktop_layout_output/attachments"
 ```
 
-The four fixed profiles are logical UIKit root-content sizes: narrow `900x600`, default `1200x760`, wide `1440x760`, and tall `1000x900`. The test captures Home, Public Games, Messages, Settings, About, the browser, and the active game at each size, then captures Home and the active game in the Mac's native full screen. That produces 28 fixed-size and two full-screen screenshots. Fixed-size window attachments include normal Mac titlebar chrome, so their total raster dimensions are larger than the requested content size.
+The four fixed profiles use logical UIKit root-content sizes of `900x600` (narrow), `1200x760` (default), `1440x760` (wide), and `1000x900` (tall). The test captures Home, Public Games, Messages, Profile, the browser, and the active game at each size. Eight more Home captures at `1200x760` cover the Now section with nothing waiting, a live turn, low time, a challenge, a search, several items, and two offline states. These use the Activity fixtures with their clock frozen. It opens Settings and About Surround from the app menu and captures each window once at its own size. Home and the active game also run in native full screen. That produces 36 screenshots. Window attachments include the Mac title bar, so their total raster dimensions are larger than the requested content size.
 
-The plan also runs a focused sizing contract without adding an attachment. It replaces the restored launch scene with a fresh `WindowGroup` scene and leaves the Debug geometry override disabled. The contract requires the SwiftUI root to settle at exactly `1200x760`, while `UIWindow.bounds`, `UIWindowScene.effectiveGeometry.systemFrame`, and XCTest's outer application-window frame must report the same settled outer size. The test then requests `800x500` and requires the usable root content to clamp to exactly `900x600`.
+The desktop Profile check combines `--surround-profile-content` with
+`--surround-compatibility-screenshots --surround-compatibility-scene home`.
+The Home fixture supplies the finished games. Check for ratings and game
+68301601 before capturing Profile. In the active game the participant sees
+the opponent and rank in the window title, including in Zen mode.
+
+The plan also runs a focused sizing contract without adding an attachment. Once Home is ready, it uses **File > New Window** and checks the new scene while the original window stays open. The Debug geometry override is disabled for both windows. The contract requires the SwiftUI root to settle at exactly `1200x760`, while `UIWindow.bounds`, `UIWindowScene.effectiveGeometry.systemFrame`, and XCTest's outer application-window frame must report the same settled outer size. The test then requests `800x500` and requires the usable root content to clamp to exactly `900x600`.
 
 Every launch uses the Debug-only offline fixture root, rejecting HTTP transport, and a no-op WebSocket, so the captures never contact OGS. The browser capture is intentionally the offline placeholder rather than live `WKWebView` content; verify the production browser separately during manual review. A passing run proves capture completeness, stable requested geometry and restoration, the fresh-window and minimum-size contracts, and the expected scene-specific window titles. It does not certify visual quality: review the exported images for clipping, excessive whitespace, weak hierarchy, and poor adaptive layout. Keep the result bundle and exported screenshot attachments together under the timestamped gitignored `.build/DesktopLayoutScreenshots-*` directory.
+
+### Native Mac listing pilot
+
+An opt-in test captures five offline windows for the listing. Each window
+is 1280 × 800 pt including its toolbar. The exported PNG keeps the native
+1× or 2× resolution and uses white behind the rounded window corners. Keep
+the app on one display with room for the full window for the entire test.
+
+Run one screenshot configuration at a time. For example, the App Store
+locale `ja` uses `ja-JP` from
+[`app-store-release-locales.json`](.github/ci-tools/app-store-release-locales.json).
+
+```sh
+pilot=".build/MacListing-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$pilot"
+TEST_RUNNER_SURROUND_MAC_LISTING_LOCALE=ja-JP xcodebuild test \
+  -project Surround.xcodeproj -scheme Surround -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst,name=My Mac' \
+  -parallel-testing-enabled NO \
+  -only-testing:SurroundUITests/CompatibilityScreenshotTests/testMacNativeListingScreenshots \
+  -resultBundlePath "$pilot/ja-JP.xcresult"
+python3 .github/ci-tools/export-mac-screenshots.py \
+  --result-bundle "$pilot/ja-JP.xcresult" --locale ja \
+  --screenshots-root "$pilot/screenshots"
+```
+
+Review Home, the active game, Analysis, Public Games and Messages for
+clipping, language, fixture data and unwanted popovers. The exporter
+keeps the original attachments and records their hashes in `source.json`.
+Each language needs a new result bundle and a fresh locale folder. Use
+the [offline Mac screenshot review](.github/ci-tools/AppStoreConnectTool/README.md#offline-mac-screenshot-review)
+with the same screenshots root before using these files for a release.
 
 ## Signed local Mac Catalyst UI tests
 
@@ -1173,13 +1259,575 @@ xcodebuild test \
 
 `-only-testing` selects which tests run, not which targets build, so this command also compiles `SurroundTests`; both test targets therefore need the Catalyst deployment-target override described under [Deployment target validation](#deployment-target-validation).
 
-Hosted CI remains compile-only for Catalyst. The deterministic Catalyst UI journeys are run locally on an unlocked Mac.
+Hosted CI builds the Catalyst app and widget and runs the unit tests.
+Run the deterministic Catalyst UI journeys locally on an unlocked Mac.
+Quit any personal session of the same bundle before using Xcode UI
+automation. XCTest may terminate and relaunch that bundle.
+
+For a focused check of the Mac Home toolbar, replace the last argument above with these selectors.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacHomeLayoutAndThemes \
+-only-testing:SurroundUITests/SurroundUITests/testMacHomeThemeTrialReturnsToHome \
+-only-testing:SurroundUITests/SurroundUITests/testMacHomeNewGameAndPreferredSettings \
+-only-testing:SurroundUITests/SurroundUITests/testPreferredSettingsMenuStartsFromSavedSetups
+```
+
+For challenge cards on Home and in New Game, run these offline journeys on iPad and iPhone. On Mac replace the last test with `-only-testing:SurroundUITests/ProfileUITests/testMacRengoPlayerNameOpensProfileWithoutTeamActions`.
+
+```sh
+-only-testing:SurroundUITests/ActivityListUITests/testHomeChallengeActionsFollowTheConnectionWhileTheProfileStaysAvailable \
+-only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptExplainsAnUnconfirmedReplyAndWaitsForAnExplicitRetry \
+-only-testing:SurroundUITests/ActivityListUITests/testHomeAcceptStaysOnHomeForACorrespondenceInvitation \
+-only-testing:SurroundUITests/ActivityListUITests/testRengoOrganizerAssignsAndUnassignsWithoutStartingAGame \
+-only-testing:SurroundUITests/ProfileUITests/testChallengeIdentityOpensProfileWithoutAccepting \
+-only-testing:SurroundUITests/ProfileUITests/testRengoPlayerMenuOpensProfileForNonOrganizer
+```
+
+- Home offers the profile while offline. Accept and Reject are disabled
+  and read Reconnecting… until the window reconnects.
+- The lost-reply fixture fails once. Acknowledge the warning. Only the
+  second explicit Accept opens the live game. A correspondence invitation
+  adds the game to Home and leaves Home visible.
+- With VoiceOver, check that Accept and Join identify the right player,
+  board and clock. On Mac, compare the tooltip with the spoken value. The
+  profile entries must work independently of the challenge actions.
+- On Mac, a visitor clicks a player's name to open their profile. Only an organizer gets team assignment menus.
+  Back returns to the same category without joining the challenge.
+- In the organizer fixture, move AmberKite to Black. Start becomes
+  available when the third assigned player appears. Open the same menu
+  again. It offers White and Unassign. Unassign the player and verify
+  that Start is disabled again, leaving the game unstarted.
+- `OGSServiceEventTests` uses URLProtocol to delay an assignment while
+  a second window tries to start or cancel the game. It also checks
+  roster updates arriving before the HTTP reply, a player joining,
+  challenge removal, a closed card and a new sign-in.
+- `AppRouteTests` and `ActivityResultsTests` cover the original window
+  closing, a new game or sheet taking its place, and a local edit made
+  while an accepted game loads. Accept two games in the same window
+  and deliver their replies in reverse order. The second choice must
+  stay in front even if its board is loading or a moderator message
+  covers the window. A later pick in Public Games keeps focus.
+
+`ChallengeBehaviorTests` covers the information attached to each action.
+`OGSServiceEventTests` checks both formats of the seek graph, the removal
+of stale offers and the order of live and correspondence games within
+each category. `OGSServiceIsolationTests` checks that a failed request
+releases its control and a reply from an earlier sign-in cannot open a game.
+`StackRouterTests` checks that a confirmation can dismiss only the form
+that sent the request.
+
+A Rengo organizer can manage a game without a place on either team.
+`testSeekGraphKeepsAHostedGameWithoutTeamMembershipUntilItEnds` covers
+the send, loss of the connection, a fresh listing and the start of the
+game. `testSeekGraphReplacementsKeepOnlyCurrentChallengeRoles` also
+checks that a host on a team counts once and that changing roles removes
+the old actions.
+
+For the shared form, run these selectors on iPad and iPhone.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testAdvancedTimePreservesPeriodsAndShowsTheEstimatedBoardSpeed \
+-only-testing:SurroundUITests/SurroundUITests/testCustomGameKeepsColorAndKomiWhenReturningFromAdvancedRules \
+-only-testing:SurroundUITests/SurroundUITests/testPreferredSettingEditorRetainsRulesAcrossNavigation \
+-only-testing:SurroundUITests/SurroundUITests/testPreferredSettingRemovalAsksFirstAndKeepsUnconfirmedSettings \
+-only-testing:SurroundUITests/SurroundUITests/testQuickMatchCorrespondenceAllowsAnotherSearch
+```
+
+- Add a Japanese Byo-Yomi period, choose Fischer and switch back.
+  The new count should survive. Switch to Blitz and choose Fischer on
+  the 19×19 board. The estimate should say live. On returning to
+  Byo-Yomi the estimate should disappear.
+- Choose Random and then White in an unranked game. Change komi by half a
+  point in Advanced Rules. Go back and reopen the page. White and the new
+  komi should persist. Restoring standard komi hides the stepper.
+- Edit the first saved setup and choose AGA rules. The offline fixture
+  cannot confirm a save. Dismiss the error and check that AGA is still
+  selected and Save is available again.
+- Cancel removal of the first setup. Confirm a second attempt and dismiss
+  the offline error. Both setups must remain available.
+- In landscape on a short phone, tap a second board size once. The size
+  and speed choices should be side by side, below the search summary.
+
+`ChallengeTests/testOutgoingClockSteppersCannotEditTheNewSystem`
+holds on to an old stepper binding while switching from Japanese to
+Canadian Byo-Yomi. A late change to the shared period length must
+leave both saved values intact.
+
+`SurroundTests/OGSServiceIsolationTests` uses an injected socket to
+exercise concurrent edits, reconnects, stale responses, account changes
+and preservation of web settings when another entry changes.
+
+The layout journey checks that visiting All Themes clears the badge, switches to List, opens a game and returns to Home. One drag must take the window from `1200x760` to `900x600`. The Debug window positioner sets the launch size, then leaves live resizes to the user. The journey checks that the Home heading and actions stay in the window’s title bar after navigation, switching between List and Boards, and a second resize cycle. Its screenshots show both layouts in Dark Mode and the theme browser.
+
+The theme trial starts at `900x600`, selects Surround Studio and Classic by clicking their previews, then scrolls between the tiles to reach Frost & Pine. It tries the locked theme in a demo game, returns to Home and reopens the browser to check the saved selection. The New Game journey opens and closes the composer at 900 × 600, quits, then repeats the clicks at 1200 × 760. It also opens the Preferred Settings editor from the arrow in the title bar. The saved setup journey opens the opponent picker.
+
+For a focused check of Mac menus and Settings, use these selectors.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsWindow \
+-only-testing:SurroundUITests/SurroundUITests/testMacRankSettingUpdatesHomeAndAnOpenGame \
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsThemeTrialAndReopen \
+-only-testing:SurroundUITests/SurroundUITests/testMacSettingsCanOpenADemoAfterTheLastMainWindowCloses \
+-only-testing:SurroundUITests/SurroundUITests/testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow \
+-only-testing:SurroundUITests/SurroundUITests/testTopLevelNavigation
+```
+
+The first journey opens Settings twice with ⌘, and checks that a single window keeps its selected tab. It visits all five tabs, opens and dismisses All Themes, and starts a demo game in the main window from Gameplay. The result bundle includes window screenshots of Appearance and Gameplay. The second journey tries a locked theme in the demo, closes and reopens Settings, and verifies the saved theme is unchanged. The third opens Settings from two main windows and checks that the demo goes back to the second one. The last checks the sidebar, app, File, View and Help menus and opens the local credits and shortcut guide without following external links.
+
+These Mac Settings checks simulate notification permission for a supporter. They leave the Mac's notification preferences unchanged. Denying permission leaves the switch off and offers a link to System Settings. Granting permission lets the player choose individual events. Turning notifications off, switching tabs and turning them back on preserves the choice for My turn.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
+-only-testing:SurroundUITests/SurroundUITests/testMacNotificationChoicesSurviveTurningNotificationsOffAndBackOn
+```
+
+The Mac game and form checks also run offline.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacGameLayoutMovesPanelsAndRemembersPositions \
+-only-testing:SurroundUITests/SurroundUITests/testMacDraggingPanelTitlesKeepsTheBoardAndOtherPanelOpen \
+-only-testing:SurroundUITests/SurroundUITests/testMacViewMenuNamesPlaybackWhenAnalysisIsDisabled \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatVariationOpensInAnalysisOnlyOnRequest \
+-only-testing:SurroundUITests/SurroundUITests/testMacNewGameUsesNativeSelectionsAndKeepsSearchActionsSeparate \
+-only-testing:SurroundUITests/SurroundUITests/testMacNewGameFitsTranslatedGameAndSpeedChoices \
+-only-testing:SurroundUITests/SurroundUITests/testMacPublicGamesLaunchesWithIncreasedContrast \
+-only-testing:SurroundUITests/SurroundUITests/testMacPanelDirectionsAndChatUseFrenchLabels \
+-only-testing:SurroundUITests/SurroundUITests/testMacStoreMenuKeepsOneFooterAcrossPages \
+-only-testing:SurroundUITests/SurroundUITests/testMacLiveClockPrecedesTheLapsedThemeAndItsPurchaseOptions \
+-only-testing:SurroundUITests/SurroundUITests/testMacOwnedThemeShowsTheActualSavedChoice \
+-only-testing:SurroundUITests/SurroundUITests/testMacDemoTravelsWithItsBoardAndReturnsToHome \
+-only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft
+```
+
+The store journeys visit Themes and Support in both directions and check the controls in the footer. After a tier ends, Home keeps the live clock above the notice and opens the individual theme from it. An owned theme’s page shows the saved game theme even if a different one is selected. These offline checks never start a purchase or restore. The demo journey resizes a window with a stone waiting for Submit, then plays, undoes and clears the local board. In the game layout journey, opening Analysis along the bottom and swapping the panels must survive a resize. Reopening a game should remember the chosen panel positions.
+
+The drag check starts from the panel heading. Releasing Chat over the center leaves the board alone. Dragging it to the left preserves an unsubmitted stone. Moving Analysis to the bottom and then to the occupied left side brings Chat to the right. Right-click a heading to choose a position without dragging. The Game Layout popover and View menu use the same positions.
+
+The translation checks select a language on each launch. At the 900 × 600 pt
+minimum, New Game should show the complete German challenge label and the
+Brazilian Portuguese correspondence option. The Quick Match fixture includes
+both activity indicators. With 9×9, 13×13 and 19×19 selected, all clock names
+and the last line of the legend should fit above the footer before scrolling.
+Check German, Brazilian Portuguese, Vietnamese and Thai. In French, the Chat
+button must accommodate “Discussion” and choosing “Gauche” must move Chat to
+the left of the board.
+
+The Public Games check opens that tab directly with increased contrast and larger text in the test window. Refresh must stay visible and disabled while offline. This also exercises toolbar installation before any resize.
+
+## Mac and iPad window checks
+
+For an offline check of commands, pointer input and handoff, use these
+selectors with the signed Mac command above.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testMacWindowShortcutsPreserveTheSelectedTabsAndCycleThroughTurns \
+-only-testing:SurroundUITests/SurroundUITests/testMacToolbarShowsTheNextTurnWithoutTakingClockSpace \
+-only-testing:SurroundUITests/SurroundUITests/testMacDirectGameLaunchKeepsEachToolbarButton \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatKeepsTheUnreadCountWhenOnlyItsIconFits \
+-only-testing:SurroundUITests/SurroundUITests/testMacGameKeysRespectThePendingStoneAndChatFocus \
+-only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
+-only-testing:SurroundUITests/SurroundUITests/testMacCoordinateEntryCanOnlyStageALegalStone \
+-only-testing:SurroundUITests/SurroundUITests/testMacBoardReadingDescribesThePendingStoneAndReturnsToTheLivePoint \
+-only-testing:SurroundUITests/SurroundUITests/testMacHoverShowsAndClearsTheGhostAtTheSamePointAfterResize \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatPointerReturnsToThePinnedPreview \
+-only-testing:SurroundUITests/SurroundUITests/testMacChatUpdatesKeepAStagedStoneAndAPinnedVariation \
+-only-testing:SurroundUITests/SurroundUITests/testMacMovesAnalysisOnlyWhenNoPendingStoneOrDraftWouldBeLost \
+-only-testing:SurroundUITests/SurroundUITests/testMacNarrowGameWindowPreservesTheBoardAndLeavesHomeAlone \
+-only-testing:SurroundUITests/SurroundUITests/testMacMovesTheLiveDemoWithItsTrialAndUnsubmittedStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
+-only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
+-only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
+-only-testing:SurroundUITests/SurroundUITests/testMacDeniedNotificationPermissionLeavesTheSwitchOff \
+-only-testing:SurroundUITests/SurroundUITests/testMacNewWindowStartsAtHomeAndLeavesTheOtherGameAlone \
+-only-testing:SurroundUITests/SurroundUITests/testMacReplayingTheMainBookmarkRestoresPanelsButKeepsChatDraftsPrivate \
+-only-testing:SurroundUITests/SurroundUITests/testMacDroppingAGameOpensTheSourceAndFileCanKeepACopy \
+-only-testing:SurroundUITests/SurroundUITests/testMacGameLinksFocusAnExistingStudyAndReleaseClosedWindows \
+-only-testing:SurroundUITests/ProfileUITests/testMacBackAndProfileGamePicksStayWithTheirGameWindow \
+-only-testing:SurroundUITests/ProfileUITests/testMacSettingsHistoryKeepsTheOriginalGameAndReusesItsOwnWindow \
+-only-testing:SurroundUITests/ActivityBarUITests/testTheMacsGameActivityPopoverTracksItsToolbarItem \
+-only-testing:SurroundUITests/ActivityBarUITests/testMacLiveGameMenusKeepNowAndActivityInTheirWindow \
+-only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft \
+-only-testing:SurroundUITests/ActivityConversationUITests/testMacActivityConversationFitsItsHeadingAndBothActionsBesideBack \
+-only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
+```
+
+On an empty Home tab, opening a game link should use the current window.
+Open another link while you’re studying a different board. The original
+window should keep the study. On iPad, use the arrow keys in the link
+editor while Analysis is active in a separate window. The caret should
+move and the board should stay in place. In a challenge opened from
+that window, Back from Rules should return to the unfinished challenge.
+
+The Mac hover test checks the same point before and after a window resize.
+`BoardPositionTests.testBoardPressMustFinishOnItsOriginalGridAndPosition`
+covers a change *during* a press, including a return to the original size.
+On a simulator, `testAnalyzeBoardQuickTaps` and `testAnalyzeBoardDragOutsideCancels`
+cover a quick release and a drag off the board.
+
+On the plain offline fixture, add `--surround-ui-incoming-game-chat` to
+enable Receive Game Chat in the Superchat (Debug) menu. Control-Option-
+Command-G delivers a variation, then a reply. The pointer test checks
+that hovering leaves a staged stone and its Escape key available, and
+that the reply leaves a pinned variation on the board.
+
+The replay journey keeps a copy of the first window's encoded bookmark
+in memory for the second to read through the normal restoration code.
+It tests the destination and panels without writing to the user's saved
+window. The regular New Window journey starts the second window at Home.
+
+For a separate **Mac quit and relaunch** check, use a Debug fixture build
+with a separate bundle identifier and window restoration enabled. Launch
+the same build twice with these arguments and a normal Quit in between.
+
+```text
+--surround-ui-testing --surround-home-states --surround-ui-restore-windows
+```
+
+Start with an isolated build that has no saved windows. On the first launch
+and again with **File > New Window**, check that Home has `1200x760` points
+of usable content. At the standard 52 pt toolbar height, both outer windows
+measure `1200x812`. The desktop sizing test above checks the second path.
+This launch mode leaves the first window and later resizes to the system.
+Close the new window and resize the original to a distinct size.
+
+Open a game on Home, show Analysis and Chat, and type an unsent draft.
+Open another game in its own window. Leave both windows open at Quit.
+On relaunch, compare each window's game, panels and frame. The chat field
+should be empty and no pending move should return. If the system starts
+a fresh session, record that outcome separately from an incorrect route
+in a reopened session. The fixture uses a separate bookmark key and lets
+the system manage the windows. Omit the restore flag to return to the
+usual single-window setup. Screenshot and replay runs ignore the flag.
+
+`testMacOfflineRelaunchStartsWithOneWindowAtTheNewSize` checks the
+ordinary offline setup. It quits with two main windows and requests
+a different size on the next launch. `launchMac` waits for the content
+size to settle before any commands can open additional windows. After
+launch, live resizing stays under the test's control.
+
+On a multiwindow iPad simulator, use the normal iPad destination and these
+selectors. Repeat in a resizable window. The multiwindow journey needs a
+device and multitasking mode that can create a second scene.
+
+```sh
+-only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadDedicatedBoardYieldsArrowKeysToTheLinkEditor \
+-only-testing:SurroundUITests/SurroundUITests/testIPadBackFromRulesKeepsTheDetachedChallenge \
+-only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
+-only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
+-only-testing:SurroundUITests/SurroundUITests/testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone \
+-only-testing:SurroundUITests/SurroundUITests/testAnalyzeControlBarNavigatesAndDeletesBranch \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardExtendsAnAnalysisBranchWithoutStagingALiveStone \
+-only-testing:SurroundUITests/SurroundUITests/testKeyboardMarksAndClearsTheLastStoneInAnalysis \
+-only-testing:SurroundUITests/SurroundUITests/testScoringCoordinatesReviewEveryPointAndOnlySendAnExplicitEdit \
+-only-testing:SurroundUITests/SurroundUITests/testDemoKeyboardPreviewsOnlyLegalStonesAndAwaitsSubmit \
+-only-testing:SurroundUITests/SurroundUITests/testIPadGameShortcutsEnterAndLeaveZenInTheSelectedTab \
+-only-testing:SurroundUITests/SurroundUITests/testIPadTurnShortcutsProtectAPendingStoneAcrossTabs \
+-only-testing:SurroundUITests/SurroundUITests/testIPadDraggingAGameOpensTheSource \
+-only-testing:SurroundUITests/SurroundUITests/testIPadGameRowOffersShareAndOpensADedicatedGame
+```
+
+In portrait, drag across the first two games in Your move. Move sideways
+as the first board lifts so the gesture does not scroll Home. Check that
+the first game opens when you drop it on the second board. Holding
+still for longer opens the context menu. Check Copy Game Link and Share
+there, then open the game in a separate window.
+
+On both Mac and iPad, Command-L opens Enter Coordinate when it is the
+player's turn. Type A19 and press Return to stage the stone. Command-L
+must then be unavailable, and Escape must restore the live board.
+
+With the stone tool selected in Analysis, enter A19 using Command-L.
+The coordinate sheet should say Add to Analysis. The next sheet must
+report A19 as occupied. Escape cancels the second entry. Check that the
+arrow keys follow the new branch and that closing Analysis restores the
+original board with no pending move. Playback must keep entry disabled.
+
+Run the iPad check in both a tab and a separate game window. In Analysis,
+press Left Arrow to step back, Command-Left to reach the initial position
+and Command-Right to return to the live move. Command-Option-L focuses
+Chat, replacing Analysis on iPad. In the chat field, type `ab`, press Left
+Arrow and type `c`. Check for `acb` and an unchanged board. Close Chat with
+Command-Option-C and press Left Arrow. The board stays live. Reopen
+Analysis with Command-Option-A and press Left Arrow to step back one move.
+On iPadOS 18, repeat with Home beside the game in Split View.
+On Mac both panels can stay open. While typing, the arrow keys belong to
+the field in either layout.
+
+Choose Letters and enter J13, the last stone in the fixture. This places
+label A. Adjust the board to row 13 to hear its label. Enter the same
+point again to remove the label. No stone should move.
+
+In the game-analysis scene, inspect each of the three moves numbered 43.
+The main line and one variation both play Black at B7. The other
+variation plays Black at C12. The spoken values and Mac tooltips must
+distinguish all three. The selected variation ends with White at F17 on
+move 46. Switching to the main line should show White at F8.
+
+Mac journey tests read the board’s text through an extra accessibility
+element in the offline fixture. Catalyst gives XCTest a numeric slider
+value for the real adjustable board. Its spoken description is available
+to VoiceOver. Launch without the board text probe for accessibility audits.
+
+During scoring, Command-L opens a review for either player. The scoring
+fixture gives White two marked stones at E2 and F2 and marks A1 as neutral.
+A second plain Return leaves the review open. Escape cancels. On Mac,
+Command-Return invokes Send Change from the review. This restores both
+stones and leaves the neutral point alone. The offline socket
+echoes the new set of marks locally so you can inspect it by reopening the
+sheet. On a simulator, use the visible Cancel and Send Change buttons.
+
+In the demo the first ten moves are already on the board. D4 is occupied.
+Enter A19, review the stone, then press Command-Return to play move 11.
+The Mac check enables automatic submission first. A typed coordinate still
+waits for approval. Clicking K10 should then play White's reply immediately.
+
+The iPad keyboard checks enter Zen with Control-Command-Z, leave it with
+Escape and return to the same game after changing tabs. A stone
+placed on Home must stay at A19 even if the player tries the previous
+game shortcut in Public Games. Escape clears the stone and allows the
+next game shortcut again.
+
+On the iPad simulator, XCTest can report the named Return, Escape and
+Control-Tab keys without delivering them to the app. Use a newline for
+Return, including with Command held. In the demo, plain Return leaves A19
+pending and Command-Return plays it. Reopen Enter Coordinate, stage A18,
+tap K10 once to replace the preview and use Submit to play K10.
+
+The other simulator journeys toggle Zen with Control-Command-Z, clear a
+stone through More actions and open the first waiting correspondence
+game through Active Games. Repeat the steps above with a hardware
+keyboard or direct simulator key events.
+Control-Tab should open that same game, and Control-Shift-Tab should go back.
+After pressing Return on occupied D4, correct it to A19 without touching
+the field again. The Mac and physical iPad journeys use the actual keys.
+
+The dedicated game journey relaunches with a game window still open.
+On iPadOS 18, closing Home first leaves the game on its own. Restoring a
+Split View pair can otherwise start the app without XCTest’s launch
+arguments. The test checks the new launch’s scene probe and Home game.
+The fixture marks its own game scenes so it can dismiss an earlier one
+after the main screen appears. Signed-in sessions use normal restoration.
+
+Both sides of Split View can be active. Before pressing Command-W, tap
+the offline scene probe in the intended pane. The Analysis restoration
+check verifies the surviving study by its original session ID.
+
+Check the following behaviors when reviewing a change to game windows.
+
+| Exercise | Expected result |
+| --- | --- |
+| Open two games, then open the first again | One window per game. Its title identifies the game. Go commands that change games are disabled there. |
+| Open the same game in a main and a dedicated window | During submission, both wait for that game. A refusal permits another try. If a reply is lost, the app refreshes the board without replaying the move. A second game stays usable. |
+| Move a game with a selected analysis branch | The main stack goes back after the new board receives the selection, branch choices and annotations. Editing the study during the handoff keeps the original open. An existing game window keeps its own work. |
+| Open the same scoring game twice and change a group in one window | Both wait for the edit. A confirmation for the previous score closes. A timeout lets either window refresh once, even after the sending window closes. A snapshot updates both boards without repeating the edit. |
+| Enter an invalid point, an occupied point and a legal point | Only a legal coordinate stages a stone. Return leaves it pending even with automatic submission enabled. Escape clears it. A position change invalidates the sheet. |
+| During scoring, press a group and release outside the grid or over another group | Only the group at release can change. Releasing outside, switching tools, resizing, leaving the scene or receiving a changed proposal cancels the edit. An empty intersection can still mark territory. |
+| Hover a point, then a chat variation and leave each | A preview never submits a play or pins a variation. Any pinned preview returns after hover ends. |
+| Type in Chat, then use the arrow keys | The insertion point moves and the board stays put. Pass, resignation, cancellation and score acceptance require confirmation. |
+| Drop a game URL from a browser, then a line of selected text ending in a newline | Both reach the intended board. A different URL in a link’s label cannot override its target. File drops are ignored. `OGSGameLinkTests` checks that all reads start before the drop callback returns. |
+| Drag or paste a second game while one is open | The new game opens separately when supported. Otherwise ask before replacing the board. Changing selection or account, closing the window, starting another drop or opening the link field cancels the read. A late reply leaves the new destination alone. |
+| Stage a stone on Home or in a game opened from a profile, then follow a widget link | With multiple windows enabled, a link to the board at the top of another tab reveals it. A link to Home or to another game uses a different window. The stone stays pending. |
+| Start a variation or annotate a position. Open a link for another game, then one for this board | The study stays in its original tab. A different game can open separately. Returning to the study keeps the selected branch and marks. |
+| Annotate a Home position, open a profile over it and switch tabs | Both turn shortcuts stay disabled until the board is visible again. The annotation survives. |
+| Start a challenge on Home. Edit it, open the opponent picker and switch tabs | Turn shortcuts stay disabled until the Home form closes. A challenge on a different tab stays there when you cycle turns. On a multi-window system, a Home widget link preserves the form and its values. When closing New Game, check that another window’s challenge list still updates. |
+| Leave a demo stone pending, then switch tabs | Move Game to New Window is unavailable on an empty tab. Returning to the demo restores the command. The new demo window retains the trial and pending stone, and cannot move again. |
+| Close the last main window while Mac Settings is open. Try a demo from Gameplay | A new main window presents the demo. Settings stays open. Turn shortcuts stay disabled for this Home demo, even from another tab. Back reveals Home and restores turn cycling. |
+| Reopen the app with window restoration enabled | Restore the main destination for the matching account and each game’s panel mode. A pending notification takes priority. No online move is submitted or replayed. |
+
+### Mac accessibility reports
+
+To compare Home, Game, Analysis, Public Games and Messages at the minimum
+window size, run the local Catalyst UI command with
+`TEST_RUNNER_SURROUND_MAC_ACCESSIBILITY_REVIEW=report` and this selector.
+
+```sh
+-only-testing:SurroundUITests/CompatibilityScreenshotTests/testMacAccessibilityReview
+```
+
+Each scene gets two native window captures and a JSON audit per capture.
+Compare light appearance with dark appearance at increased contrast and
+Accessibility 3 text size. The fixture overrides traits on its own window
+and checks that UIKit applied them. System preferences stay unchanged.
+The board exposes its spoken value during this review. Other offline journeys
+keep their machine-readable board values unless they explicitly request
+`--surround-ui-read-board`. Review the issue descriptions, frames and
+identifiers in the test result.
+The audit can include system controls. A passing report run means the
+captures and audits completed. Use `strict` to fail on any reported issue.
+Check VoiceOver speech, keyboard traversal and reduced effects separately.
+
+In New Game, use VoiceOver to adjust the correspondence game count. It
+must stop at one on the way down. Open Custom and check that VoiceOver
+offers a single adjustable field for each setting. Listen for the board
+dimensions in intersections and clock values in time units.
+
+- Start at 19×19 and decrease Height. Both dimensions should read 13.
+  Increase Width and check that both return to 19. Turn off Ranked and
+  choose Custom under Board size. Width and Height now change independently.
+- Increase Handicap from None and decrease it again. Enable the rank
+  restriction and adjust each rank by one. Custom komi changes in half points.
+- Check all five clocks in Advanced time settings. With Japanese Byo-Yomi,
+  increase 10 minutes to 12, then go back. Periods changes by one, while
+  30 seconds per period steps down to 25. In Canadian Byo-Yomi, the number
+  of stones per period changes by one. Return to Japanese Byo-Yomi and
+  verify that the edits survived. Selecting the same option again also
+  leaves its values alone.
+- Pick Fischer and raise the starting time or increment above the maximum.
+  The maximum must rise with it. Choose Blitz and its default Fischer clock
+  on 19×19. The speed estimate should read live. Switch to Japanese Byo-Yomi
+  to clear the estimate. Cancel without creating a challenge.
+
+### System integration and release checks
+
+The offline fixtures never request push access, buy a product or contact
+OGS. They reset their preferences at launch. Unit tests cover restoration
+records and routing. Check system-managed restoration with a signed
+installation that retains its data.
+
+- Use VoiceOver to read the board, adjust through rows, enter a point and
+  review the pending stone. Repeat with Full Keyboard Access, Increase
+  Contrast, Reduce Motion, Reduce Transparency and larger text. At minimum
+  width verify both clocks, the turn indicator and each action. Compare
+  portrait, landscape, full screen and an external display on iPad.
+- With Reduce Motion, switch games, enter and leave Zen, and open a
+  variation. Check that the app adds no movement to these changes.
+  With Reduce Transparency, Themes has a solid background. Increase
+  Contrast strengthens its edge and the controls beside the clocks.
+  Differentiate Without Color adds a mark under each selected panel button.
+- With two windows on the same account, close one and check the other
+  still receives updates. Put all windows in the background, then bring
+  both back. Expect one reconnect and one overview refresh. Only the
+  focused game should speak a countdown. A visible live game must retain
+  its own sleep prevention claim.
+- The Mac shows pending activity through Now and Activity. Foreground
+  delivery stays quiet on a main window or the matching game. With Settings,
+  a different game or a dedicated demo in front, expect a silent banner.
+  Only clicking it should navigate. A tap focuses the dedicated game window
+  first. On a multiwindow system, it next looks for a main window already
+  showing that game, leaving the front window's unrelated board alone.
+  A matching board with a staged stone or local study can be uncovered
+  behind another tab. Keep profiles and sheets over that board in place.
+  Route other games to a main window that can take them without losing
+  work. Open a new window if needed. Check the same protection with a
+  widget link, including when Settings is the last Mac window.
+- `AccountSessionTests` switches accounts while a game window is opening.
+  Signing back into the same account before attachment must not revive
+  the previous session’s board or close its source page. The pending
+  window remains unique and a local demo can complete its own transfer.
+- Start a private draft and scroll back in a conversation opened from a
+  game window’s player profile. Navigate away and back to check that
+  both survive. Sign out or switch accounts in a second window and then
+  return to the first account. Each window should start with an empty
+  composer and a fresh reading position.
+- Check signed development and distribution push environments, cold
+  and warm opens, denied permission, Dock correspondence counts and the
+  macOS widget after a move, logout and account switch. Mac uses plain
+  notifications. Rich content and service extensions are iOS-only.
+- Open Notifications in Mac Settings from a production build. A new
+  opt-in takes effect after permission is granted. Denial offers a path
+  back to System Settings. Return to Surround after granting access,
+  then verify the event switches. OGS Beta has no companion push service.
+  The offline denial journey uses a fixture Supporter and
+  `--surround-ui-deny-mac-notifications` without accessing macOS settings.
+- On clean install and upgrade, verify the production and Beta containers
+  remain independent. Check sign-in, logout, network recovery, browser
+  links, the system share sheet, clipboard and Finder drag and drop.
+  Use an authorized sandbox account for purchase, restore and lapse checks.
+- Review the privacy disclosures, support links, release notes, signing
+  and [desktop screenshot set](.github/ci-tools/AppStoreConnectTool/README.md)
+  against the exact build. The offline screenshot review writes no store data.
+
+## Mac Catalyst unit tests in CI
+
+The `catalyst-build` job runs the hostless unit bundle with local ad hoc
+signing. This also compiles the app, widget and UI tests. No developer
+identity, Apple service entitlement or GUI session is needed. Use these
+overrides only for the unit run and keep its build products separate from
+signed local UI tests.
+
+```sh
+mkdir -p TestResults
+xcodebuild test \
+  -scheme Surround \
+  -project Surround.xcodeproj \
+  -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst,name=My Mac' \
+  -derivedDataPath .build/catalyst-unit-tests \
+  -parallel-testing-enabled NO \
+  -enableCodeCoverage NO \
+  -resultBundlePath "TestResults/Catalyst-$(date +%Y%m%d-%H%M%S).xcresult" \
+  -only-testing:SurroundTests \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+  CODE_SIGN_ENTITLEMENTS= SWIFT_EMIT_LOC_STRINGS=YES
+```
+
+CI retains the result bundle for 14 days, including failures. After a
+successful build it also saves `CatalystLocalizations.json` with the test
+results. This report is informational. It checks strings extracted from
+the Catalyst app, catalog coverage in every project language, format
+arguments and plurals. The first parent supplies existing plural and
+formatting exceptions. For a pull request's test merge this is its base.
+
+To reproduce the report after the build above, choose a comparison
+revision such as the base of your branch and use the same derived data.
+
+```sh
+git show origin/main:Surround/Localizable.xcstrings > TestResults/Previous.xcstrings
+intermediates=.build/catalyst-unit-tests/Build/Intermediates.noindex
+python3 .github/ci-tools/validate-localizations.py --all-locales \
+  --structure-baseline TestResults/Previous.xcstrings \
+  --stringsdata-root "$intermediates/Surround.build/Debug-maccatalyst/Surround.build/Objects-normal" \
+  --output TestResults/CatalystLocalizations.json
+```
+
+The report lists Swift files and line numbers for missing or stale
+keys. Use the real screen's translated title in previews. Mark English
+diagnostics used only by a Debug fixture with `Text(verbatim:)` so
+they stay out of the catalog. Every key the app target still extracts
+must have an active entry.
+
+### Inspecting a built Mac product
+
+Use the bundle checker against the app inside a build or export. Pass
+`production` or `beta` for the server, then `build`, `development` or
+`distribution` for the expected signing environment.
+
+```sh
+xcrun swift .github/ci-tools/validate-catalyst-bundle.swift production development \
+  "$derivedData/Build/Products/Debug-maccatalyst/Surround.app" \
+  Surround/Localizable.xcstrings
+```
+
+CI uses `build` to inspect the app and its sole WidgetKit extension, the
+channel identifiers, URL scheme, versions, minimum OS, multiple-window
+support and privacy resources. Pass the matching source catalog as the
+optional last argument to check both products’ language folders, translated
+string values and plural entries. CI includes this packaging check even
+when the separate source coverage report is informational. For a build
+from another revision, use that revision’s catalog.
+
+Signed checks also validate both code
+signatures, common team, app group, sandbox and outgoing network access,
+and the app's push environment. Use `distribution` on the exported app
+to catch development push signing or an enabled debugger entitlement.
+Verify delivery and purchases separately on the signed installation.
+
+The app, widget and both iOS notification extensions compile the shared
+service. Each target copies [PrivacyInfo.xcprivacy](Surround/PrivacyInfo.xcprivacy)
+with the [API reasons](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)
+for local and app group preferences, elapsed-time calculations and
+pruning the app's own finished-game cache by modification date. Review
+the archive's privacy report, data collection and store disclosures
+separately whenever the account, notification or storage flows change.
 
 ## Unsigned Mac Catalyst builds
 
 The main app and widget support the Mac-optimized Catalyst interface. The notification content and notification service extensions remain iOS-only, so the Catalyst app intentionally excludes them.
 
-Build the production configuration with the same unsigned compile-only check as CI:
+To check compilation alone, build the production app without signing.
 
 ```sh
 xcodebuild build \

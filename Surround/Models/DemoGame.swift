@@ -248,6 +248,8 @@ struct DemoGamePresenter: Equatable {
 /// the next one presents it again, with the same game.
 @MainActor
 final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
+    typealias Presentation = Opening
+
     @Published private(set) var presentation: Opening?
     @Published private(set) var hosts: [DemoGamePresenter] = []
 
@@ -278,6 +280,26 @@ final class DemoGameHosts<Opening: AnyObject>: ObservableObject {
 
     func removeHost(_ id: UUID) {
         hosts.removeAll { $0.id == id }
+    }
+}
+
+/// Keep the same play area when the clocks move to the title bar. The
+/// panel narrows first, leaving a 400 pt board even at the window minimum.
+struct MacDemoGameLayout: Equatable {
+    static let minimumWidth: CGFloat = 760
+    static let gap: CGFloat = 12
+    let panelWidth: CGFloat
+    let boardSide: CGFloat
+    let clockWidth: CGFloat?
+
+    init(size: CGSize) {
+        panelWidth = min(300, max(264, floor(size.width / 4)))
+        let width = max(0, size.width - panelWidth - 2 * Self.gap)
+        // Allow a 40 pt action row and space above and below the board.
+        let margins = min(78, max(56, size.height - 400))
+        boardSide = max(0, min(width, size.height - margins))
+        let column = width - boardSide - Self.gap
+        clockWidth = column >= 176 ? min(column, 220) : nil
     }
 }
 

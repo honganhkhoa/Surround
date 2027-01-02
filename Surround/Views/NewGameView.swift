@@ -29,178 +29,172 @@ struct MainActionButton: View {
     }
 }
 
-struct OpenChallengesForm: View {
-    @EnvironmentObject var ogs: OGSService
+struct OpenChallengesForm<Header: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let header: Header
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    var eligibleOpenChallenges: [OGSSeekgraphChallenge] {
-        didSet {
-            var _challengeIds = [Int]()
-            var _rengoIds = [Int]()
-            for challenge in eligibleOpenChallenges {
-                if challenge.rengo {
-                    _rengoIds.append(challenge.id)
-                } else {
-                    _challengeIds.append(challenge.id)
-                }
-            }
-            challengeIds = _challengeIds
-            rengoIds = _rengoIds
-        }
-    }
-    
-    @State var challengeIds = [Int]()
-    @State var rengoIds = [Int]()
-    @State var challengeType: ChallengeType =
-        SurroundUITestContract.compatibilityScene == .rengoOpenChallenges
-            ? .rengo
-            : .standard
-    
-    enum ChallengeType {
-        case standard
-        case rengo
-    }
-    
-    func sectionHeader(title: String) -> some View {
-        HStack {
-            Text(title)
-                .font(Font.title3.bold())
-            Spacer()
-        }
-        .padding(.vertical, 5)
-        .padding(.horizontal, 15)
-        .frame(maxWidth: .infinity)
-        .background(Color(UIColor.systemGray3).shadow(radius: 2))
-        .padding(.horizontal, -15)
-    }
+    let eligibleOpenChallenges: [OGSSeekgraphChallenge]
+    @State private var selection: OpenChallengeGroups.Kind? =
+        SurroundUITestContract.compatibilityScene == .rengoOpenChallenges ? .rengo : nil
 
     var body: some View {
-        var liveGameChallenges = [OGSSeekgraphChallenge]()
-        var correspondenceGameChallenges = [OGSSeekgraphChallenge]()
-        var liveRengoChallenges = [OGSSeekgraphChallenge]()
-        var correspondenceRengoChallenges = [OGSSeekgraphChallenge]()
-        for challenge in eligibleOpenChallenges {
-            if challenge.rengo {
-                if challenge.game.timeControl.speed == .correspondence {
-                    correspondenceRengoChallenges.append(challenge)
-                } else {
-                    liveRengoChallenges.append(challenge)
-                }
-            } else {
-                if challenge.game.timeControl.speed == .correspondence {
-                    correspondenceGameChallenges.append(challenge)
-                } else {
-                    liveGameChallenges.append(challenge)
-                }
-            }
+        #if targetEnvironment(macCatalyst)
+        contents(scrollsHeader: false)
+        #else
+        // Search banners and the two pickers can leave a landscape phone
+        // with less than one card on screen. Give the list the full height
+        // in short windows and at accessibility text sizes.
+        GeometryReader { geometry in
+            contents(scrollsHeader: geometry.size.height < 420 || dynamicTypeSize.isAccessibilitySize)
         }
-        let standardCount = liveGameChallenges.count + correspondenceGameChallenges.count
-        let rengoCount = liveRengoChallenges.count + correspondenceRengoChallenges.count
-        
-        return ScrollView {
-            VStack(spacing: 0) {
-                Spacer().frame(height: 10)
-                Picker("Challenge type", selection: $challengeType.animation()) {
-                    Text("Standard 1v1 (\(standardCount))").tag(ChallengeType.standard)
-                    Text("Rengo (\(rengoCount))", comment: "NewGameView  (rengoCount)").tag(ChallengeType.rengo)
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .padding(.horizontal)
-            }
-            
-            if challengeType == .standard {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15, pinnedViews: [.sectionHeaders]) {
-                    if liveGameChallenges.count > 0 {
-                        Section(header: sectionHeader(title: String(localized: "Live games"))) {
-                            Group {
-                                ForEach(liveGameChallenges) { challenge in
-                                    ChallengeCell(challenge: challenge)
-                                        .padding()
-                                        .background(
-                                            Color(
-                                                colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                            )
-                                            .shadow(radius: 2)
-                                        )
-                                        .id(challenge.id)
-                                }
-                            }
-                        }
-                    }
-                    if correspondenceGameChallenges.count > 0 {
-                        Section(header: sectionHeader(title: String(localized: "Correspondence games"))) {
-                            ForEach(correspondenceGameChallenges) { challenge in
-                                ChallengeCell(challenge: challenge)
-                                    .padding()
-                                    .background(
-                                        Color(
-                                            colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                        )
-                                        .shadow(radius: 2)
-                                    )
-                                    .id(challenge.id)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal)
-                .animation(.linear, value: self.challengeIds)
-            } else if challengeType == .rengo {
-                VStack(spacing: 0) {
+        #endif
+    }
+
+    private func contents(scrollsHeader: Bool) -> some View {
+        let groups = OpenChallengeGroups(eligibleOpenChallenges, selection: selection)
+        return VStack(spacing: 0) {
+            if !scrollsHeader { header }
+            #if targetEnvironment(macCatalyst)
+            // Keep the switch available even at the bottom of a long list.
+            kindPicker(groups)
+                .frame(maxWidth: MacSegmentedWidths.newGame)
+                .padding(.vertical, 10)
+            #endif
+            ScrollView {
+                #if !targetEnvironment(macCatalyst)
+                if scrollsHeader { header }
+                kindPicker(groups)
+                    .padding(.top, 10)
+                #endif
+                if groups.kind == .rengo {
                     Text("A **rengo** game is played between two teams, one taking the Black stones and the other taking the White stones. Each player in a team must play in turn.")
                         .font(.subheadline)
                         .leadingAlignedInScrollView()
-                    Spacer().frame(height: 10)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 15, alignment: .top)], spacing: 15, pinnedViews: [.sectionHeaders]) {
-                        if liveRengoChallenges.count > 0 {
-                            Section(header: sectionHeader(title: String(localized: "Live rengo games"))) {
-                                Group {
-                                    ForEach(liveRengoChallenges) { challenge in
-                                        ChallengeCell(challenge: challenge)
-                                            .padding()
-                                            .background(
-                                                Color(
-                                                    colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                                )
-                                                .shadow(radius: 2)
-                                            )
-                                            .id(challenge.id)
-                                    }
-                                }
-                            }
-                        }
-                        if correspondenceRengoChallenges.count > 0 {
-                            Section(header: sectionHeader(title: String(localized: "Correspondence rengo games"))) {
-                                ForEach(correspondenceRengoChallenges) { challenge in
-                                    ChallengeCell(challenge: challenge)
-                                        .padding()
-                                        .background(
-                                            Color(
-                                                colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5
-                                            )
-                                            .shadow(radius: 2)
-                                        )
-                                        .id(challenge.id)
-                                }
-                            }
-                        }
-                    }
+                        .padding(.horizontal)
+                        .padding(.bottom, 6)
                 }
-                .padding(.horizontal)
-                .animation(.linear, value: self.rengoIds)
+                if groups.live.isEmpty && groups.correspondence.isEmpty {
+                    if eligibleOpenChallenges.isEmpty {
+                        #if targetEnvironment(macCatalyst)
+                        emptyNotice(Text("There are currently no open challenges."))
+                        #endif
+                    } else if groups.kind == .rengo {
+                        emptyNotice(Text("No open Rengo games", comment: "Empty Rengo category in Open Challenges when one-on-one games are available."))
+                    } else {
+                        emptyNotice(Text("No open 1v1 challenges", comment: "Empty Standard category in Open Challenges when team games are available."))
+                    }
+                } else {
+                    grid(groups)
+                }
+            }
+            #if targetEnvironment(macCatalyst)
+            .id(groups.kind)
+            #endif
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenOpenChallenges)
+        }
+        .onChange(of: eligibleOpenChallenges.isEmpty, initial: true) { _, empty in
+            if !empty, selection == nil { selection = groups.kind }
+        }
+    }
+
+    private func kindPicker(_ groups: OpenChallengeGroups) -> some View {
+        let choice = Binding(get: { groups.kind }, set: { selection = $0 })
+        return Picker("Challenge type", selection: choice.animation(reduceMotion ? nil : .default)) {
+            Text("Standard 1v1 (\(groups.standardCount))").tag(OpenChallengeGroups.Kind.standard)
+            Text("Rengo (\(groups.rengoCount))", comment: "NewGameView  (rengoCount)").tag(OpenChallengeGroups.Kind.rengo)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+    }
+
+    private func emptyNotice(_ title: Text) -> some View {
+        title
+            .font(.headline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 100)
+            .padding(.horizontal)
+    }
+
+    private func grid(_ groups: OpenChallengeGroups) -> some View {
+        let team = groups.kind == .rengo
+        #if targetEnvironment(macCatalyst)
+        let spacing: CGFloat = 12
+        #else
+        let spacing: CGFloat = 15
+        #endif
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 300), spacing: spacing, alignment: .top)],
+            spacing: spacing, pinnedViews: [.sectionHeaders]
+        ) {
+            if !groups.live.isEmpty {
+                Section {
+                    cards(groups.live)
+                } header: {
+                    sectionHeader(team ? String(localized: "Live rengo games") : String(localized: "Live games"))
+                }
+            }
+            if !groups.correspondence.isEmpty {
+                Section {
+                    cards(groups.correspondence)
+                } header: {
+                    sectionHeader(team ? String(localized: "Correspondence rengo games") : String(localized: "Correspondence games"))
+                }
             }
         }
-        .accessibilityIdentifier(
-            SurroundUITestContract.AccessibilityID.screenOpenChallenges
-        )
+        .padding(.horizontal)
+        #if targetEnvironment(macCatalyst)
+        .padding(.bottom, spacing)
+        #endif
+    }
+
+    private func cards(_ challenges: [OGSSeekgraphChallenge]) -> some View {
+        ForEach(challenges) { challenge in
+            #if targetEnvironment(macCatalyst)
+            MacFormGroup {
+                ChallengeCell(challenge: challenge).padding(12)
+            }
+            #else
+            ChallengeCell(challenge: challenge)
+                .padding()
+                .background(
+                    Color(colorScheme == .light ? UIColor.systemBackground : UIColor.systemGray5)
+                        .shadow(radius: 2)
+                )
+            #endif
+        }
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(verbatim: title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            #if targetEnvironment(macCatalyst)
+            .font(.subheadline.weight(.semibold))
+            .background(Color(uiColor: .systemBackground))
+            #else
+            .font(.title3.bold())
+            .padding(.horizontal, 15)
+            .background(Color(UIColor.systemGray3).shadow(radius: 2))
+            .padding(.horizontal, -15)
+            #endif
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
 struct NewGameView: View {
+    let account: OGSService.AccountIdentity
     @EnvironmentObject private var stackRouter: StackRouter
     @StateObject private var customGameDraft = ChallengeDraft()
+    // A mode change can recreate CustomGameForm. Keep the send with
+    // the draft for the entire presentation, including a pending reply.
+    @StateObject private var customGameRequest = ChallengeRequest()
+    @State private var seekGraph = ChallengeScreenSubscription(.seekGraph)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @State var newGameOption: NewGameOption = .quickMatch
@@ -271,6 +265,44 @@ struct NewGameView: View {
     }
     
     var newGameOptionsPicker: some View {
+        #if targetEnvironment(macCatalyst)
+        VStack(spacing: 12) {
+            Text("New Game").font(.headline).accessibilityAddTraits(.isHeader)
+            Picker("New game option", selection: $newGameOption) {
+                Text("Quick Match").tag(NewGameOption.quickMatch)
+                Text("Open Challenges").tag(NewGameOption.openChallenges)
+                Text("Custom").tag(NewGameOption.custom)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(maxWidth: MacSegmentedWidths.newGame)
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameOptionPicker)
+            if displayedWaitingGames > 0 || ogs.pendingRengoGames > 0 {
+                HStack(spacing: 18) {
+                    if displayedWaitingGames > 0 {
+                        NavigationLink(value: StackRoute.waitingGames) {
+                            Text(displayedWaitingGames == 1
+                                 ? String(localized: "Searching for a game")
+                                 : String(localized: "Searching for \(displayedWaitingGames) games"))
+                        }
+                        .accessibilityHint("Show active searches")
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.quickMatchWaitingBanner)
+                    }
+                    if ogs.pendingRengoGames > 0 {
+                        NavigationLink(value: StackRoute.waitingGames) {
+                            Text("\(ogs.pendingRengoGames) pending Rengo games ")
+                        }
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameRengoWaiting)
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        #else
         let eligibleRengoChallengesCount = ogs.eligibleOpenChallengeById.values.filter { $0.rengo }.count
         let eligibleOpenChallengesCount = ogs.eligibleOpenChallengeById.count
         
@@ -343,7 +375,7 @@ struct NewGameView: View {
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameRengoWaiting)
             }
             Spacer().frame(height: 10)
-            Picker(selection: $newGameOption.animation(), label: Text("New game option")) {
+            Picker(selection: $newGameOption.animation(reduceMotion ? nil : .default), label: Text("New game option")) {
                 Text("Quick match", comment: "NewGameView top Picker").tag(NewGameOption.quickMatch)
                 Text("Open (\(eligibleOpenChallengesCount))", comment: "NewGameView top Picker: open games offered by other players").tag(NewGameOption.openChallenges)
                 Text("Custom", comment: "NewGameView top Picker").tag(NewGameOption.custom)
@@ -370,8 +402,16 @@ struct NewGameView: View {
             }
         }
         .padding(.horizontal, 18)
+        #endif
     }
     
+    private var optionsHeader: some View {
+        newGameOptionsPicker
+            #if !targetEnvironment(macCatalyst)
+            .background(Color(.systemGray6).shadow(radius: 2))
+            #endif
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if newGameOption == .quickMatch {
@@ -399,19 +439,21 @@ struct NewGameView: View {
                     },
                     header: newGameOptionsPicker
                 )
+            } else if newGameOption == .custom {
+                optionsHeader
+                    .disabled(customGameRequest.isPending)
+                CustomGameForm(draft: customGameDraft, creationRequest: customGameRequest, onChooseOpponent: {
+                    stackRouter.openOpponentPicker(for: customGameDraft)
+                })
             } else {
-                newGameOptionsPicker
-                    .background(Color(.systemGray6).shadow(radius: 2))
-
-                if newGameOption == .custom {
-                    CustomGameForm(draft: customGameDraft, onChooseOpponent: {
-                        stackRouter.openOpponentPicker(for: customGameDraft)
-                    })
-                } else if newGameOption == .openChallenges {
-                    OpenChallengesForm(
-                        eligibleOpenChallenges: eligibleOpenChallenges
-                    )
+                OpenChallengesForm(header: optionsHeader, eligibleOpenChallenges: eligibleOpenChallenges)
+                #if targetEnvironment(macCatalyst)
+                MacSheetFooter {} actions: {
+                    Button("Done") { nav.home.showingNewGameView = false }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.newGameClose)
                 }
+                #endif
             }
         }
         .overlay(alignment: .bottom) {
@@ -439,12 +481,11 @@ struct NewGameView: View {
             }
             #endif
             if allowsRemoteActivity {
-                ogs.subscribeToSeekGraph()
+                seekGraph.appear(using: ogs, in: stackRouter)
             }
         }
         .onDisappear {
-            guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromSeekGraphWhenDone()
+            seekGraph.disappear()
         }
         .onReceive(ogs.$eligibleOpenChallengeById) { eligibleOpenChallengesById in
             self.eligibleOpenChallenges = Array(
@@ -455,11 +496,6 @@ struct NewGameView: View {
         }
         .onChange(of: quickMatchDraft) { _, draft in
             persistQuickMatchDraftIfNecessary(draft)
-        }
-        .onChange(of: ogs.user?.id) { _, _ in
-            // An identity change clears the service's searches without
-            // individual lifecycle events for the previous account.
-            quickMatchSubmission = QuickMatchSubmissionState()
         }
         .onReceive(ogs.automatchLifecycleEvents) { event in
             handleAutomatchLifecycleEvent(event)
@@ -507,7 +543,7 @@ struct NewGameView: View {
     private func persistQuickMatchDraftIfNecessary(
         _ draft: OGSQuickMatchDraft
     ) {
-        guard hasLoadedQuickMatchDraft,
+        guard account == ogs.accountIdentity, hasLoadedQuickMatchDraft,
               allowsLocalPersistence,
               lastPersistedQuickMatchDraft != draft else {
             return
@@ -526,11 +562,27 @@ struct NewGameView: View {
         )
     }
 
+    private func gameFound() -> (Int) -> Void {
+        let open = nav.openerForLiveMatch { [openWindow] id in
+            guard AppWindowCoordinator.supportsGameWindows else { return false }
+            AppWindowCoordinator.shared.show(id, using: openWindow)
+            return true
+        }
+        return { [weak nav, weak ogs, account] gameID in
+            guard ogs?.accountIdentity == account, open(gameID) else { return }
+            nav?.announce(.init(
+                .gameStarted(gameID),
+                audience: .anyWindow,
+                speech: String(localized: "Game found")
+            ))
+        }
+    }
+
     private func submitQuickMatches(
         entries: [OGSAutomatchEntry],
         retryingFailedEntries: Bool = false
     ) {
-        guard !entries.isEmpty else { return }
+        guard account == ogs.accountIdentity, !entries.isEmpty else { return }
         if entries.contains(where: { !$0.isCorrespondence }),
            ogs.isReconcilingAutomatches || activeLiveEntry != nil {
             return
@@ -546,7 +598,7 @@ struct NewGameView: View {
         var submittedEntries = [OGSAutomatchEntry]()
         var failedEntries = [OGSAutomatchEntry]()
         for entry in entries {
-            if allowsRemoteActivity && !ogs.findAutomatch(entry: entry) {
+            if allowsRemoteActivity && !ogs.findAutomatch(entry: entry, found: entry.isCorrespondence ? nil : gameFound()) {
                 quickMatchSubmission.finish(uuid: entry.uuid)
                 failedEntries.append(entry)
                 continue
@@ -638,7 +690,7 @@ struct NewGameView: View {
     }
 
     private func cancelQuickMatch(_ entry: OGSAutomatchEntry) {
-        guard cancellingEntryID == nil else { return }
+        guard account == ogs.accountIdentity, cancellingEntryID == nil else { return }
         if allowsRemoteActivity && !ogs.cancelAutomatch(entry: entry) {
             quickMatchRequestFailure = QuickMatchRequestFailure(
                 operation: .cancel,
@@ -655,7 +707,7 @@ struct NewGameView: View {
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(8))
-            guard cancellingEntryID == entry.uuid else { return }
+            guard !Task.isCancelled, account == ogs.accountIdentity, cancellingEntryID == entry.uuid else { return }
             cancellingEntryID = nil
             quickMatchRequestFailure = QuickMatchRequestFailure(
                 operation: .cancelTimedOut,
@@ -694,6 +746,7 @@ struct NewGameView: View {
     private func handleAutomatchLifecycleEvent(
         _ event: OGSAutomatchLifecycleEvent
     ) {
+        guard account == ogs.accountIdentity else { return }
         quickMatchSubmission.handle(event.kind)
         switch event.kind {
         case .entry:
@@ -733,7 +786,7 @@ struct NewGameView: View {
             // A list replay can retire several batch members together. Show
             // one total instead of overwriting a singular notice for each UUID.
             DispatchQueue.main.async {
-                guard reconciliationNoticeGeneration == generation else { return }
+                guard account == ogs.accountIdentity, reconciliationNoticeGeneration == generation else { return }
                 let count = unconfirmedSearchIDs.count
                 let notice = count == 1
                     ? String(localized: "OGS did not confirm this search. Your settings are unchanged, so you can search again.")
@@ -755,37 +808,36 @@ private func newGamePreview(
 ) -> some View {
     let openChallenge = OGSChallengeSampleData.sampleOpenChallenge
     let rengoChallenge = OGSChallengeSampleData.sampleRengoChallenge
+    let ogs = OGSService.previewInstance(
+        user: OGSUser(
+            username: "HongAnhKhoa",
+            id: 314459,
+            ranking: 27
+        ),
+        eligibleOpenChallenges: [
+            openChallenge,
+            rengoChallenge,
+        ],
+        openChallengesSent: [
+            openChallenge,
+        ],
+        cachedUsers: [
+            OGSUser(
+                username: "hakhoa4",
+                id: 1769
+            ),
+            OGSUser(
+                username: "honganhkhoa",
+                id: 1526
+            ),
+        ]
+    )
     return AppNavigationStack {
-        NewGameView(newGameOption: option)
+        NewGameView(account: ogs.accountIdentity, newGameOption: option)
             .navigationTitle("New game")
             .navigationBarTitleDisplayMode(.inline)
     }
-    .environmentObject(
-        OGSService.previewInstance(
-            user: OGSUser(
-                username: "HongAnhKhoa",
-                id: 314459,
-                ranking: 27
-            ),
-            eligibleOpenChallenges: [
-                openChallenge,
-                rengoChallenge,
-            ],
-            openChallengesSent: [
-                openChallenge,
-            ],
-            cachedUsers: [
-                OGSUser(
-                    username: "hakhoa4",
-                    id: 1769
-                ),
-                OGSUser(
-                    username: "honganhkhoa",
-                    id: 1526
-                ),
-            ]
-        )
-    )
+    .environmentObject(ogs)
     .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
     .environment(\.surroundAllowsLocalPersistence, false)

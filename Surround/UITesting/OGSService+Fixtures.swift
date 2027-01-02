@@ -1736,6 +1736,57 @@ extension OGSService {
         return synchronized
     }
 
+    private static func makeChatLine(
+        id: String,
+        moveNumber: Int?,
+        channel: OGSChatChannel = .main,
+        body: Any,
+        user: OGSUser
+    ) -> OGSChatLine {
+        let encodedMoveNumber: Any
+        if let moveNumber {
+            encodedMoveNumber = moveNumber
+        } else {
+            encodedMoveNumber = NSNull()
+        }
+        let payload: [String: Any] = [
+            "channel": channel.rawValue,
+            "line": [
+                "body": body,
+                "chat_id": id,
+                "date": 1_720_000_000,
+                "move_number": encodedMoveNumber,
+                "player_id": user.id,
+                "professional": false,
+                "ranking": user.ranking ?? 30,
+                "ui_class": "",
+                "username": user.username,
+            ],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: payload)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try! decoder.decode(OGSChatLine.self, from: data)
+    }
+
+    /// Only the plain offline game, on demand. The first message has a
+    /// variation the player can pin. Later messages arrive without taking
+    /// the pointer off the board or starting a real connection.
+    func receiveGameChatForUITests() {
+        guard let game = activeGames[SurroundUITestContract.fixtureGameID],
+              let opponent = game.blackPlayer else { return }
+        let number = game.chatLog.count
+        let body: Any
+        if number == 0 {
+            body = ["type": "analysis", "from": 0, "moves": "dd", "name": "How about D16?"] as [String: Any]
+        } else {
+            body = "Thanks for the game!"
+        }
+        game.addChatLine(Self.makeChatLine(
+            id: "incoming-\(number)", moveNumber: number, body: body, user: opponent
+        ))
+    }
+
     static func offlineUITestInstance() -> OGSService {
         if previewOpeningEnabled {
             userDefaults[.iPadSidebarHidden] = true
@@ -2063,7 +2114,8 @@ extension OGSService {
                             whiteLost: data.winner == data.players.black.id,
                             annulled: false, name: data.gameName,
                             handicap: data.handicap, komi: data.komi,
-                            rules: data.rules, rengo: false, ranked: data.ranked
+                            rules: data.rules, rengo: false, ranked: data.ranked,
+                            speed: .rapid
                         )
                         game.gameData = nil
                         game.ogsRawData = nil
@@ -2089,6 +2141,25 @@ extension OGSService {
                     profile.id: historyGames,
                     SurroundUITestContract.profileFixturePickerFriendID: [],
                 ]
+                #if targetEnvironment(macCatalyst)
+                // The replay payloads have no listing timestamps. Supply
+                // the summary a Mac profile row normally gets from /games
+                // only in the opt-in profile fixture.
+                for (index, game) in (state.finishedGamesSnapshot ?? []).enumerated() {
+                    guard let data = game.gameData, game.historySummary == nil else { continue }
+                    game.historySummary = FinishedGameSummary(
+                        gameID: data.gameId,
+                        blackPlayerID: data.players.black.id, whitePlayerID: data.players.white.id,
+                        width: data.width, height: data.height, outcome: data.outcome,
+                        blackLost: data.winner == data.players.white.id,
+                        whiteLost: data.winner == data.players.black.id,
+                        annulled: false, name: data.gameName,
+                        ended: Date(timeIntervalSince1970: 1_791_568_800 - Double(index * 86_400)),
+                        handicap: data.handicap, komi: data.komi, rules: data.rules,
+                        rengo: data.rengo, ranked: data.ranked, speed: game.resolvedSpeed
+                    )
+                }
+                #endif
             }
             if SurroundUITestContract.simulatesUnavailableProfileSections {
                 // Reuse the rejecting transport to exercise independent
@@ -2146,11 +2217,19 @@ extension OGSService {
             if startsOffline {
                 state.socketStatus = .reconnecting
             }
+            let rehearsesScoring = !isCapture && ProcessInfo.processInfo.arguments.contains(
+                SurroundUITestContract.scoringReviewLaunchArgument
+            )
             let service = OGSService(
                 environment: .current,
                 httpClient: SurroundUITestRejectingHTTPClient(),
                 preferences: userDefaults,
-                ogsWebsocket: SurroundUITestNoOpWebsocket(status: startsOffline ? .reconnecting : .connected),
+                ogsWebsocket: SurroundUITestNoOpWebsocket(
+                    status: startsOffline ? .reconnecting : .connected,
+                    scoringMarks: rehearsesScoring ? state.activeGames.compactMapValues {
+                        $0.gamePhase == .stoneRemoval ? $0.currentPosition.removedStones : nil
+                    } : [:]
+                ),
                 connectsAutomatically: false,
                 usesSurroundOverviewService: false,
                 enablesAppSideEffects: false,
@@ -2329,6 +2408,12 @@ extension OGSService {
                     }
                     gameData.timeControl = timeControl
                     gameData.phase = phase
+                    if gameID == SurroundUITestContract.homeStatesStoneRemovalGameID,
+                       ProcessInfo.processInfo.arguments.contains(SurroundUITestContract.scoringReviewLaunchArgument) {
+                        // White E2 and F2 are dead. A1 is a neutral point.
+                        gameData.removed = BoardPosition.positionString(fromPoints: [[17, 4], [17, 5], [18, 0]])
+                        gameData.autoScoringDone = true
+                    }
                     let toMove: StoneColor = userToMove ? .white : .black
                     gameData.clock.currentPlayerColor = toMove
                     gameData.clock.currentPlayerId = toMove == .white
@@ -2704,39 +2789,6 @@ extension OGSService {
                 }
             }
             return position
-        }
-
-        func makeChatLine(
-            id: String,
-            moveNumber: Int?,
-            channel: OGSChatChannel = .main,
-            body: Any,
-            user: OGSUser
-        ) -> OGSChatLine {
-            let encodedMoveNumber: Any
-            if let moveNumber {
-                encodedMoveNumber = moveNumber
-            } else {
-                encodedMoveNumber = NSNull()
-            }
-            let payload: [String: Any] = [
-                "channel": channel.rawValue,
-                "line": [
-                    "body": body,
-                    "chat_id": id,
-                    "date": 1_720_000_000,
-                    "move_number": encodedMoveNumber,
-                    "player_id": user.id,
-                    "professional": false,
-                    "ranking": user.ranking ?? 30,
-                    "ui_class": "",
-                    "username": user.username,
-                ],
-            ]
-            let data = try! JSONSerialization.data(withJSONObject: payload)
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            return try! decoder.decode(OGSChatLine.self, from: data)
         }
 
         guard let correspondenceClock = OGSQuickMatchClockPreset.preset(

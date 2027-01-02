@@ -142,7 +142,11 @@ final class ActivityResultsTests: XCTestCase {
 
         var spoken: [String] { announcements.compactMap(\.speech) }
 
-        func openGame(_ gameID: Int) { events.append(.open(gameID)) }
+        var onOpen: ((Int) -> Void)?
+        func openerForChallenge() -> (Int) -> Void {
+            if let onOpen { return onOpen }
+            return { [weak self] in self?.events.append(.open($0)) }
+        }
         func announce(_ announcement: AppAnnouncement) { events.append(.announce(announcement)) }
     }
 
@@ -451,6 +455,28 @@ final class ActivityResultsTests: XCTestCase {
 
     // MARK: Rengo Start
 
+    func testFailedRengoStartLeavesTheCurrentLineupForReviewInsteadOfRetryingAnOldOne() {
+        let challenges = CurrentValueSubject<[Int: OGSSeekgraphChallenge], Never>([17: rengo(17)])
+        var connected = client.client
+        connected.hostedRengo = challenges.eraseToAnyPublisher()
+        store.attach(client: connected, navigator: navigator, scheduler: scheduler)
+        start(17, live: true)
+        fail(client.startReplies.last)
+        XCTAssertEqual(state("waiting-rengo-17"), .failed)
+        var changed = rengo(17)
+        changed.game.rengoWhiteTeam = [11, 12, 13]
+        challenges.send([17: changed])
+        XCTAssertNil(store.entries["waiting-rengo-17"])
+        store.retry(itemID: "waiting-rengo-17")
+        XCTAssertEqual(client.started, [17])
+
+        challenges.send([17: rengo(17)])
+        start(17, live: true)
+        challenges.send([:])
+        fail(client.startReplies.last)
+        XCTAssertNil(store.entries["waiting-rengo-17"])
+    }
+
     func testStartingRengoFollowsTheAcceptRule() {
         start(17, live: true)
         succeed(client.startReplies.last, with: 917)
@@ -603,6 +629,17 @@ final class ActivityResultsTests: XCTestCase {
         XCTAssertEqual(store.hiddenIDs, ["waiting-open-22"], "OGS confirmed it gone, so no list shows it again.")
         scheduler.turn()
         XCTAssertEqual(navigator.spoken, ["Withdrawn"])
+    }
+
+    func testLiveRepliesUseTheWindowChosenBeforeTheRequest() {
+        var opened = [Int]()
+        navigator.onOpen = { opened.append($0) }
+        accept(23, live: true)
+        start(24, live: true)
+        navigator.onOpen = { _ in XCTFail("A reply must not look up a new destination.") }
+        succeed(client.acceptReplies.last, with: 923)
+        succeed(client.startReplies.last, with: 924)
+        XCTAssertEqual(opened, [923, 924])
     }
 
     func testALiveAcceptAfterTheListClosedStillOpensTheGame() {

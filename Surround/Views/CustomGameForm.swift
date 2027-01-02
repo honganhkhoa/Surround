@@ -8,6 +8,8 @@ import URLImage
 import Combine
 
 struct CustomGameForm: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
@@ -28,110 +30,32 @@ struct CustomGameForm: View {
     let mode: Mode
     private let onChallengeCreated: (() -> Void)?
     private let onChooseOpponent: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var previewHeight: CGFloat = 0
     @StateObject private var draft: ChallengeDraft
+    @StateObject private var creationRequest: ChallengeRequest
+    #if targetEnvironment(macCatalyst)
+    @FocusState private var editingName: Bool
+    #endif
 
     init(
         initialChallenge: OGSChallengeTemplate? = nil,
         mode: Mode = .createChallenge,
         onChallengeCreated: (() -> Void)? = nil,
         draft: ChallengeDraft? = nil,
+        creationRequest: ChallengeRequest? = nil,
         onChooseOpponent: (() -> Void)? = nil
     ) {
         self.mode = mode
         self.onChallengeCreated = onChallengeCreated
         self.onChooseOpponent = onChooseOpponent
         _draft = StateObject(wrappedValue: draft ?? ChallengeDraft(initialChallenge: initialChallenge))
+        _creationRequest = StateObject(wrappedValue: creationRequest ?? ChallengeRequest())
     }
 
-    private struct ChangeHandlersBase: ViewModifier {
-        @Binding var challenge: OGSChallengeTemplate
-        @Binding var gameName: String
-        @Binding var isRanked: Bool
-        @Binding var isPrivate: Bool
-        @Binding var rankRestricted: Bool
-        @Binding var isOpen: Bool
-        @Binding var maxRank: Int
-        @Binding var minRank: Int
-        @Binding var handicap: Int
-        @Binding var automaticColor: Bool
-        @Binding var yourColor: StoneColor
-        @Binding var boardWidth: Int
-        @Binding var boardHeight: Int
-        @Binding var opponent: OGSUser?
-
-        func body(content: Content) -> some View {
-            content
-                .onChange(of: gameName) { _, newValue in challenge.game.name = newValue }
-                .onChange(of: isRanked) { _, newValue in challenge.game.ranked = newValue }
-                .onChange(of: isPrivate) { _, newValue in challenge.game.isPrivate = newValue }
-                .onChange(of: rankRestricted) { _, newValue in
-                    challenge.game.maxRank = newValue && isOpen ? maxRank : 1000
-                    challenge.game.minRank = newValue && isOpen ? minRank : -1000
-                }
-                .onChange(of: isOpen) { _, newValue in
-                    challenge.game.maxRank = newValue && rankRestricted ? maxRank : 1000
-                    challenge.game.minRank = newValue && rankRestricted ? minRank : -1000
-                    if newValue {
-                        challenge.challenged = nil
-                    } else {
-                        challenge.challenged = opponent
-                    }
-                }
-                .onChange(of: maxRank) { _, newValue in challenge.game.maxRank = newValue }
-                .onChange(of: minRank) { _, newValue in challenge.game.minRank = newValue }
-                .onChange(of: handicap) { _, newValue in challenge.game.handicap = newValue }
-                .onChange(of: automaticColor) { _, newValue in
-                    challenge.challengerColor = newValue ? nil : yourColor
-                }
-                .onChange(of: yourColor) { _, newValue in
-                    challenge.challengerColor = newValue
-                }
-                .onChange(of: boardWidth) { _, newValue in challenge.game.width = newValue }
-                .onChange(of: boardHeight) { _, newValue in challenge.game.height = newValue }
-                .onChange(of: opponent) { _, newValue in challenge.challenged = newValue }
-        }
-    }
-
-    private struct ChangeHandlersTime: ViewModifier {
-        @Binding var challenge: OGSChallengeTemplate
-        @Binding var timeControlSpeed: TimeControlSpeed
-        @Binding var isBlitz: Bool
-        @Binding var liveTimeControl: TimeControl
-        @Binding var blitzTimeControl: TimeControl
-        @Binding var correspondenceTimeControl: TimeControl
-        @Binding var pauseOnWeekend: Bool
-        let updateTimeControl: () -> Void
-
-        func body(content: Content) -> some View {
-            content
-                .onChange(of: timeControlSpeed) { updateTimeControl() }
-                .onChange(of: isBlitz) { updateTimeControl() }
-                .onChange(of: liveTimeControl) { updateTimeControl() }
-                .onChange(of: blitzTimeControl) { updateTimeControl() }
-                .onChange(of: correspondenceTimeControl) { updateTimeControl() }
-                .onChange(of: pauseOnWeekend) { _, newValue in challenge.game.timeControl.pauseOnWeekends = newValue }
-        }
-    }
-
-    private struct ChangeHandlersRules: ViewModifier {
-        @Binding var challenge: OGSChallengeTemplate
-        @Binding var rulesSet: OGSRule
-        @Binding var komi: Double
-        @Binding var analysisDisabled: Bool
-
-        func body(content: Content) -> some View {
-            content
-                .onChange(of: rulesSet) { _, newValue in challenge.game.rules = newValue }
-                .onChange(of: komi) { _, newValue in challenge.game.komi = newValue }
-                .onChange(of: analysisDisabled) { _, newValue in challenge.game.disableAnalysis = newValue }
-        }
-    }
-    
     func revertToStandardTimeSetting() {
-        withAnimation {
-            draft.blitzTimeControl = TimeControlSpeed.blitz.defaultTimeOptions[0].timeControlObject
-            draft.liveTimeControl = TimeControlSpeed.live.defaultTimeOptions[0].timeControlObject
-            draft.correspondenceTimeControl = TimeControlSpeed.correspondence.defaultTimeOptions[0].timeControlObject
+        withAnimation(reduceMotion ? nil : .default) {
+            draft.revertToStandardClock()
         }
     }
 
@@ -139,22 +63,18 @@ struct CustomGameForm: View {
         return 5...38
     }
     
-    func updateForRankedGames() {
-        draft.isPrivate = false
-        draft.standardBoardSize = true
-        draft.komi = draft.rulesSet.defaultKomi
-        draft.handicap = min(draft.handicap, 9)
+    private func handicapValue(_ handicap: Int) -> String {
+        handicap == -1
+            ? String(localized: "Automatic", comment: "NewGameView handicap selection, automatic handicap")
+            : handicap == 0
+            ? String(localized: "No handicap", comment: "NewGameView handicap seletion, no handicap")
+            : String(localized: "\(handicap) Stones", comment: "NewGameView handicap selection - vary for plural")
     }
 
     private func handicapAttributedLabel(handicap: Int) -> AttributedString {
         var label = AttributedString(String(localized: "Handicap: "))
         label.font = .subheadline.bold()
-        let value = handicap == -1
-            ? String(localized: "Automatic", comment: "NewGameView handicap selection, automatic handicap")
-            : handicap == 0
-            ? String(localized: "No handicap", comment: "NewGameView handicap seletion, no handicap")
-            : String(localized: "\(handicap) Stones", comment: "NewGameView handicap selection - vary for plural")
-        var valueAttributedString = AttributedString(value)
+        var valueAttributedString = AttributedString(handicapValue(handicap))
         valueAttributedString.font = .subheadline
         label.append(valueAttributedString)
         return label
@@ -162,19 +82,28 @@ struct CustomGameForm: View {
     
     var opponentRankOptions: some View {
         Group {
-            Toggle(isOn: $draft.rankRestricted.animation()) {
+            Toggle(isOn: $draft.rankRestricted.animation(reduceMotion ? nil : .default)) {
                 Text("Restrict opponent rank")
                     .font(.subheadline)
             }
             if draft.rankRestricted {
-                Stepper(value: $draft.minRank, in: rankRestrictionRange) {
+                GameSettingStepper(
+                    Text("Minimum opponent rank"), value: $draft.minRank, in: rankRestrictionRange,
+                    reading: Text(verbatim: RankUtils.formattedRank(Double(draft.minRank), longFormat: true))
+                ) {
                     Text("From **\(RankUtils.formattedRank(Double(draft.minRank), longFormat: true))**", comment: "Custom game rank restriction")
                         .font(.subheadline)
                 }
-                Stepper(value: $draft.maxRank, in: rankRestrictionRange) {
+                GameSettingStepper(
+                    Text("Maximum opponent rank"), value: $draft.maxRank, in: rankRestrictionRange,
+                    reading: Text(verbatim: RankUtils.formattedRank(Double(draft.maxRank), longFormat: true))
+                ) {
                     Text("To **\(RankUtils.formattedRank(Double(draft.maxRank), longFormat: true))**", comment: "Custom game rank restriction")
                         .font(.subheadline)
                 }
+                #if targetEnvironment(macCatalyst)
+                .id(OpponentField.ranks)
+                #endif
             }
         }
     }
@@ -183,7 +112,7 @@ struct CustomGameForm: View {
         GroupBox(label: Text("Opponent")) {
             if !isPreferredSettingMode {
                 if !isRematchMode {
-                    Picker(selection: $draft.isOpen.animation(), label: Text("Is open")) {
+                    Picker(selection: $draft.isOpen.animation(reduceMotion ? nil : .default), label: Text("Is open")) {
                         Text("Open", comment: "Opponent section of NewGameView, 'Open' here means anyone").tag(true)
                         Text("vs. Friend", comment: "Opponent section of NewGameView").tag(false)
                     }.pickerStyle(SegmentedPickerStyle())
@@ -225,14 +154,29 @@ struct CustomGameForm: View {
             } else {
                 opponentRankOptions
             }
-            Toggle(isOn: Binding ( get: { draft.handicap == -1 }, set: { draft.handicap = ($0 ? -1 : 0) })) {
-                Text("Automatically decide handicap").font(.subheadline)
-            }
-            if draft.handicap > -1 {
-                Stepper(value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36)) {
-                    Text(handicapAttributedLabel(handicap: draft.handicap))
+            #if targetEnvironment(macCatalyst)
+            let handicapLayout = AnyLayout(HStackLayout(spacing: 12))
+            #else
+            let handicapLayout = AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            #endif
+            handicapLayout {
+                Toggle(isOn: Binding(
+                    get: { draft.handicap == -1 },
+                    set: { draft.handicap = $0 ? -1 : 0 }
+                )) {
+                    Text("Automatically decide handicap").font(.subheadline)
                 }
-            } else {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if draft.handicap >= 0 {
+                    GameSettingStepper(
+                        Text("Handicap"), value: $draft.handicap, in: 0...(draft.isRanked ? 9 : 36),
+                        reading: Text(verbatim: handicapValue(draft.handicap))
+                    ) {
+                        Text(handicapAttributedLabel(handicap: draft.handicap))
+                    }
+                }
+            }
+            if draft.handicap < 0 {
                 (Text("**Automatic** setting will determine the number of handicap stones based on your and your opponent's rank."))
                     .font(.caption)
                     .leadingAlignedInScrollView()
@@ -242,14 +186,35 @@ struct CustomGameForm: View {
                 Text("Automatically assign stone colors").font(.subheadline)
                     .leadingAlignedInScrollView()
             }
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameAutoColor)
             if !draft.automaticColor {
-                HStack {
-                    Text("Your color").font(.subheadline)
+                #if targetEnvironment(macCatalyst)
+                let colorLayout = AnyLayout(HStackLayout(spacing: 12))
+                #else
+                let colorLayout = AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                #endif
+                colorLayout {
+                    Text("Your color")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHidden(true)
                     Picker(selection: $draft.yourColor, label: Text("Your color")) {
-                        Text("Black").tag(StoneColor.black)
-                        Text("White").tag(StoneColor.white)
-                    }.pickerStyle(SegmentedPickerStyle())
+                        Text("Black").tag(StoneColor.black as StoneColor?)
+                        Text("White").tag(StoneColor.white as StoneColor?)
+                        Text("Random", comment: "Stone color assigned at random, without using the players’ ranks")
+                            .tag(nil as StoneColor?)
+                    }
+                    .pickerStyle(.segmented)
+                    #if targetEnvironment(macCatalyst)
+                    .labelsHidden()
+                    .frame(maxWidth: MacSegmentedWidths.stoneColor)
+                    #endif
+                    .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameColor)
                 }
+                #if targetEnvironment(macCatalyst)
+                .padding(.bottom, 4)
+                .id(OpponentField.color)
+                #endif
             } else {
                 (Text("**Automatic** setting will either assign white to the stronger player, or just assign randomly."))
                     .font(.caption)
@@ -280,11 +245,11 @@ struct CustomGameForm: View {
             if let opponent = draft.opponent {
                 VStack(alignment: .leading) {
                     Text(verbatim: opponent.username).bold()
-                    if !Setting(.hidesRank).wrappedValue {
+                    if !hidesRank {
                         Text(verbatim: "[\(opponent.formattedRank)]").font(.subheadline)
                     }
                 }
-                .foregroundColor(opponent.uiColor)
+                .foregroundColor(opponent.nameLabelColor)
             } else {
                 HStack(spacing: 4) {
                     Text("Select your opponent ")
@@ -297,47 +262,51 @@ struct CustomGameForm: View {
         }
     }
     
+    private func boardSizeControl(_ title: Text, _ dimension: ChallengeDraft.Dimension) -> some View {
+        let standard = draft.standardBoardSize
+        let sizes = ChallengeDraft.standardSizes
+        let value = Binding<Int>(
+            get: {
+                let length = draft.length(dimension)
+                return standard ? (sizes.firstIndex(of: length) ?? sizes.count - 1) : length
+            },
+            set: { draft.setSizeStep($0, for: dimension, standard: standard) }
+        )
+        let reading = Text(verbatim: String(draft.length(dimension)))
+        return VStack(alignment: .leading, spacing: 0) {
+            title.font(.subheadline).bold()
+            GameSettingStepper(title, value: value, in: standard ? 0...(sizes.count - 1) : ChallengeDraft.customSizes,
+                               reading: reading) {
+                reading
+            }
+        }
+    }
+
     var boardSizeOptions: some View {
         GroupBox(label: Text("Board size")) {
-            Picker(selection: $draft.standardBoardSize.animation(), label: Text("Standard board size")) {
+            Picker(selection: $draft.standardBoardSize.animation(reduceMotion ? nil : .default), label: Text("Standard board size")) {
                 Text("Standard size", comment: "refers to standard board sizes").tag(true)
                 Text("Custom size", comment: "refers to custom board sizes").tag(false)
             }
             .pickerStyle(SegmentedPickerStyle())
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameBoardSize)
             .disabled(draft.isRanked)
-            HStack(alignment: .top) {
+            let fields = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 14))
+            fields {
                 BoardView(boardPosition: BoardPosition(width: draft.boardWidth, height: draft.boardHeight))
-                    .aspectRatio(1, contentMode: .fill)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Width").font(.subheadline).bold()
-                    Stepper(
-                        value: Binding(
-                            get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardWidth) ?? 2) : draft.boardWidth },
-                            set: {
-                                draft.boardWidth = (draft.standardBoardSize ? [9, 13, 19][$0] : $0)
-                                if draft.standardBoardSize { draft.boardHeight = draft.boardWidth }
-                            }
-                        ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25, step: 1) {
-                            Text(verbatim: "\(draft.boardWidth)")
-                    }
-                    Spacer().frame(height: 10)
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: 144)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 10) {
+                    boardSizeControl(Text("Width"), .width)
                     Divider()
-                    Spacer().frame(height: 10)
-                    Text("Height").font(.subheadline).bold()
-                    Stepper(
-                        value: Binding(
-                            get: { draft.standardBoardSize ? ([9, 13, 19].firstIndex(of: draft.boardHeight) ?? 2) : draft.boardHeight },
-                            set: {
-                                draft.boardHeight = (draft.standardBoardSize ? [9, 13, 19][$0] : $0)
-                                if draft.standardBoardSize { draft.boardWidth = draft.boardHeight }
-                            }
-                        ),
-                        in: draft.standardBoardSize ? 0...2 : 2...25, step: 1) {
-                            Text(verbatim: "\(draft.boardHeight)")
-                    }
+                    boardSizeControl(Text("Height"), .height)
                 }
+                .frame(maxWidth: 260)
             }
+            .frame(maxWidth: .infinity)
             if draft.isRanked {
                 (Text("**Custom** board sizes are not available in **ranked** games."))
                     .font(.caption)
@@ -345,17 +314,11 @@ struct CustomGameForm: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: draft.standardBoardSize) { _, standard in
-            if standard && (draft.boardWidth != draft.boardHeight || ![9, 13, 19].contains(draft.boardWidth)) {
-                draft.boardWidth = 19
-                draft.boardHeight = 19
-            }
-        }
     }
     
     var gameSpeedOptions: some View {
         GroupBox(label: Text("Game speed")) {
-            Picker(selection: $draft.timeControlSpeed.animation(), label: Text("Game speed")) {
+            Picker(selection: $draft.timeControlSpeed.animation(reduceMotion ? nil : .default), label: Text("Game speed")) {
                 Text("Live").tag(TimeControlSpeed.live)
                 Text("Correspondence").tag(TimeControlSpeed.correspondence)
             }
@@ -375,6 +338,10 @@ struct CustomGameForm: View {
                 .font(.subheadline)
                 .leadingAlignedInScrollView()
             Spacer().frame(height: 10)
+            if let estimate = draft.differentEstimatedSpeed {
+                GameSpeedEstimate(speed: estimate)
+                Spacer().frame(height: 10)
+            }
             if draft.finalTimeControl.system != draft.finalTimeControlSpeed.defaultTimeOptions[0] {
                 Button(action: revertToStandardTimeSetting) {
                     Text("Revert to standard time setting.")
@@ -384,14 +351,7 @@ struct CustomGameForm: View {
             }
             Spacer().frame(height: 10)
             AppNavigationLink(
-                destination: TimeSystemPickerView(
-                    blitzTimeControl: $draft.blitzTimeControl,
-                    liveTimeControl: $draft.liveTimeControl,
-                    correspondenceTimeControl: $draft.correspondenceTimeControl,
-                    timeControlSpeed: $draft.timeControlSpeed,
-                    isBlitz: $draft.isBlitz,
-                    pauseOnWeekend: $draft.pauseOnWeekend
-                )
+                destination: TimeSystemPickerView(draft: draft)
             ) {
                 HStack(spacing: 4) {
                     Text("Advanced time settings")
@@ -415,11 +375,7 @@ struct CustomGameForm: View {
                     }.pickerStyle(SegmentedPickerStyle())
                 } else {
                     AppNavigationLink(
-                        destination: RulesPickerView(
-                            rulesSet: $draft.rulesSet,
-                            komi: $draft.komi,
-                            isRanked: draft.isRanked
-                        )
+                        destination: RulesPickerView(draft: draft)
                     ) {
                         HStack(spacing: 4) {
                             Text(verbatim: "\(draft.rulesSet.fullName) ").bold()
@@ -430,7 +386,11 @@ struct CustomGameForm: View {
                 }
                 Spacer()
             }
-            if draft.komi == draft.rulesSet.defaultKomi {
+            if draft.handicap < 0 {
+                Text("OGS sets komi when the handicap is automatic.")
+                    .font(.subheadline)
+                    .leadingAlignedInScrollView()
+            } else if draft.standardKomi {
                 Text("**Standard** komi: **\(draft.komi, specifier: "%.1f")**")
                     .font(.subheadline)
                     .leadingAlignedInScrollView()
@@ -441,11 +401,7 @@ struct CustomGameForm: View {
             }
             Spacer().frame(height: 10)
             AppNavigationLink(
-                destination: RulesPickerView(
-                    rulesSet: $draft.rulesSet,
-                    komi: $draft.komi,
-                    isRanked: draft.isRanked
-                )
+                destination: RulesPickerView(draft: draft)
             ) {
                 HStack(spacing: 4) {
                     Text("Advanced rules settings")
@@ -455,16 +411,14 @@ struct CustomGameForm: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onChange(of: draft.rulesSet) { _, newValue in
-            draft.komi = newValue.defaultKomi
-        }
     }
     
     var gameTypeOptions: some View {
         GroupBox(label: Text("Game type")) {
-            Toggle(isOn: $draft.isRanked) {
+            Toggle(isOn: $draft.isRanked.animation(reduceMotion ? nil : .default)) {
                 Text("Ranked").font(.subheadline)
             }
+            .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameRanked)
             Toggle(isOn: $draft.isPrivate) {
                 Text("Private").font(.subheadline)
             }
@@ -472,13 +426,6 @@ struct CustomGameForm: View {
             (Text("Disable the **ranked** option above if you don't want the result to count towards your rating. **Ranked** games cannot be **private** and have fewer customizing options."))
                 .font(.caption)
                 .leadingAlignedInScrollView()
-        }
-        .onChange(of: draft.isRanked) { _, newValue in
-            if newValue {
-                withAnimation {
-                    updateForRankedGames()
-                }
-            }
         }
     }
     
@@ -489,6 +436,9 @@ struct CustomGameForm: View {
                 Text("Game name:")
                     .font(.subheadline)
                 TextField(defaultGameName, text: $draft.gameName)
+                    #if targetEnvironment(macCatalyst)
+                    .focused($editingName)
+                    #endif
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.customGameName)
                     .submitLabel(.done)
                     .textFieldStyle(.roundedBorder)
@@ -508,35 +458,12 @@ struct CustomGameForm: View {
         }
     }
 
-    func updateTimeControl() {
-        draft.challenge.game.timeControl = draft.finalTimeControl
-        if draft.challenge.game.timeControl.speed == .correspondence {
-            draft.challenge.game.timeControl.pauseOnWeekends = draft.pauseOnWeekend
-        }
-    }
-    
     var createButtonDisabled: Bool {
         return !draft.isOpen && draft.opponent == nil
     }
     
-    var isEditingPreferredSetting: Bool {
-        if case .editPreferredSetting = mode {
-            return true
-        }
-        return false
-    }
-    
-    var isCreatingPreferredSetting: Bool {
-        if case .createPreferredSetting = mode {
-            return true
-        }
-        return false
-    }
-    
-    var isPreferredSettingMode: Bool {
-        isEditingPreferredSetting || isCreatingPreferredSetting
-    }
-    
+    var isPreferredSettingMode: Bool { !isChallengeCreationMode }
+
     var isChallengeCreationMode: Bool {
         switch mode {
         case .createChallenge, .rematch:
@@ -553,20 +480,11 @@ struct CustomGameForm: View {
         return false
     }
     
-    var originalPreferredSetting: OGSChallengeTemplate? {
-        if case .editPreferredSetting(let original) = mode {
-            return original
-        }
-        return nil
-    }
-    
-    @State var challengeCreatingCancellable: AnyCancellable?
-    @State var createPreferredSettingCancellable: AnyCancellable?
-    @State var editPreferredSettingCancellable: AnyCancellable?
-    
+    @State private var saveSettingCancellable: AnyCancellable?
+
     var actionButton: some View {
         VStack(alignment: .leading) {
-            if self.challengeCreatingCancellable != nil {
+            if creationRequest.isPending {
                 Spacer().frame(height: 15)
                 ProgressView()
             } else {
@@ -590,58 +508,41 @@ struct CustomGameForm: View {
     }
     
     func createChallenge() {
-        if draft.isOpen || draft.opponent != nil {
-            self.challengeCreatingCancellable = ogs.sendChallenge(opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge).sink(
-                receiveCompletion: { _ in
-                    self.challengeCreatingCancellable = nil
-                }, receiveValue: { _ in
-                    if let onChallengeCreated {
-                        onChallengeCreated()
-                    } else if isRematchMode {
-                        dismiss()
-                    } else {
-                        nav.home.showingNewGameView = false
-                    }
-                })
+        guard !createButtonDisabled else { return }
+        let presentation = nav.home.newGamePresentation
+        creationRequest.perform(
+            using: ogs, failure: .challenge,
+            ogs.sendChallenge(opponent: draft.isOpen ? nil : draft.opponent, challenge: draft.challenge)
+        ) { _ in
+            if let onChallengeCreated {
+                onChallengeCreated()
+            } else if isRematchMode {
+                dismiss()
+            } else {
+                nav.home.dismissGameSetup(presentation)
+            }
         }
     }
-    
-    func saveEditedPreferredSetting() {
-        guard self.editPreferredSettingCancellable == nil else {
+
+    private func savePreferredSetting() {
+        guard saveSettingCancellable == nil else { return }
+        let request: AnyPublisher<Void, Error>
+        switch mode {
+        case .editPreferredSetting(let original):
+            request = ogs.replacePreferredGameSetting(oldChallenge: original, newChallenge: draft.challenge)
+        case .createPreferredSetting:
+            request = ogs.addPreferredGameSetting(challenge: draft.challenge)
+        case .createChallenge, .rematch:
             return
         }
-        guard let originalPreferredSetting else {
-            return
-        }
-        
-        self.editPreferredSettingCancellable = ogs.replacePreferredGameSetting(
-            oldChallenge: originalPreferredSetting,
-            newChallenge: draft.challenge
-        ).sink(
-            receiveCompletion: { _ in
-                self.editPreferredSettingCancellable = nil
-            },
-            receiveValue: { _ in
-                dismiss()
-            }
+        saveSettingCancellable = ChallengeSession(ogs).observeSetting(
+            request,
+            finished: { saveSettingCancellable = nil },
+            failed: { creationRequest.problem = .setting($0) },
+            saved: { dismiss() }
         )
     }
-    
-    func createPreferredSetting() {
-        guard self.createPreferredSettingCancellable == nil else {
-            return
-        }
-        
-        self.createPreferredSettingCancellable = ogs.addPreferredGameSetting(challenge: draft.challenge).sink(
-            receiveCompletion: { _ in
-                self.createPreferredSettingCancellable = nil
-            },
-            receiveValue: { _ in
-                dismiss()
-            }
-        )
-    }
-    
+
     @ViewBuilder
     var previewSection: some View {
         ChallengeCell(challenge: draft.challenge, hidePlayerDetails: isPreferredSettingMode)
@@ -655,16 +556,27 @@ struct CustomGameForm: View {
             )
     }
 
-    @ViewBuilder
-    var scrollContent: some View {
-        VStack(alignment: .leading) {
+    #if targetEnvironment(macCatalyst)
+    private enum OpponentField: Hashable { case ranks, color }
+    #endif
+
+    private func scrollContent(width: CGFloat) -> some View {
+        // Keep both groups mounted when a window crosses the two-column width.
+        let boardAndClock = width >= 680 && dynamicTypeSize <= .xLarge
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        return VStack(alignment: .leading, spacing: 12) {
             gameTypeOptions
             opponentOptions
-            boardSizeOptions
-            gameSpeedOptions
+            boardAndClock {
+                boardSizeOptions.frame(maxWidth: .infinity)
+                gameSpeedOptions.frame(maxWidth: .infinity)
+            }
             rulesOptions
             otherOptions
+            #if !targetEnvironment(macCatalyst)
             actionButton
+            #endif
             if !isPreferredSettingMode {
                 previewSection
             }
@@ -674,78 +586,159 @@ struct CustomGameForm: View {
                 EmptyView()
             }
         }
+        #if targetEnvironment(macCatalyst)
+        .groupBoxStyle(MacGameSetupGroupStyle())
+        #endif
+        .frame(maxWidth: 720)
         .padding()
+        .frame(maxWidth: .infinity)
+    }
+
+    #if targetEnvironment(macCatalyst)
+    private var macSubmitTitle: LocalizedStringKey {
+        if isPreferredSettingMode { return "Save" }
+        return isRematchMode || !draft.isOpen ? "Send challenge" : "Create challenge"
+    }
+
+    private var macActions: some View {
+        let submitting = creationRequest.isPending || saveSettingCancellable != nil
+        let inNewGame = isChallengeCreationMode && !isRematchMode && onChallengeCreated == nil
+        return MacSheetFooter {
+            if submitting {
+                ProgressView().controlSize(.small)
+            } else if createButtonDisabled {
+                Text("You need to choose an opponent or make the challenge open.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } actions: {
+            Button("Cancel") {
+                if inNewGame { nav.home.showingNewGameView = false } else { dismiss() }
+            }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier(inNewGame ? SurroundUITestContract.AccessibilityID.newGameClose : "customGame.cancel")
+            Button(macSubmitTitle) {
+                guard !submitting, !createButtonDisabled else { return }
+                if isPreferredSettingMode {
+                    savePreferredSetting()
+                } else {
+                    createChallenge()
+                }
+            }
+            .disabled(createButtonDisabled)
+            .buttonStyle(.borderedProminent)
+            // A profile's Challenge page is pushed in the main window.
+            // Limit Return to a sheet, outside the game-name editor.
+            .keyboardShortcut(editingName || onChallengeCreated != nil ? nil : .defaultAction)
+            .accessibilityIdentifier("customGame.submit")
+        }
+        .disabled(submitting)
+    }
+    #endif
+
+    private var preferredPreview: some View {
+        previewSection
+            .frame(maxWidth: 720)
+            .padding()
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(Color(.systemGray6).shadow(radius: 2))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                previewHeight = $0
+            }
+    }
+
+    private func formScrollView(width: CGFloat, pinned: Bool) -> some View {
+        let form = ScrollView {
+            if isPreferredSettingMode && !pinned { preferredPreview }
+            scrollContent(width: width)
+        }
+        .disabled(saveSettingCancellable != nil || creationRequest.isPending)
+        .scrollDismissesKeyboard(.interactively)
+
+        #if targetEnvironment(macCatalyst)
+        return ScrollViewReader { proxy in
+            form
+                // A sheet can be shorter than the expanded opponent group.
+                // Without an anchor, leave an already visible field in place.
+                .onChange(of: draft.rankRestricted) { _, limited in
+                    if limited { proxy.scrollTo(OpponentField.ranks) }
+                }
+                .onChange(of: draft.automaticColor) { _, automatic in
+                    if !automatic { proxy.scrollTo(OpponentField.color) }
+                }
+        }
+        #else
+        return form
+        #endif
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if isPreferredSettingMode {
-                previewSection
-                    .padding()
-                    .background(Color(.systemGray6).shadow(radius: 2))
-            }
-            ScrollView {
-                scrollContent
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .modifier(ChangeHandlersBase(
-            challenge: $draft.challenge,
-            gameName: $draft.gameName,
-            isRanked: $draft.isRanked,
-            isPrivate: $draft.isPrivate,
-            rankRestricted: $draft.rankRestricted,
-            isOpen: $draft.isOpen,
-            maxRank: $draft.maxRank,
-            minRank: $draft.minRank,
-            handicap: $draft.handicap,
-            automaticColor: $draft.automaticColor,
-            yourColor: $draft.yourColor,
-            boardWidth: $draft.boardWidth,
-            boardHeight: $draft.boardHeight,
-            opponent: $draft.opponent
-        ))
-        .modifier(ChangeHandlersTime(
-            challenge: $draft.challenge,
-            timeControlSpeed: $draft.timeControlSpeed,
-            isBlitz: $draft.isBlitz,
-            liveTimeControl: $draft.liveTimeControl,
-            blitzTimeControl: $draft.blitzTimeControl,
-            correspondenceTimeControl: $draft.correspondenceTimeControl,
-            pauseOnWeekend: $draft.pauseOnWeekend,
-            updateTimeControl: updateTimeControl
-        ))
-        .modifier(ChangeHandlersRules(
-            challenge: $draft.challenge,
-            rulesSet: $draft.rulesSet,
-            komi: $draft.komi,
-            analysisDisabled: $draft.analysisDisabled
-        ))
-        .onAppear {
-            if !isPreferredSettingMode {
-                draft.challenge.challenger = ogs.user
-                if draft.isRanked {
-                    updateForRankedGames()
+            GeometryReader { viewport in
+                // Long names, warning lists and large text can fill a short
+                // window. Let the summary scroll before it crowds out the form.
+                let pinned = isPreferredSettingMode && previewHeight <= viewport.size.height * 0.4
+                VStack(spacing: 0) {
+                    if pinned { preferredPreview }
+                    formScrollView(width: viewport.size.width, pinned: pinned)
                 }
             }
+            #if targetEnvironment(macCatalyst)
+            macActions
+            #endif
         }
+        .gameSetupProblem($creationRequest.problem)
+        .appReviewPresentationBlocked(creationRequest.isPending || saveSettingCancellable != nil)
+        .onAppear {
+            if stackRouter.tabRoot == nil { stackRouter.formDraft = draft }
+            if !isPreferredSettingMode {
+                draft.challenger = ogs.user
+            }
+        }
+        #if !targetEnvironment(macCatalyst)
         .toolbar {
             if isPreferredSettingMode {
                 ToolbarItem(placement: .confirmationAction) {
-                    if self.editPreferredSettingCancellable != nil || self.createPreferredSettingCancellable != nil {
+                    if saveSettingCancellable != nil {
                         ProgressView()
                     } else {
-                        Button("Save", action: isEditingPreferredSetting ? saveEditedPreferredSetting : createPreferredSetting)
+                        Button("Save", action: savePreferredSetting)
                             .disabled(createButtonDisabled)
                     }
                 }
             }
         }
+        #endif
+        #if targetEnvironment(macCatalyst)
+        .accessibilityElement(children: .contain)
+        #endif
         .accessibilityIdentifier(
             SurroundUITestContract.AccessibilityID.screenCustomGame
         )
     }
 }
+
+#if targetEnvironment(macCatalyst)
+private struct MacGameSetupGroupStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            configuration.label
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            MacFormGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    configuration.content
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+}
+#endif
 
 #if DEBUG
 private func customGameFormPreview(
@@ -777,7 +770,7 @@ private func customGameFormPreview(
 }
 
 #Preview("Custom game — Create challenge") {
-    customGameFormPreview(title: "Custom game")
+    customGameFormPreview(title: "New game")
 }
 
 #Preview("Custom game — Edit preferred setting") {

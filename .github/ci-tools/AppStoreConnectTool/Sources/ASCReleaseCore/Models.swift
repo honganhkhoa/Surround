@@ -115,8 +115,8 @@ public struct LocaleConfiguration: Codable, Equatable, Sendable {
             throw ReleaseToolError.validation("Locale config requires bundleId")
         }
         let platform = object["platform"]?.stringValue ?? "IOS"
-        guard platform == "IOS" else {
-            throw ReleaseToolError.validation("Only platform IOS is currently supported")
+        guard platform == "IOS" || platform == MacScreenshotReview.platform else {
+            throw ReleaseToolError.validation("Expected platform IOS or MAC_OS")
         }
 
         let mappings = try parseMappings(object["localizations"] ?? object["locales"])
@@ -130,6 +130,11 @@ public struct LocaleConfiguration: Codable, Equatable, Sendable {
         }
 
         let families = try parseFamilies(object["screenshotFamilies"])
+        if platform == MacScreenshotReview.platform {
+            try MacScreenshotReview.validate(families)
+        } else if families.contains(where: { $0.displayType == MacScreenshotReview.displayType }) {
+            throw ReleaseToolError.validation("Mac screenshots require platform MAC_OS")
+        }
         return LocaleConfiguration(
             schemaVersion: schemaVersion,
             bundleId: bundleId,

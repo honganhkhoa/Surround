@@ -224,6 +224,9 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         click(field, name: "The reply field")
         field.typeText(draft)
         XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout), "The draft is typed")
+        // The center can fall between the hourglass and the digits.
+        // A click there must work just as it does on the avatar.
+        XCTAssertTrue(chip.isHittable)
         click(chip, name: "The pane's chip")
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
         keepWindowScreenshots("HarborMist's game from the pane's chip", in: app)
@@ -232,10 +235,11 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         openPaneConversation(tenukiTomID, in: app)
         XCTAssertTrue(waitForValue(draft, in: element(ID.privateMessageComposer, in: app, matching: .textField),
                                    timeout: stateSettleTimeout), "The draft is kept")
+        keepWindowScreenshots("Draft after returning to Messages", in: app)
 
         // Pushed from the peer's profile, the conversation's control is the toolbar's icon.
         click(query(ID.profileMessageToolbarEntry(tenukiTomID), in: app), name: "tenuki_tom's profile")
-        element(ID.screenPlayerProfile, in: app)
+        assertLoadedProfile(named: "tenuki_tom", in: app)
         click(app.buttons.matching(identifier: ID.profileMessage).firstMatch, name: "Message")
         element("messages.conversation", in: app)
         let icon = app.toolbars.buttons.matching(NSPredicate(
@@ -346,7 +350,8 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForLabel("Reconnecting to OGS", of: status), "The Now section's first row says the status")
         XCTAssertFalse(line.exists, "Beside the Now section's row the composer's line hides")
         keepWindowScreenshots("Offline in the pane beside the Now section's row", in: app)
-        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status, timeout: 40), "30 s in, the Now row says Can’t reach OGS")
+        passUnreachableDelay(in: app)
+        XCTAssertTrue(waitForLabel("Can’t reach OGS", of: status), "30 s in, the Now row says Can’t reach OGS")
         XCTAssertTrue(query(ID.rootConnectionStatusRetry, in: app).exists(within: 10),
                       "The Now row offers Retry at Can’t reach OGS")
         XCTAssertFalse(pollUntil(timeout: 3) { line.exists },
@@ -370,7 +375,7 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
                               "Messages' title line says Reconnecting…: \(rootStatusReading(in: app))")
                 XCTAssertFalse(line.exists, "Beside the title line the composer's line hides")
                 keepScreenshot("Offline in the pane: Messages' title line, no composer line", in: app)
-                post(.passUnreachableDelay)
+                passUnreachableDelay(in: app)
                 XCTAssertTrue(pollUntil(timeout: 10) { self.rootStatusReading(in: app).line == .unreachable },
                               "Past the outage's 30 s, the title line says Can’t reach OGS")
                 assertComposerLine(saying: "Can’t reach OGS", in: app)
@@ -600,19 +605,101 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac
 
+    /// Activity pushes the conversation inside a popover, much narrower than the window.
+    func testMacActivityConversationFitsItsHeadingAndBothActionsBesideBack() {
+        let app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingLeads.rawValue],
+                            size: CGSize(width: 1200, height: 760), language: "de")
+        app.typeKey("a", modifierFlags: [.command, .shift])
+        element(ID.activityList, in: app)
+        let row = element(ID.activityRow("conversation-\(tenukiTomID)"), in: app)
+        if !row.isHittable { _ = revealInList(row, in: app) }
+        click(row, name: "Open the newest conversation")
+
+        let conversation = element("messages.conversation", in: app)
+        let challenge = element("messages.challenge.\(tenukiTomID)", in: app)
+        let profile = element(ID.profileMessageToolbarEntry(tenukiTomID), in: app)
+        let heading = element("messages.conversation.heading", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { challenge.isHittable && profile.isHittable })
+        keepWindowScreenshots("A conversation in Activity", in: app)
+        XCTAssertGreaterThanOrEqual(heading.frame.width, 80)
+        for action in [challenge, profile] {
+            XCTAssertGreaterThanOrEqual(action.frame.width, 32)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 32)
+            XCTAssertFalse(heading.frame.intersects(action.frame))
+            XCTAssertGreaterThanOrEqual(action.frame.minX, conversation.frame.minX)
+            XCTAssertLessThanOrEqual(action.frame.maxX, conversation.frame.maxX)
+        }
+        XCTAssertFalse(challenge.frame.intersects(profile.frame))
+    }
+
+    func testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft() {
+        let app = launchMac(.several)
+        openPaneConversation(tenukiTomID, in: app)
+        let window = mainWindow(app)
+        func checkPeerActions(line: UInt = #line) {
+            let items = macToolbarItems(in: window)
+            let challenge = items.matching(identifier: "messages.challenge.\(tenukiTomID)").firstMatch
+            let profile = items.matching(identifier: ID.profileMessageToolbarEntry(tenukiTomID)).firstMatch
+            for (action, button) in [("Challenge", challenge), ("Profile", profile)] {
+                XCTAssertTrue(button.exists(within: 6), action, line: line)
+                XCTAssertTrue(window.frame.contains(button.frame), action, line: line)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 32, action, line: line)
+                XCTAssertGreaterThanOrEqual(button.frame.height, 32, action, line: line)
+                XCTAssertTrue(button.isHittable, action, line: line)
+            }
+            XCTAssertFalse(challenge.frame.intersects(profile.frame),
+                           "Challenge and Profile must keep separate hit areas.", line: line)
+        }
+        checkPeerActions()
+        let field = element(ID.privateMessageComposer, in: app, matching: .textField)
+        click(field, name: "Reply field")
+        let draft = "Unsent while searching"
+        field.typeText(draft)
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
+        let compose = macToolbarItem("New Message", identifier: "messages.compose", in: window)
+        let inbox = element("messages.inboxPane", in: app)
+        XCTAssertTrue(compose.isHittable)
+        XCTAssertLessThanOrEqual(compose.frame.midX, inbox.frame.maxX)
+        XCTAssertGreaterThanOrEqual(compose.frame.midX, inbox.frame.minX)
+        click(compose, name: "New Message")
+        let cancel = element("messages.cancelPlayerSearch", in: app)
+        let search = element("messages.playerSearchField", in: app, matching: .textField)
+        search.typeText("Ten")
+        XCTAssertTrue(waitForValue("Ten", in: search, timeout: stateSettleTimeout))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForAbsence(cancel, timeout: stateSettleTimeout))
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
+
+        resizeMacWindow(toContent: CGSize(width: 900, height: 600), in: app)
+        checkPeerActions()
+        XCTAssertTrue(waitForValue(draft, in: field, timeout: stateSettleTimeout))
+        let detail = element("messages.detailPane", in: app)
+        XCTAssertLessThanOrEqual(inbox.frame.width, 301)
+        XCTAssertLessThanOrEqual(compose.frame.midX, inbox.frame.maxX)
+        XCTAssertTrue(compose.isHittable)
+        let peer = element("messages.conversation.profile.\(tenukiTomID)", in: app)
+        XCTAssertTrue(peer.isHittable)
+        XCTAssertGreaterThanOrEqual(peer.frame.midX, detail.frame.minX)
+        XCTAssertGreaterThanOrEqual(detail.frame.width, 300)
+        XCTAssertFalse(inbox.frame.intersects(detail.frame))
+        keepWindowScreenshots("Messages with toolbar and unsent reply at minimum width", in: app)
+
+        click(query("messages.challenge.\(tenukiTomID)", in: app), name: "Challenge the selected player")
+        element(ID.screenCustomGame, in: app)
+        let opponent = element(ID.customGameOpponent, in: app, matching: .button)
+        XCTAssertTrue(opponent.label.contains("tenuki_tom"), opponent.label)
+    }
+
     /// An Activity state at Home on the Mac, in a window whose content is
     /// 1200 × 760, so Messages has two columns beside the sidebar.
     private func launchMac(_ state: State, offline: Bool = false, file: StaticString = #filePath,
                            line: UInt = #line) -> XCUIApplication {
-        var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue,
-                         SurroundUITestContract.catalystWindowSizeLaunchArgument, "1200x760"]
+        var arguments = [SurroundUITestContract.activityStateLaunchArgument, state.rawValue]
         if offline {
             arguments += [SurroundUITestContract.activityConnectionLaunchArgument,
                           SurroundUITestContract.ActivityFixtureConnection.offline.rawValue]
         }
-        let app = launchApp(additionalLaunchArguments: arguments)
-        element(ID.screenHome, in: app, file: file, line: line)
-        return app
+        return launchMac(arguments, size: CGSize(width: 1200, height: 760), file: file, line: line)
     }
 
     /// Messages, from the sidebar, then the peer's conversation in its pane,

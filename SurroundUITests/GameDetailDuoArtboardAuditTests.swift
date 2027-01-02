@@ -65,12 +65,13 @@ final class GameDetailDuoArtboardAuditTests: SurroundJourneyUITestCase {
                           "Manual artboard audit is opt-in and does not run in CI.")
         #if targetEnvironment(macCatalyst)
         throw XCTSkip("Duo artboard inventory requires an iOS simulator.")
-        #endif
+        #else
         guard let requested = ProcessInfo.processInfo.environment["SURROUND_DUO_POSE"],
               let pose = Pose(rawValue: requested) else {
             throw XCTSkip("Set SURROUND_DUO_POSE to the physical pose configured by the operator.")
         }
         self.pose = pose
+        #endif
     }
 
     private func launchScene(_ scene: Scene, artboard: Int, appearance: String? = nil,

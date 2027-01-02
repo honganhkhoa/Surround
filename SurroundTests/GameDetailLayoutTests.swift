@@ -2,6 +2,355 @@ import XCTest
 import SwiftUI
 
 final class GameDetailLayoutTests: XCTestCase {
+    func testMacToolbarReservesTheClockBeforeWideningTranslatedPanelButtons() {
+        func layout(_ extra: CGFloat, analysis: CGFloat, chat: CGFloat) -> MacGameModeLayout {
+            MacGameModeLayout(extraWidth: extra, conditional: false, flowingInk: false,
+                              hasNext: true, analysisLabel: analysis, chatLabel: chat)
+        }
+        // The English titles have no effect on existing toolbar thresholds.
+        let compact = layout(44, analysis: 53, chat: 30)
+        XCTAssertEqual(compact.analysisWidth, 74)
+        XCTAssertEqual(compact.chatWidth, 54)
+        XCTAssertEqual(layout(112, analysis: 53, chat: 30).nextWidth, 36)
+        XCTAssertEqual(layout(113, analysis: 53, chat: 30).nextWidth, 105)
+        XCTAssertEqual(layout(227, analysis: 53, chat: 30).nextWidth, 105)
+        XCTAssertEqual(layout(228, analysis: 53, chat: 30).nextWidth, 176)
+
+        // A long Playback and Chat title, including fractional-point glyph widths.
+        let justClock = layout(113, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(justClock.nextWidth, 105)
+        XCTAssertEqual(justClock.width, 249)
+        let titles = layout(174, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(titles.analysisWidth, 104)
+        XCTAssertEqual(titles.chatWidth, 85)
+        let wide = layout(300, analysis: 87.5, chat: 68.5)
+        XCTAssertEqual(wide.nextWidth, 176)
+        XCTAssertEqual(wide.analysisWidth, 126)
+        XCTAssertEqual(wide.chatWidth, 107)
+    }
+
+    func testMacToolbarKeepsItsButtonsAndClockAsTheWindowGrows() {
+        for conditional in [true, false] {
+            for ink in [true, false] {
+                for next in [true, false] {
+                    var previous: MacGameModeLayout?
+                    for extra in stride(from: CGFloat(-140), through: 500, by: 0.5) {
+                        let layout = MacGameModeLayout(
+                            extraWidth: extra, conditional: conditional, flowingInk: ink,
+                            hasNext: next, analysisLabel: 88, chatLabel: 69
+                        )
+                        if let previous {
+                            XCTAssertGreaterThanOrEqual(layout.analysisWidth, previous.analysisWidth)
+                            XCTAssertGreaterThanOrEqual(layout.chatWidth, previous.chatWidth)
+                            XCTAssertGreaterThanOrEqual(layout.nextWidth, previous.nextWidth)
+                        }
+                        // Conditional moves and the ink tools share this budget.
+                        let used = layout.width + (ink ? 44 : 0)
+                        XCTAssertLessThanOrEqual(used, max(168, 136 + extra))
+                        previous = layout
+                    }
+                }
+            }
+        }
+    }
+
+    func testMacAnalysisTreeFitsSevenColumnsBeforeScrolling() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let width = MacGamePanels(chat: true, analysis: true).leading
+        XCTAssertEqual(metrics.stone, 20)
+        XCTAssertEqual(metrics.cell, 28)
+        XCTAssertEqual(metrics.cell, metrics.step)
+        XCTAssertEqual(metrics.contentBreadth(viewport: width, lastLevel: 6), width)
+        XCTAssertEqual(metrics.contentBreadth(viewport: width, lastLevel: 7), width + metrics.step)
+        XCTAssertEqual(metrics.branchCenter(6) + metrics.cell / 2, width - metrics.margins)
+        for keylined in [true, false] {
+            XCTAssertGreaterThan(metrics.selection(keylined: keylined), metrics.keyline)
+            XCTAssertLessThan(metrics.selection(keylined: keylined), metrics.step)
+        }
+    }
+
+    func testMacAnalysisScrollKeepsMoveNumbersAndWholeColumnsVisible() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let width = MacGamePanels(chat: true, analysis: true).leading
+        for keylined in [false, true] {
+            let ring = metrics.selection(keylined: keylined)
+            func reveal(_ level: Int, from offset: CGFloat) -> CGFloat? {
+                let center = metrics.inset + metrics.gutter + metrics.branchCenter(level)
+                return metrics.revealOffset(selection: center - ring / 2, diameter: ring,
+                                            viewport: offset, length: width)
+            }
+            XCTAssertNil(reveal(6, from: 0))
+            XCTAssertEqual(reveal(7, from: 0), metrics.step)
+            XCTAssertNil(reveal(1, from: metrics.step))
+            XCTAssertEqual(reveal(0, from: metrics.step), 0)
+        }
+    }
+
+    func testMacAnalysisPreviewsAvoidOverlappingNearbyBranches() {
+        let metrics = AnalyzeTreeMetrics(mac: true)
+        let span = MacGamePanels(chat: true, analysis: true).leading - metrics.margins
+        XCTAssertEqual(metrics.previewReach, 2)
+        XCTAssertTrue(metrics.previewFits(in: span, highestLevel: 2))
+        XCTAssertFalse(metrics.previewFits(in: span, highestLevel: 3))
+        XCTAssertLessThan(AnalyzeTreeMetrics.previewSize, 5 * metrics.step)
+    }
+
+    func testAnalysisTreeKeepsMobileSizes() {
+        let metrics = AnalyzeTreeMetrics(mac: false)
+        XCTAssertEqual(metrics.stone, 30)
+        XCTAssertEqual(metrics.step, 40)
+        XCTAssertEqual(metrics.previewReach, 1)
+        XCTAssertTrue(metrics.previewFits(in: 180, highestLevel: 0))
+        XCTAssertFalse(metrics.previewFits(in: 219, highestLevel: 1))
+        XCTAssertEqual(metrics.contentBreadth(viewport: 250, lastLevel: 5), 302)
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: false).step, 28)
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: true).step, 28)
+        #else
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: false).step, 40)
+        XCTAssertEqual(AnalyzeTreeMetrics.layout(vertical: true).step, 40)
+        #endif
+    }
+
+    private func macPlan(_ width: CGFloat, _ height: CGFloat, chat: Bool = true,
+                         analysis: Bool = true, zen: Bool = false,
+                         arrangement: MacGameArrangement = .chatRight) -> GameDetailLayoutPlan {
+        GameDetailLayoutPlan(
+            size: CGSize(width: width, height: height), compact: false, zen: zen,
+            analyze: analysis, chat: chat, hidesBoard: false, keyboard: false,
+            accessibility: false, foldsClock: false, composerHeight: AnalyzeControlBarMetrics.height,
+            usesMacLayout: true, macArrangement: arrangement
+        )
+    }
+
+    func testMacPanelChoicesDisplaceTheOtherSideAndRememberHiddenPositions() {
+        var panels = MacGamePanels(chat: true, analysis: false)
+        XCTAssertEqual(panels.chatPlace, .right)
+        XCTAssertEqual(panels.analysisPlace, .hidden)
+        XCTAssertFalse(panels.canSwap)
+        panels.analysisPlace = .right
+        XCTAssertEqual(panels.chatPlace, .left)
+        XCTAssertEqual(panels.analysisPlace, .right)
+        XCTAssertTrue(panels.canSwap)
+        panels.swap()
+        XCTAssertEqual(panels.chatPlace, .right)
+        XCTAssertEqual(panels.analysisPlace, .left)
+        panels.chatPlace = .left
+        XCTAssertEqual(panels.analysisPlace, .right)
+        panels.analysisPlace = .bottom
+        XCTAssertFalse(panels.canSwap)
+        panels.swap()
+        XCTAssertEqual(panels.chatPlace, .left)
+        XCTAssertEqual(panels.analysisPlace, .bottom)
+        panels.chatPlace = .right
+        XCTAssertEqual(panels.analysisPlace, .bottom)
+        panels.chatPlace = .hidden
+        panels.analysisPlace = .hidden
+        XCTAssertEqual(panels.minimumWidth, 432)
+        panels.chat = true
+        panels.analysis = true
+        XCTAssertEqual(panels.chatPlace, .right)
+        XCTAssertEqual(panels.analysisPlace, .bottom)
+        XCTAssertEqual(panels.minimumWidth, 712)
+        for layout in MacGameArrangement.allCases {
+            let stored = MacGameArrangement(rawValue: layout.rawValue)
+            XCTAssertEqual(stored, layout)
+            XCTAssertEqual(layout.relative(to: .leftToRight), layout)
+            let reversed = layout.relative(to: .rightToLeft)
+            XCTAssertEqual(reversed.treeBelow, layout.treeBelow)
+            XCTAssertNotEqual(reversed.chatOnLeft, layout.chatOnLeft)
+        }
+    }
+
+    func testMacPanelDropsUseTheSameDestinationsAsTheLayoutPopover() throws {
+        for arrangement in MacGameArrangement.allCases {
+            for chat in [false, true] {
+                for analysis in [false, true] {
+                    let source = MacGamePanels(chat: chat, analysis: analysis, arrangement: arrangement)
+                    for panel: MacGamePanelMove.Panel in [.chat, .analysis] {
+                        for size in [CGSize(width: max(760, source.minimumWidth), height: 600),
+                                     CGSize(width: 1440, height: 900)] {
+                            let move = MacGamePanelMove(panel: panel, source: source, size: size)
+                            let current = panel == .chat ? source.chatPlace : source.analysisPlace
+                            XCTAssertEqual(move.destinations.count, current == .hidden ? 0 : (panel == .chat ? 1 : 2))
+                            XCTAssertNil(move.moving(to: current, in: source))
+                            XCTAssertNil(move.moving(to: .hidden, in: source))
+                            if panel == .chat { XCTAssertNil(move.moving(to: .bottom, in: source)) }
+                            for place in move.destinations {
+                                let rect = move.region(for: place)
+                                XCTAssertTrue(CGRect(origin: .zero, size: size).contains(rect))
+                                XCTAssertEqual(move.destination(at: CGPoint(x: rect.midX, y: rect.midY)), place)
+                                let result = try XCTUnwrap(move.moving(to: place, in: source))
+                                XCTAssertEqual(result.chat, chat)
+                                XCTAssertEqual(result.analysis, analysis)
+                                XCTAssertEqual(panel == .chat ? result.chatPlace : result.analysisPlace, place)
+                                XCTAssertNil(move.moving(to: place, in: result), "Ignore a stale drag")
+                                if chat && analysis { XCTAssertNotEqual(result.chatPlace, result.analysisPlace) }
+                            }
+                            for point in [CGPoint(x: -1, y: 20), CGPoint(x: size.width + 1, y: 20),
+                                          CGPoint(x: 20, y: -1), CGPoint(x: 20, y: size.height + 1),
+                                          CGPoint(x: size.width / 2, y: size.height / 2)] {
+                                XCTAssertNil(move.destination(at: point))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testMacDraggingTheTreeRespectsTheChatColumnAndBottomHeading() throws {
+        let both = MacGamePanels(chat: true, analysis: true)
+        let size = CGSize(width: 962, height: 600)
+        let drag = MacGamePanelMove(panel: .analysis, source: both, size: size)
+        XCTAssertEqual(drag.region(for: .bottom), CGRect(x: 0, y: 504, width: 682, height: 96))
+        XCTAssertNil(drag.destination(at: CGPoint(x: 950, y: 580)), "Leave the composer alone")
+        XCTAssertEqual(drag.destination(at: CGPoint(x: 950, y: 60)), .right)
+        let swapped = try XCTUnwrap(drag.moving(to: .right, in: both))
+        XCTAssertEqual(swapped.chatPlace, .left)
+        let horizontal = try XCTUnwrap(drag.moving(to: .bottom, in: both))
+        let back = MacGamePanelMove(panel: .analysis, source: horizontal, size: size)
+        XCTAssertNil(back.destination(at: CGPoint(x: 70, y: 540)))
+        XCTAssertEqual(back.moving(to: .left, in: horizontal), both)
+        XCTAssertEqual(back.moving(to: .right, in: horizontal), swapped)
+    }
+
+    func testMacBottomTreeHasFourRowsAndRevealsDeepBranchesBelowPinnedNumbers() {
+        let metrics = AnalyzeTreeMetrics(mac: true, horizontal: true)
+        XCTAssertEqual(metrics.contentBreadth(viewport: 140, lastLevel: 3), 140)
+        XCTAssertEqual(metrics.contentBreadth(viewport: 140, lastLevel: 4), 168)
+        XCTAssertEqual(metrics.contentBreadth(viewport: 96, lastLevel: 1), 96)
+        let ring = metrics.selection(keylined: true)
+        func reveal(_ level: Int, from offset: CGFloat) -> CGFloat? {
+            let center = metrics.inset + metrics.gutter + metrics.branchCenter(level)
+            return metrics.revealOffset(selection: center - ring / 2, diameter: ring,
+                                        viewport: offset, length: 140)
+        }
+        XCTAssertNil(reveal(3, from: 0))
+        XCTAssertEqual(reveal(4, from: 0), 28)
+        XCTAssertNil(reveal(1, from: 28))
+        XCTAssertEqual(reveal(0, from: 28), 0)
+    }
+
+    func testMacBottomTreeUsesTheBoardColumnAndKeepsChatFullHeight() {
+        let bottom = macPlan(1200, 760, arrangement: .chatRightTreeBelow)
+        XCTAssertEqual(bottom[.board].width, 488)
+        XCTAssertFalse(bottom.clocksInHeader)
+        XCTAssertFalse(bottom.verticalAnalysisTree)
+        XCTAssertEqual(bottom[.analysisControls], CGRect(x: 0, y: 620, width: 250, height: 140))
+        XCTAssertEqual(bottom[.analysis], CGRect(x: 250, y: 620, width: 670, height: 140))
+        XCTAssertEqual(bottom[.composer].maxY, 760)
+        let left = macPlan(1200, 760, arrangement: .chatLeftTreeBelow)
+        XCTAssertEqual(left[.chat].minX, 0)
+        XCTAssertEqual(left[.analysisControls].minX, left[.chat].maxX)
+        XCTAssertEqual(left[.board].maxX + 16, left[.clocks].minX)
+        XCTAssertEqual(left[.board].size, bottom[.board].size)
+        let hidden = macPlan(1200, 760, analysis: false, arrangement: .chatLeftTreeBelow)
+        XCTAssertEqual(hidden[.board].width, 628)
+        XCTAssertEqual(hidden[.analysisControls], .zero)
+    }
+
+    func testMacEveryPanelArrangementFitsAtAndBetweenSizeThresholds() {
+        for arrangement in MacGameArrangement.allCases {
+            for chat in [true, false] {
+                for analysis in [true, false] {
+                    let panels = MacGamePanels(chat: chat, analysis: analysis, arrangement: arrangement)
+                    // A game window can be narrower than a main window.
+                    // Both must still leave room for all requested panels.
+                    let minimum = max(760, panels.minimumWidth)
+                    for width in [minimum, 820, 900, 1040, 1200, 1381, 1382, 1440] where width >= minimum {
+                        for height in [CGFloat(600), 601, 628, 660, 671, 672, 760, 1010] {
+                            let plan = macPlan(width, height, chat: chat, analysis: analysis, arrangement: arrangement)
+                            let board = plan[.board]
+                            let size = CGSize(width: width, height: height)
+                            XCTAssertGreaterThanOrEqual(board.width, 400)
+                            assertOccupiedSlotsFit(plan, in: size)
+                            let slots = GameDetailLayoutPlan.Slot.allCases.filter { !plan[$0].isEmpty }
+                            for (i, a) in slots.enumerated() {
+                                for b in slots.dropFirst(i + 1) {
+                                    let overlap = plan[a].intersection(plan[b])
+                                    XCTAssertTrue(overlap.isEmpty, "\(panels), \(size), \(a) and \(b) overlap \(overlap)")
+                                }
+                            }
+                            if chat {
+                                XCTAssertEqual(plan[.chat].minX, arrangement.chatOnLeft ? 0 : width - 280)
+                                XCTAssertEqual(plan[.composer].minX, plan[.chat].minX)
+                                if !plan.clocksInHeader {
+                                    if arrangement.chatOnLeft { XCTAssertEqual(plan[.clocks].minX, board.maxX + 16) }
+                                    else { XCTAssertEqual(plan[.clocks].maxX, board.minX - 16) }
+                                }
+                            }
+                            if analysis {
+                                XCTAssertEqual(plan.verticalAnalysisTree, !arrangement.treeBelow)
+                                if arrangement.treeBelow {
+                                    XCTAssertGreaterThanOrEqual(plan[.analysis].height, 96)
+                                    XCTAssertEqual(plan[.analysis].minX, plan[.analysisControls].maxX)
+                                } else {
+                                    XCTAssertEqual(plan[.analysis].minX, arrangement.chatOnLeft ? width - 250 : 0)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testMacClocksUseOnlySpaceLeftAfterSizingBoardAndPanels() {
+        let both = macPlan(1200, 760)
+        XCTAssertEqual(both[.board].width, 628)
+        XCTAssertTrue(both.clocksInHeader)
+        XCTAssertEqual(both[.clocks], .zero)
+        let chat = macPlan(1200, 760, analysis: false)
+        XCTAssertEqual(chat[.board].width, both[.board].width)
+        XCTAssertTrue(chat.stackedClocks)
+        XCTAssertFalse(chat.clocksInHeader)
+        XCTAssertEqual(chat[.clocks].width, 220)
+        XCTAssertTrue(chat[.analysis].isEmpty)
+        XCTAssertEqual(chat[.clocks].maxX + 16, chat[.board].minX)
+        XCTAssertEqual(chat[.clocks].midY, chat[.board].midY)
+
+        let firstStack = macPlan(1382, 760)
+        let lastHeader = macPlan(1381, 760)
+        XCTAssertTrue(lastHeader.clocksInHeader)
+        XCTAssertEqual(firstStack[.clocks].width, 176)
+        XCTAssertEqual(firstStack[.board].size, lastHeader[.board].size)
+        XCTAssertEqual(macPlan(1040, 760)[.board].width, 478)
+    }
+
+    func testMacOpenPanelsSetBoardMinimumAndStayOnScreenWhileResizing() {
+        let minimum = MacGamePanels(chat: true, analysis: true).minimumWidth
+        XCTAssertEqual(minimum, 962)
+        XCTAssertEqual(macPlan(minimum, 600)[.board].width, 400)
+        for chat in [false, true] {
+            for analysis in [false, true] {
+                let width = max(900, MacGamePanels(chat: chat, analysis: analysis).minimumWidth)
+                for w in [width, 1040, 1200, 1440] {
+                    for h in [CGFloat(600), 760, 1000] {
+                        let layout = macPlan(w, h, chat: chat, analysis: analysis)
+                        let board = layout[.board]
+                        XCTAssertGreaterThanOrEqual(board.width, 400)
+                        XCTAssertEqual(board.width, board.height)
+                        XCTAssertEqual(layout[.chat].width, chat ? 280 : 0)
+                        XCTAssertEqual(layout[.composer].height, chat ? 52 : 0)
+                        if chat && analysis {
+                            XCTAssertEqual(layout[.composer].minY, layout[.analysisControls].minY)
+                        }
+                        XCTAssertEqual(layout[.analysis].width, analysis ? 250 : 0)
+                        XCTAssertEqual(layout[.analysisControls].height, analysis ? 52 : 0)
+                        XCTAssertEqual(layout[.opponent].minX, board.minX)
+                        XCTAssertEqual(layout[.actions].maxX, board.maxX)
+                        XCTAssertEqual(layout.clocksInHeader, layout[.clocks].isEmpty)
+                        assertOccupiedSlotsFit(layout, in: CGSize(width: w, height: h))
+                    }
+                }
+            }
+        }
+        let zen = macPlan(962, 760, zen: true)
+        XCTAssertTrue(zen[.chat].isEmpty && zen[.analysis].isEmpty)
+        XCTAssertTrue(zen[.opponent].isEmpty)
+    }
+
     // The logic-test target has no localization catalog. Match the visible
     // English app labels, including the catalog's short scoring action, and
     // the showing chip's two fixed captions.
@@ -920,9 +1269,19 @@ final class GameDetailLayoutTests: XCTestCase {
         }
     }
 
+    // Catalyst doesn't enlarge the accessibility font like iOS. Supply a
+    // long action there to exercise the same overflow and footer paths.
+    private func overflowLabels(_ labels: [String]) -> [String] {
+        #if targetEnvironment(macCatalyst)
+        labels + [String(repeating: "Submit move ", count: 10)]
+        #else
+        labels
+        #endif
+    }
+
     func testAccessibilityActionWrapsAcrossFullRowAfterIdentityHides() {
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-                                           localizedLabels: englishActionLabels,
+                                           localizedLabels: overflowLabels(englishActionLabels),
                                            localizedChipCaptions: englishChipCaptions)
         let p = GameDetailLayoutPlan(
             size: CGSize(width: 320, height: 740), compact: true, zen: false,
@@ -1569,7 +1928,7 @@ final class GameDetailLayoutTests: XCTestCase {
     func testClosedDuoLargestTextTypingKeepsBoardFooterAndComposer() {
         let size = CGSize(width: 594, height: 466)
         let metrics = GameControlRowMetrics(dynamicTypeSize: .accessibility5,
-            phase: .play, localizedLabels: ["Pass", "Submit move", "Rematch", "Next (999+)"])
+            phase: .play, localizedLabels: overflowLabels(["Pass", "Submit move", "Rematch", "Next (999+)"]))
         func layout(keyboard: Bool, overlap: CGFloat = 0) -> GameDetailLayoutPlan {
             GameDetailLayoutPlan(size: size, compact: true, zen: false,
                 analyze: false, chat: true, hidesBoard: false, keyboard: keyboard,

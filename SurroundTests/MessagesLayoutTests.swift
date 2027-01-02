@@ -2,6 +2,69 @@ import SwiftUI
 import XCTest
 
 final class MessagesLayoutTests: XCTestCase {
+    func testMacFriendsFillWholeColumnsInTheInbox() {
+        XCTAssertEqual(MacFriendStrip.cellWidth(in: 0, minimum: 55), 55)
+        XCTAssertEqual(MacFriendStrip.cellWidth(in: 280, minimum: 55), 60)
+        for minimum in [CGFloat(55), 62, 72.5, 98] {
+            for width in stride(from: CGFloat(258), through: 580, by: 0.5) {
+                let cell = MacFriendStrip.cellWidth(in: width, minimum: minimum)
+                let gap = MacFriendStrip.gap
+                let columns = floor((width - gap) / (minimum + gap))
+                XCTAssertGreaterThanOrEqual(cell, minimum)
+                XCTAssertEqual(gap + columns * (cell + gap), width, accuracy: 0.01)
+            }
+        }
+    }
+
+    func testMacToolbarReservesRoomForPeerAndGameWhileResizing() {
+        for width in stride(from: CGFloat(580), through: 1600, by: 1) {
+            let panes = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)
+            let detail = width - panes.inboxWidth - panes.gap
+            let bar = MacMessageToolbar(paneWidth: detail)
+            let nativeIcon: CGFloat = bar.showsGameChip ? 0 : 48
+            XCTAssertLessThanOrEqual(bar.headingWidth + bar.actionWidth + nativeIcon + 52, detail)
+            XCTAssertGreaterThanOrEqual(bar.headingWidth, bar.showsGameChip ? 320 : 120)
+            if detail >= 530 { XCTAssertTrue(bar.showsGameChip) }
+            XCTAssertEqual(bar.showsChallengeTitle, detail >= 422)
+            XCTAssertEqual(bar.showsAvatar, detail >= 340)
+            XCTAssertEqual(bar.challengeWidth, bar.showsChallengeTitle ? 116 : 34)
+            XCTAssertEqual(bar.actionWidth, bar.challengeWidth + 8 + 34)
+        }
+    }
+
+    func testPushedMacConversationReservesBackBeforeAddingTheChallengeTitle() {
+        XCTAssertFalse(MacMessageToolbar(paneWidth: nil).showsChallengeTitle, "First layout before measurement")
+        for activity in [false, true] {
+            let clearance: CGFloat = activity ? 100 : 148
+            for width in stride(from: CGFloat(300), through: 960, by: 1) {
+                let bar = MacMessageToolbar(paneWidth: nil, pushedWidth: width, inActivity: activity)
+                XCTAssertFalse(bar.showsGameChip)
+                XCTAssertLessThanOrEqual(bar.headingWidth + bar.actionWidth + clearance, width)
+                XCTAssertGreaterThanOrEqual(bar.headingWidth, 76)
+                XCTAssertEqual(bar.showsChallengeTitle, width >= clearance + 322)
+                XCTAssertEqual(bar.showsAvatar, width >= clearance + 240)
+                XCTAssertEqual(bar.actionWidth, bar.showsChallengeTitle ? 158 : 76)
+            }
+        }
+        let popover = MacMessageToolbar(paneWidth: nil, pushedWidth: 400, inActivity: true)
+        XCTAssertTrue(popover.showsAvatar)
+        XCTAssertEqual(popover.headingWidth, 224)
+        XCTAssertFalse(popover.showsChallengeTitle)
+    }
+
+    func testMacSidebarAndInboxLeaveSpaceForTheConversation() {
+        for width in [CGFloat(580), 581, 600, 601, 655, 680, 980, 1480] {
+            let layout = MessagesColumnLayout(size: CGSize(width: width, height: 600), mac: true)
+            XCTAssertTrue(layout.usesColumns)
+            XCTAssertEqual(layout.inboxWidth, min(300, width - 301))
+            XCTAssertGreaterThanOrEqual(width - layout.inboxWidth - layout.gap, 300)
+        }
+        let one = MessagesColumnLayout(size: CGSize(width: 579, height: 760), mac: true)
+        XCTAssertFalse(one.usesColumns)
+        XCTAssertEqual(one.inboxWidth, 579)
+        XCTAssertEqual(one.gap, 0)
+    }
+
     #if DEBUG
     func testSearchProbeRequiresBothOfflineMessagesAndExplicitOptIn() {
         typealias Contract = SurroundUITestContract

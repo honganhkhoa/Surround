@@ -103,6 +103,19 @@ final class GameReplayTests: XCTestCase {
                            .black, testCase.name)
             XCTAssertEqual(committed.after.nextToMove, echo.after.nextToMove, testCase.name)
             XCTAssertTrue(committed.after.hasTheSamePosition(with: echo.after), testCase.name)
+
+            // Reopening this game in another window may start from a
+            // full snapshot rather than receive the live move event.
+            let replay = (testCase.setup + [testCase.move]).map { move in
+                if case let .placeStone(row, column) = move { return [column, row] }
+                return [-1, -1]
+            }
+            data.moves = try JSONDecoder().decode([OGSMove].self, from: JSONEncoder().encode(replay))
+            let reopened = Game(ogsGame: data).currentPosition
+            XCTAssertEqual(reopened.lastMoveNumber, echo.after.lastMoveNumber, testCase.name)
+            XCTAssertEqual(reopened.nextToMove, echo.after.nextToMove, testCase.name)
+            XCTAssertTrue(reopened.hasTheSamePosition(with: echo.after), testCase.name)
+            XCTAssertEqual(reopened.captures, echo.after.captures, testCase.name)
         }
     }
 
@@ -347,6 +360,142 @@ final class GameReplayTests: XCTestCase {
         XCTAssertEqual(variation.nonDuplicatingMoveCoordinatesByLabel[2], [2, 1])
     }
 
+    func testOpeningChatAnalysisReusesMainAndLocalPrefixesWithoutPlaying() throws {
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(92))
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        let live = try game.makeMove(move: .placeStone(1, 1))
+        let prefix = try game.makeMove(move: .placeStone(2, 2), fromAnalyticsPosition: first)
+        game.addChatLine(try decodeAnalysisChatLine(name: "Shared", from: 0, moves: "aacc..dd"))
+        let line = try XCTUnwrap(game.visibleChatLog.last)
+        let preview = try XCTUnwrap(line.variation)
+        let previewParent = preview.position.previousPosition
+        var movesPlayed = 0
+        let subscription = game.moveApplied.sink { _ in movesPlayed += 1 }
+        defer { subscription.cancel() }
+
+        let tip = try XCTUnwrap(game.openChatVariationInAnalysis(line))
+        XCTAssertTrue(game.moveTree.contains(tip))
+        XCTAssertFalse(tip === preview.position)
+        XCTAssertTrue(tip.previousPosition?.previousPosition === prefix)
+        XCTAssertTrue(preview.position.previousPosition === previewParent, "The chat preview stays independent.")
+        XCTAssertTrue(tip.hasTheSamePosition(with: preview.position))
+        XCTAssertEqual(game.moveTree.variation(to: tip)?.moves, [.placeStone(2, 2), .pass, .placeStone(3, 3)])
+        XCTAssertFalse(game.moveTree.isConditionalMovePosition(tip))
+        let count = game.moveTree.indexByBoardPosition.count
+        XCTAssertTrue(game.openChatVariationInAnalysis(line) === tip)
+        XCTAssertEqual(game.moveTree.indexByBoardPosition.count, count)
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertEqual(game.positionByLastMoveNumber.count, 3)
+        XCTAssertTrue(game.positionByLastMoveNumber[2] === live)
+        XCTAssertEqual(movesPlayed, 0)
+    }
+
+    func testChatAnalysisRejectsReplacedOrUndoneLinesAndKeepsMarksOnlyMessages() throws {
+        let game = Game(width: 5, height: 5, blackName: "black", whiteName: "white", gameId: .OGS(93))
+        let live = try game.makeMove(move: .placeStone(0, 0))
+        var marks = try decodeAnalysisChatLine(name: "Marks", from: 1, moves: "")
+        marks.variationData?.marks = ["triangle": "bb"]
+        game.addChatLine(marks)
+        let message = try XCTUnwrap(game.visibleChatLog.last)
+        XCTAssertTrue(game.openChatVariationInAnalysis(message) === live)
+        XCTAssertEqual(message.variation?.markups[BoardPoint(row: 1, column: 1)]?.shapes, [.triangle])
+        game.addChatLine(try decodeAnalysisChatLine(name: "Line", from: 1, moves: "bbcc"))
+        let old = try XCTUnwrap(game.visibleChatLog.last)
+        game.addChatLine(try decodeAnalysisChatLine(name: "Line", from: 1, moves: "ddee"))
+        let replacement = try XCTUnwrap(game.visibleChatLog.last)
+        XCTAssertEqual(old.id, replacement.id)
+        XCTAssertNil(game.openChatVariationInAnalysis(old))
+        game.undoLastMoves(count: 1)
+        XCTAssertNil(game.openChatVariationInAnalysis(replacement))
+        XCTAssertEqual(game.moveTree.indexByBoardPosition.count, 2)
+        XCTAssertTrue(game.currentPosition === game.initialPosition)
+    }
+
+    private func freeHandicapFixture() throws -> OGSGame {
+        var data = try loadGameFixture(id: 25_076_729)
+        data.moves = []
+        data.handicap = 3
+        data.freeHandicapPlacement = true
+        data.disableAnalysis = false
+        data.initialPlayer = .black
+        data.initialState = .init(black: "", white: "")
+        data.phase = .play
+        data.outcome = nil
+        return data
+    }
+
+    func testChatPreviewAndAnalysisPlayTheSameFreeHandicapLine() throws {
+        let game = Game(ogsGame: try freeHandicapFixture())
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        var events = 0
+        let observer = game.moveApplied.sink { _ in events += 1 }
+        defer { observer.cancel() }
+
+        game.addChatLine(try decodeAnalysisChatLine(name: "Opening", from: 1, moves: "bbccdd"))
+        let line = try XCTUnwrap(game.chatLog.last)
+        let preview = try XCTUnwrap(line.variation)
+        XCTAssertTrue(preview.basePosition === first)
+        XCTAssertEqual(preview.position[1, 1], .hasStone(.black))
+        XCTAssertEqual(preview.position[2, 2], .hasStone(.black))
+        XCTAssertEqual(preview.position[3, 3], .hasStone(.white))
+        XCTAssertFalse(game.moveTree.contains(preview.position))
+        let opened = try XCTUnwrap(game.openChatVariationInAnalysis(line))
+        XCTAssertTrue(opened.hasTheSamePosition(with: preview.position))
+        XCTAssertEqual(moveTreePath(from: first, to: opened).map(\.nextToMove), [.black, .white, .black])
+        XCTAssertTrue(game.currentPosition === first)
+        XCTAssertEqual(events, 0)
+    }
+
+    func testConditionalPlanReplaysAfterTheRulesArriveEvenWhenTheFirstStoneLooksTheSame() throws {
+        let data = try freeHandicapFixture()
+        let game = Game(width: data.width, height: data.height, blackName: "Black", whiteName: "White",
+                        gameId: .OGS(data.gameId))
+        game.gamePhase = .play
+        let owner = data.players.white.id
+        let moves: [Move] = [.placeStone(0, 0), .placeStone(1, 1), .placeStone(2, 2), .placeStone(3, 3)]
+        let plan = try ConditionalMovePlan(gameID: data.gameId, ownerID: owner, rootMoveNumber: 0, paths: [moves])
+        XCTAssertTrue(game.setConditionalMovePlan(plan, expectedOwnerID: owner))
+        let provisional = try XCTUnwrap(game.conditionalMoveBranches.first?.position)
+        XCTAssertEqual(provisional[1, 1], .hasStone(.white))
+
+        game.gameData = data
+        let terminal = try XCTUnwrap(game.conditionalMoveBranches.first?.position)
+        let branch = moveTreePath(from: game.initialPosition, to: terminal)
+        XCTAssertEqual(branch.map(\.nextToMove), [.black, .black, .white, .black])
+        XCTAssertEqual(terminal[1, 1], .hasStone(.black))
+        XCTAssertEqual(terminal[3, 3], .hasStone(.white))
+        XCTAssertFalse(game.moveTree.isConditionalMovePosition(provisional))
+        XCTAssertTrue(game.setConditionalMovePlan(plan, expectedOwnerID: owner))
+        XCTAssertTrue(game.conditionalMoveBranches.first?.position === terminal)
+        XCTAssertTrue(game.currentPosition === game.initialPosition)
+        let reused = try game.makeMove(move: moves[0])
+        XCTAssertTrue(reused === branch.first)
+        XCTAssertEqual(reused.nextToMove, .black)
+    }
+
+    func testWhiteCanPlanAReplyOnlyOnceTheNextHandicapStoneGivesWhiteTheTurn() throws {
+        let data = try freeHandicapFixture()
+        let owner = data.players.white.id
+        let service = OGSService(previewState: .init(user: data.players.white, isLoggedIn: true))
+        let game = Game(ogsGame: data)
+        game.ogs = service
+        defer { withExtendedLifetime(service) {} }
+
+        let first = try game.makeMove(move: .placeStone(0, 0))
+        let second = try game.makeMove(move: .placeStone(1, 1), fromAnalyticsPosition: first)
+        let third = try game.makeMove(move: .placeStone(2, 2), fromAnalyticsPosition: second)
+        XCTAssertNil(game.conditionalMoveAdditionEffect(endingAt: third, ownerID: owner))
+        XCTAssertNil(game.conditionalMovePlanByAddingVariation(endingAt: third, ownerID: owner))
+
+        XCTAssertTrue(try game.makeMove(move: .placeStone(1, 1)) === second)
+        let reply = try game.makeMove(move: .placeStone(3, 3), fromAnalyticsPosition: third)
+        XCTAssertEqual(game.conditionalMoveAdditionEffect(endingAt: reply, ownerID: owner), .addsVariation)
+        let plan = try XCTUnwrap(game.conditionalMovePlanByAddingVariation(endingAt: reply, ownerID: owner))
+        XCTAssertEqual(plan.rootMoveNumber, 2)
+        XCTAssertEqual(plan.orderedPaths().first?.moves, [.placeStone(2, 2), .placeStone(3, 3)])
+        XCTAssertTrue(game.currentPosition === second)
+    }
+
     func testChatAnalysisReconstructionUsesSelfCaptureRuleAndKeepsMalformedLinesVisible() throws {
         var gameData = try loadGameFixture(id: 25_076_729)
         gameData.gameId = 246
@@ -375,6 +524,10 @@ final class GameReplayTests: XCTestCase {
         let selfCaptureVariation = try XCTUnwrap(selfCaptureLine.variation)
         XCTAssertEqual(selfCaptureVariation.moves, [.placeStone(1, 1)])
         XCTAssertEqual(selfCaptureVariation.position[1, 1], .empty)
+        let opened = try XCTUnwrap(selfCaptureGame.openChatVariationInAnalysis(selfCaptureLine))
+        XCTAssertEqual(opened[1, 1], .empty)
+        XCTAssertEqual(opened.lastMoveNumber, 1)
+        XCTAssertEqual(selfCaptureGame.currentPosition.lastMoveNumber, 0)
 
         selfCaptureGame.addChatLine(
             try decodeAnalysisChatLine(
@@ -387,6 +540,7 @@ final class GameReplayTests: XCTestCase {
         XCTAssertEqual(malformedLine.body, "Out of bounds")
         XCTAssertNotNil(malformedLine.variationData)
         XCTAssertNil(malformedLine.variation)
+        XCTAssertNil(selfCaptureGame.openChatVariationInAnalysis(malformedLine))
 
         gameData.allowSelfCapture = false
         let standardGame = Game(ogsGame: gameData)
