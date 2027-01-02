@@ -8,9 +8,9 @@ import SwiftUI
 /// A keyboard command belongs to one scene. The toolbar and a key can
 /// both outlive a focus change, so check the attached window again at use.
 @MainActor
-final class CommandWindow {
+final class CommandWindow: ObservableObject {
     weak var window: UIWindow?
-    let gameLinks = GameLinkPresenter()
+    @Published var showsGameLink = false
 
     /// The board's arrows and Escape must leave text selection, IME
     /// composition and completion to the field in this window.
@@ -23,7 +23,7 @@ final class CommandWindow {
     }
 
     var acceptsCommands: Bool {
-        guard let window, window.isKeyWindow,
+        guard !showsGameLink, let window, window.isKeyWindow,
               window.windowScene?.activationState == .foregroundActive else { return false }
         return window.rootViewController?.presentedViewController == nil
     }
@@ -217,6 +217,11 @@ struct WindowCommandTarget {
         nav.chooseWindowDestination(destination)
     }
 
+    func openGameLink() {
+        guard isCurrent else { return }
+        window.showsGameLink = true
+    }
+
     func newGame() {
         guard isCurrent, nav.gameWindow == nil, ogs.isLoggedIn else { return }
         nav.beginNewGame()
@@ -310,12 +315,14 @@ struct WindowCommandHost: ViewModifier {
     @ObservedObject var stack: StackRouter
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
-    @State private var window = CommandWindow()
+    @StateObject private var window = CommandWindow()
     @State private var published: WindowCommandTarget?
     @ObservedObject private var coordinator = AppWindowCoordinator.shared
 
     private var state: WindowCommandState? {
-        guard ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
+        // Withdraw the menu shortcuts and the iPad's priority keys while
+        // the link field owns editing. Rejecting the action is too late.
+        guard !window.showsGameLink, ogs.superchatCover == nil, nav.canUseWindowCommands else { return nil }
         let current = stack.path.last.flatMap { stack.pages[$0]?.gameID }
         let canCycle = ogs.isLoggedIn && nav.canCycleTurns
         let turns = canCycle ? ogs.turnCycle(from: current) : GameTurnCycle(waiting: [], current: nil)
@@ -327,7 +334,7 @@ struct WindowCommandHost: ViewModifier {
         if Self.isSupported {
             content
                 .modifier(MainWindowRestoration(stack: stack, coordinator: coordinator))
-                .modifier(GameLinkReceiver(window: window, presenter: window.gameLinks, stack: stack))
+                .modifier(GameLinkReceiver(window: window, stack: stack))
                 .environment(\.attachedGameWindows, coordinator.attachedGames)
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
                 .focusedSceneValue(\.windowNavigation, published)
@@ -379,12 +386,9 @@ struct WindowNavigationCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(!UIApplication.shared.supportsMultipleScenes)
-            Button("Open Game Link…") {
-                guard let target, target.isCurrent else { return }
-                target.window.gameLinks.showsField = true
-            }
-            .keyboardShortcut("o")
-            .disabled(target == nil)
+            Button("Open Game Link…") { target?.openGameLink() }
+                .keyboardShortcut("o")
+                .disabled(target == nil)
         }
         CommandGroup(after: .sidebar) {
             Divider()

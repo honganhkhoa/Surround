@@ -54,11 +54,6 @@ extension CommandWindow {
     }
 }
 
-@MainActor
-final class GameLinkPresenter: ObservableObject {
-    @Published var showsField = false
-}
-
 /// Paste is always an explicit user action in an ordinary text field.
 /// Opening the dialog neither reads the pasteboard nor claims ⌘V from
 /// chat, search or other editors.
@@ -128,8 +123,7 @@ private struct OpenGameLink: View {
 /// The receiving window validates the link only once, then routes through
 /// the same account and dedicated-game lookup as a notification.
 struct GameLinkReceiver: ViewModifier {
-    let window: CommandWindow
-    @ObservedObject var presenter: GameLinkPresenter
+    @ObservedObject var window: CommandWindow
     @ObservedObject var stack: StackRouter
     @EnvironmentObject private var nav: NavigationService
     @EnvironmentObject private var ogs: OGSService
@@ -168,7 +162,7 @@ struct GameLinkReceiver: ViewModifier {
 
     private func receive(_ items: [NSItemProvider]) -> Bool {
         guard accepts, !window.isEditingText,
-              !presenter.showsField, !invalid, replacement == nil,
+              !window.showsGameLink, !invalid, replacement == nil,
               window.window?.rootViewController?.presentedViewController == nil,
               let item = GameLinkDrop.Item(items) else { return false }
         // Item has already started the provider reads. Only waiting for
@@ -181,7 +175,7 @@ struct GameLinkReceiver: ViewModifier {
         guard let request, !Task.isCancelled else { return }
         let link = await request.item.load()
         guard !Task.isCancelled, drop.finish(request.id, in: destination), accepts, !window.isEditingText,
-              !presenter.showsField, replacement == nil,
+              !window.showsGameLink, replacement == nil,
               window.window?.rootViewController?.presentedViewController == nil else { return }
         guard let link else { invalid = true; return }
         route(link)
@@ -189,7 +183,7 @@ struct GameLinkReceiver: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .appReviewPresentationBlocked(presenter.showsField || invalid || replacement != nil)
+            .appReviewPresentationBlocked(window.showsGameLink || invalid || replacement != nil)
             .onDrop(of: [.url, .plainText], isTargeted: $targeted, perform: receive)
             .task(id: drop.pending?.id) { [request = drop.pending] in
                 await readDrop(request)
@@ -203,7 +197,7 @@ struct GameLinkReceiver: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
-            .sheet(isPresented: $presenter.showsField, onDismiss: afterDismiss) {
+            .sheet(isPresented: $window.showsGameLink, onDismiss: afterDismiss) {
                 OpenGameLink { requested = ($0, destination) }
             }
             .alert("Couldn’t open game link", isPresented: $invalid) {
@@ -222,7 +216,7 @@ struct GameLinkReceiver: ViewModifier {
             } message: { _ in
                 Text("Opening the link here can discard an unplayed stone or unsent message.")
             }
-            .onChange(of: presenter.showsField || !accepts) { _, blocked in
+            .onChange(of: window.showsGameLink || !accepts) { _, blocked in
                 if blocked { drop.cancel() }
             }
             .onChange(of: destination) { _, _ in

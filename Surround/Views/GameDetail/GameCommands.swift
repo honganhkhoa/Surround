@@ -195,13 +195,14 @@ final class IPadBoardKeys {
 
     private enum BoardKey: Hashable {
         case escape
-        case focusChat, toggleChat, toggleAnalysis
+        case focusChat, toggleChat, toggleAnalysis, openLink
         case step(AnalysisNavigation.Step)
 
         @MainActor
         var input: String? {
             switch self {
             case .escape: UIKeyCommand.inputEscape
+            case .openLink: "o"
             case .focusChat: "l"
             case .toggleChat: "c"
             case .toggleAnalysis: "a"
@@ -216,7 +217,7 @@ final class IPadBoardKeys {
         var modifiers: UIKeyModifierFlags {
             switch self {
             case .focusChat, .toggleChat, .toggleAnalysis: [.command, .alternate]
-            case .step(.first), .step(.live): .command
+            case .step(.first), .step(.live), .openLink: .command
             default: []
             }
         }
@@ -247,9 +248,12 @@ final class IPadBoardKeys {
         // Home even while the other window receives the board keys.
         // Route panel shortcuts through that window, including while
         // Chat has the insertion point. Leave arrows to the editor.
-        if let scene, scene.nav.gameWindow != nil, game?.selection.zen == false {
-            needed.formUnion([.toggleChat, .toggleAnalysis])
-            if scene.state.signedIn { needed.insert(.focusChat) }
+        if let scene, scene.nav.gameWindow != nil, let game {
+            needed.insert(.openLink)
+            if !game.selection.zen {
+                needed.formUnion([.toggleChat, .toggleAnalysis])
+                if scene.state.signedIn { needed.insert(.focusChat) }
+            }
         }
         for (key, command) in boardKeys where !needed.contains(key) {
             controller.removeKeyCommand(command)
@@ -272,6 +276,9 @@ final class IPadBoardKeys {
                   $0.value.input == command.input && $0.value.modifierFlags == command.modifierFlags
               })?.key else { return nil }
         switch key {
+        case .openLink:
+            guard let commandTarget, commandTarget.isCurrent else { return nil }
+            return { commandTarget.openGameLink() }
         case .escape: return board.escapeAction(in: commandTarget)
         case .focusChat:
             guard commandTarget?.state.signedIn == true else { return nil }

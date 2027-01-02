@@ -1789,6 +1789,9 @@ private struct GameToolbarLayout: ViewModifier {
     }
 
     private var toolbarActions: GameToolbarActions? {
+        #if targetEnvironment(macCatalyst)
+        guard !showsGameLayout else { return nil }
+        #endif
         guard WindowCommandHost.isSupported, gameControl.isOnScreen,
               !showSettings, !gameControl.isPopoverOpen, ogs.superchatCover == nil else { return nil }
         return GameToolbarActions(chat: chatIsPresented, analysis: analyzingIsPresented, zen: zenMode,

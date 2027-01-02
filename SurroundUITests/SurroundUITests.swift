@@ -9560,7 +9560,7 @@ final class SurroundUITests: SurroundJourneyUITestCase {
     }
 
     #if !targetEnvironment(macCatalyst)
-    func testIPadBackFromRulesKeepsTheDetachedChallenge() throws {
+    private func openDedicatedGameForKeyboard() throws -> (XCUIApplication, String) {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
         typealias Contract = SurroundUITestContract
         let id = Contract.AccessibilityID.self
@@ -9576,6 +9576,46 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         tap(open, description: "Open a dedicated game", in: app)
         let session = try waitForNewScene(beside: source, in: app, focusGameWindow: true)
         element(id.gameDetail(game), in: app)
+        return (app, session)
+    }
+
+    func testIPadDedicatedBoardYieldsArrowKeysToTheLinkEditor() throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let (app, session) = try openDedicatedGameForKeyboard()
+        let board = element(id.gameBoard, in: app)
+        app.typeKey("a", modifierFlags: [.command, .option])
+        element(id.gameAnalyzeControlBar, in: app)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("move 184,") == true })
+
+        let frame = board.frame
+        app.typeKey("o", modifierFlags: [.command])
+        let field = app.textFields["game.link.input"].firstMatch
+        XCTAssertTrue(field.exists(within: 8))
+        XCTAssertTrue((frame.minX...frame.maxX).contains(field.frame.midX),
+                      "The editor must be in the same Split View pane as the board")
+        field.typeText("ab")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        app.typeText("c")
+        app.typeKey(.leftArrow, modifierFlags: [.command])
+        app.typeText("d")
+        app.typeKey(.rightArrow, modifierFlags: [.command])
+        app.typeText("e")
+        XCTAssertEqual(field.value as? String, "dacbe")
+        keepScreenshot("Dedicated board yields arrows to the game link", in: app)
+
+        tap(app.buttons["Cancel"].firstMatch, description: "Close the link editor", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { !field.exists })
+        XCTAssertTrue((board.value as? String)?.contains("move 184,") == true)
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(pollUntil(timeout: 5) { (board.value as? String)?.contains("move 185,") == true })
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists })
+    }
+
+    func testIPadBackFromRulesKeepsTheDetachedChallenge() throws {
+        let id = SurroundUITestContract.AccessibilityID.self
+        let (app, session) = try openDedicatedGameForKeyboard()
         tap(id.profileBannerAvatarEntry(797_416), in: app, matching: .button)
         element(id.profileLoaded, in: app)
         tap(id.profileChallenge, in: app)
