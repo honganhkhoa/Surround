@@ -182,20 +182,15 @@ final class GameControlStateTests: XCTestCase {
         let (game, _, _) = try liveMoveFixture()
         let live = game.currentPosition
         let tree = game.moveTree
-        let controls = AnalysisNavigation(
-            moveTree: tree,
-            selectedPosition: .constant(live),
-            preferredNextPositionByPosition: .constant([:]),
-            currentPosition: live
-        )
-        XCTAssertNil(controls.destination(for: .next))
+        let key = ObjectIdentifier(live)
+        XCTAssertNil(tree.nextPositionsByPosition[key]?.first)
         var treeChanges = 0, gameChanges = 0
         let a = tree.objectWillChange.sink { treeChanges += 1 }
         let b = game.objectWillChange.sink { gameChanges += 1 }
         defer { a.cancel(); b.cancel() }
         let next = try game.makeMove(move: .placeStone(5, 3), fromAnalyticsPosition: live)
         XCTAssertTrue(game.currentPosition === live)
-        XCTAssertTrue(controls.destination(for: .next) === next)
+        XCTAssertTrue(tree.nextPositionsByPosition[key]?.first === next)
         XCTAssertTrue(next.previousPosition === live)
         XCTAssertEqual(treeChanges, 1)
         XCTAssertEqual(gameChanges, 0)
@@ -204,7 +199,7 @@ final class GameControlStateTests: XCTestCase {
         XCTAssertEqual(treeChanges, 2)
 
         XCTAssertNotNil(tree.removeBranch(startingAt: next))
-        XCTAssertNil(controls.destination(for: .next))
+        XCTAssertNil(tree.nextPositionsByPosition[key]?.first)
         XCTAssertEqual(treeChanges, 3)
         XCTAssertEqual(gameChanges, 0)
     }
