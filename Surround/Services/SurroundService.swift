@@ -130,10 +130,26 @@ final class PushRegistrationUpdates {
         case enabled(String, Bool)
     }
 
+    enum Reply: Equatable {
+        case accepted, missingRegistration, failed
+
+        init(status: Int?, body: Data?, sentAuthorization: Bool) {
+            if let status, (200..<300).contains(status) {
+                self = .accepted
+            } else if status == 400, sentAuthorization, body?.isEmpty != false {
+                // Both endpoints return an empty 400 for a missing header
+                // or an absent registration. Keep other bad requests retryable.
+                self = .missingRegistration
+            } else {
+                self = .failed
+            }
+        }
+    }
+
     private let preferences: UserDefaults
     private let store: PushRevocationStore
     private let register: (Data) -> Void
-    private let send: (Change, @escaping (Int?) -> Void) -> Void
+    private let send: (Change, @escaping (Reply) -> Void) -> Void
     private var queue = PushRegistrationQueue()
     private var pendingRevocations = Set<String>()
     private var loaded = false
@@ -143,7 +159,7 @@ final class PushRegistrationUpdates {
     private var confirmedPreference = false
 
     init(preferences: UserDefaults, store: PushRevocationStore, register: @escaping (Data) -> Void,
-         send: @escaping (Change, @escaping (Int?) -> Void) -> Void) {
+         send: @escaping (Change, @escaping (Reply) -> Void) -> Void) {
         self.preferences = preferences
         self.store = store
         self.register = register
@@ -230,11 +246,14 @@ final class PushRegistrationUpdates {
             sendPreference = false
             let enabled = preferences[.notificationEnabled] == true
             let id = queue.reserve()
-            send(.enabled(current, enabled)) { [weak self] status in
+            send(.enabled(current, enabled)) { [weak self] reply in
                 guard let self else { return }
                 if self.queue.accepts(id), self.preferences[.sgsAccessToken] == current,
-                   (self.preferences[.notificationEnabled] == true) == enabled, let status, (200..<300).contains(status) {
-                    self.confirmedPreference = true
+                   (self.preferences[.notificationEnabled] == true) == enabled,
+                   reply == .accepted || (!enabled && reply == .missingRegistration) {
+                    // An absent login cannot deliver a push. A later
+                    // registration still needs the current preference.
+                    self.confirmedPreference = reply == .accepted
                     self.sendPreference = false
                     self.preferences.reset(.pushPreferencePending)
                 }
@@ -242,10 +261,9 @@ final class PushRegistrationUpdates {
             }
         } else if let token = attempts.popFirst() {
             let id = queue.reserve()
-            send(.revoke(token)) { [weak self] status in
+            send(.revoke(token)) { [weak self] reply in
                 guard let self else { return }
-                // The companion returns 400 for an already absent login.
-                if let status, (200..<300).contains(status) || status == 400 { self.forget(token) }
+                if reply == .accepted || reply == .missingRegistration { self.forget(token) }
                 self.finish(id)
             }
         }
@@ -434,7 +452,10 @@ class SurroundService: NSObject, ObservableObject {
                                      parameters: ["enabled": enabled], headers: [.authorization(token)])
             }
             request.response { response in
-                completed(response.error == nil ? response.response?.statusCode : nil)
+                let authorized = response.request?.value(forHTTPHeaderField: "Authorization")?.isEmpty == false
+                    && response.request?.url == response.response?.url
+                completed(.init(status: response.error == nil ? response.response?.statusCode : nil,
+                                body: response.data, sentAuthorization: authorized))
             }
         }
     )

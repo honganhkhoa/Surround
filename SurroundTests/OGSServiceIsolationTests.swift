@@ -1059,7 +1059,7 @@ final class OGSServiceIsolationTests: XCTestCase {
         var storeAvailable = true
         var changes = [PushRegistrationUpdates.Change]()
         var deferredRegistrations = [Data]()
-        var replies = [(Int?) -> Void]()
+        var replies = [(PushRegistrationUpdates.Reply) -> Void]()
 
         init(_ preferences: UserDefaults) { self.preferences = preferences }
 
@@ -1078,10 +1078,10 @@ final class OGSServiceIsolationTests: XCTestCase {
             )
         }
 
-        func reply(_ status: Int?) throws {
+        func reply(_ status: Int?, body: Data? = nil, sentAuthorization: Bool = true) throws {
             let next = try XCTUnwrap(replies.first)
             replies.removeFirst()
-            next(status)
+            next(.init(status: status, body: body, sentAuthorization: sentAuthorization))
         }
     }
 
@@ -1189,6 +1189,40 @@ final class OGSServiceIsolationTests: XCTestCase {
         let relaunched = writes.start()
         relaunched.retry()
         XCTAssertEqual(writes.changes.last, .enabled("fixture-one", false))
+        try writes.reply(200)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+    }
+
+    func testDisablingAnAbsentRegistrationSettlesOnlyThatPreference() throws {
+        let writes = pushWrites()
+        let queue = writes.start()
+        writes.preferences[.notificationEnabled] = false
+        queue.preferenceChanged()
+        for (status, body, authorized) in [(503, Data(), true), (400, Data([1]), true), (400, Data(), false)] {
+            try writes.reply(status, body: body, sentAuthorization: authorized)
+            XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+            queue.retry()
+        }
+        XCTAssertEqual(writes.changes, Array(repeating: .enabled("fixture-one", false), count: 4))
+        try writes.reply(400, body: Data())
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
+        queue.retry()
+        writes.start().retry()
+        XCTAssertTrue(writes.replies.isEmpty)
+
+        // The next registration still needs a write, even if the
+        // companion did not issue a replacement token.
+        queue.registered(nil)
+        XCTAssertEqual(writes.changes.count, 5)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", false))
+        writes.preferences[.notificationEnabled] = true
+        queue.preferenceChanged()
+        try writes.reply(400)
+        XCTAssertEqual(writes.changes.last, .enabled("fixture-one", true))
+        try writes.reply(400)
+        XCTAssertEqual(writes.preferences[.pushPreferencePending], true)
+        queue.retry()
+        XCTAssertEqual(writes.changes.count, 7)
         try writes.reply(200)
         XCTAssertEqual(writes.preferences[.pushPreferencePending], false)
     }
