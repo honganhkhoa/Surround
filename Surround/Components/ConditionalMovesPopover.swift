@@ -161,6 +161,7 @@ struct ConditionalMovesButton: View {
 }
 
 private struct ConditionalMoveButtonSurface: ViewModifier {
+    @Environment(\.surroundTheme) private var theme
     var usesClearGlass: Bool
     var usesToolbarStyle: Bool
     var usesHomeLineStyle = false
@@ -169,8 +170,8 @@ private struct ConditionalMoveButtonSurface: ViewModifier {
         if usesHomeLineStyle {
             content.buttonStyle(.plain)
         } else if usesToolbarStyle {
-            content.buttonStyle(.plain).tint(Color.conditionalMoveHighlight)
-                .foregroundStyle(Color.conditionalMoveHighlight)
+            let ink = theme.usesLegacyToolbarSurface ? theme.conditionalMark ?? .conditionalMoveHighlight : .conditionalMoveHighlight
+            content.buttonStyle(.plain).tint(ink).foregroundStyle(ink)
         } else if usesClearGlass, #available(iOS 26, *), !reduceTransparency {
             content.buttonStyle(.plain).padding(.horizontal, 10).frame(minHeight: 44)
                 .glassEffect(.clear.interactive(), in: Capsule())

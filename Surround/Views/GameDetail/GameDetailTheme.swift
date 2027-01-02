@@ -3918,7 +3918,8 @@ private struct GameDetailThemeModifier: ViewModifier {
             .environment(\.boardAppearance, theme.board(for: theme.colorScheme ?? systemColorScheme))
             .environment(\.colorScheme, appearance ?? systemColorScheme)
             .foregroundColor(theme.usesLightSceneSurfaces ? theme.foreground : nil)
-            .modifier(GameDetailLegacyTint(color: (theme.isFlowingInk || theme.usesCustomDetailTint) ? theme.foreground : .accentColor))
+            .modifier(GameDetailLegacyTint(color: theme.isFlowingInk ? theme.foreground
+                                           : theme.legacyToolbarTint ?? .accentColor))
             .toolbarColorScheme(appearance, for: .navigationBar, .bottomBar)
             .background(WindowInterfaceStyle(colorScheme: ownsWindow ? appearance : nil))
     }
@@ -3934,11 +3935,46 @@ extension View {
 }
 
 extension SurroundTheme {
+    /// These scenes leave the art exposed between controls on older systems.
+    /// On iOS 26 and later the system backs the same items with glass.
+    var usesLegacyToolbarSurface: Bool {
+        if #available(iOS 26.0, macCatalyst 26.0, *) { return false }
+        return self == .surroundStudio || self == .koiPond
+    }
+
+    func legacyToolbarPanel(reduceTransparency: Bool, contrast: ColorSchemeContrast) -> Color {
+        panel.opacity(reduceTransparency || contrast == .increased ? 1 : 0.88)
+    }
+
+    var legacyToolbarTint: Color? {
+        usesCustomDetailTint || usesLegacyToolbarSurface ? foreground : nil
+    }
+
     /// Themes with their own readable ink for unselected toolbar symbols and detail text.
     var usesCustomDetailTint: Bool {
         switch self {
         case .feltMeadow, .nightGarden, .christmasKeepsakes, .paperBlossoms, .sakuraStream, .whittledWoodland, .reefLight, .koiPond, .goldenCrumb, .summitMist, .dahliaNursery, .festivalDeck: true
         default: false
+        }
+    }
+}
+
+/// A backing for custom items. The navigation bar uses the same color
+/// through its native button appearance so items can overflow into More.
+struct LegacySceneToolbarSurface: View {
+    @Environment(\.surroundTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    var diameter: CGFloat = 36
+
+    var body: some View {
+        if theme.usesLegacyToolbarSurface {
+            Circle()
+                .fill(theme.legacyToolbarPanel(reduceTransparency: reduceTransparency, contrast: contrast))
+                .overlay { Circle().strokeBorder(theme.foreground.opacity(0.14), lineWidth: 0.5) }
+                .frame(width: diameter, height: diameter)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -4707,8 +4743,8 @@ struct ThemeStatusBarContrast: View {
     var hidden = false
 
     private var opacity: CGFloat {
-        // Older scenes already back their unglazed navigation controls.
-        if #unavailable(iOS 26.0), !theme.isFlowingInk { return 0 }
+        // Scenes with a full-width legacy fade already back the status text.
+        if #unavailable(iOS 26.0), !theme.isFlowingInk, !theme.usesLegacyToolbarSurface { return 0 }
         // Nebula's bright planet sits behind the white battery glyphs.
         if colorScheme == .dark { return theme == .nebulaPearl || theme == .festivalDeck ? 0.55 : 0 }
         return switch theme {
@@ -4726,7 +4762,8 @@ struct ThemeStatusBarContrast: View {
         if !hidden, theme.showsSceneArt, opacity > 0 {
             StatusBarContrastSurface(color: UIColor(theme.pageBackground), opacity: opacity,
                                      gradesCornerTray: theme == .koiPond || theme == .goldenCrumb || theme == .dahliaNursery || theme == .festivalDeck,
-                                     wash: theme == .paperBlossoms ? .paper : theme == .goldenCrumb ? .linen : .standard)
+                                     wash: theme.usesLegacyToolbarSurface ? .corners :
+                                         theme == .paperBlossoms ? .paper : theme == .goldenCrumb ? .linen : .standard)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -4735,7 +4772,7 @@ struct ThemeStatusBarContrast: View {
 }
 
 private struct StatusBarContrastSurface: UIViewRepresentable {
-    enum Wash { case standard, linen, paper }
+    enum Wash { case standard, linen, paper, corners }
     let color: UIColor
     let opacity: CGFloat
     let gradesCornerTray: Bool
@@ -4839,7 +4876,16 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
             gradient.isHidden = false
             let height = frame.height + (wash == .paper ? 36 : 18)
             gradient.frame = CGRect(x: 0, y: frame.minY, width: bounds.width, height: height)
-            if wash == .paper {
+            if wash == .corners {
+                // Peak under the time and battery, then feather into the
+                // scene before the first row of buttons.
+                let center = frame.height * 0.5 / height
+                gradient.colors = [0.55, 1, 1, 0.44, 0].map {
+                    color.withAlphaComponent(color.cgColor.alpha * $0).cgColor
+                }
+                gradient.locations = [0, center * 0.64, center * 1.35, 0.8, 1]
+                    .map { NSNumber(value: Double($0)) }
+            } else if wash == .paper {
                 // Keep peak contrast behind the glyphs and ease back into the
                 // branch and lantern before the bottom of a tall phone bar.
                 let baseline = frame.height - min(11, frame.height * 0.2)
@@ -4863,6 +4909,13 @@ private struct StatusBarContrastSurface: UIViewRepresentable {
             let faint = UIColor.black.withAlphaComponent(0.4).cgColor
             let clear = UIColor.clear.cgColor
             switch wash {
+            case .corners where idiom == .pad && frame.width >= 700:
+                statusMask.colors = [full, full, clear, clear, full, full]
+                statusMask.locations = [0, 184 / frame.width, 0.4, 0.6, 1 - 154 / frame.width, 1]
+                    .map { NSNumber(value: Double($0)) }
+            case .corners where tallPhone:
+                statusMask.colors = [faint, full, full, clear, clear, full, full, faint]
+                statusMask.locations = [0, 0.12, 0.25, 0.42, 0.58, 0.75, 0.89, 1]
             case .paper where idiom == .pad && frame.width >= 700:
                 statusMask.colors = [full, full, clear, clear, full, full]
                 statusMask.locations = [0, 290 / frame.width, 0.49, 0.6, 1 - 180 / frame.width, 1]
@@ -5792,11 +5845,6 @@ private struct SurroundStudioSceneContent: View, Equatable {
         Color(themeHex: scheme == .dark ? 0x121B24 : 0xE5DED4)
     }
 
-    private var usesLegacyChrome: Bool {
-        if #available(iOS 26.0, *) { return false }
-        return true
-    }
-
     var body: some View {
         let tree = SurroundStudioDecorationLayout(size: size).tree
         ZStack {
@@ -5813,25 +5861,6 @@ private struct SurroundStudioSceneContent: View, Equatable {
                 .shadow(color: Color(themeHex: scheme == .dark ? 0x070D16 : 0x342F21)
                     .opacity(scheme == .dark ? 0.22 : 0.12), radius: 3, x: 3, y: 4)
                 .position(x: tree.midX, y: tree.midY)
-            // Support native bars locally, leaving the room and board free
-            // of a global scrim. Older toolbars have no glass of their own.
-            if usesLegacyChrome {
-                VStack(spacing: 0) {
-                    LinearGradient(stops: [
-                        .init(color: chrome.opacity(0.94), location: 0),
-                        .init(color: chrome.opacity(0.92), location: 0.55),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .frame(height: min(110, size.height * 0.18))
-                    Spacer(minLength: 0)
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: chrome.opacity(0.90), location: 0.55),
-                        .init(color: chrome.opacity(0.94), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .frame(height: min(96, size.height * 0.16))
-                }
-            }
         }
         .frame(width: size.width, height: size.height)
         .clipped()
@@ -6863,21 +6892,6 @@ private struct SurroundStudioFoliageContent: View, Equatable {
                 .opacity(scheme == .dark ? 0.3 : 0.16), radius: 3, x: 3, y: 5)
             .position(x: layout.foliage.midX, y: layout.foliage.midY)
             .frame(width: size.width, height: size.height)
-            .mask {
-                if usesLegacyChrome {
-                    VStack(spacing: 0) {
-                        LinearGradient(stops: [
-                            .init(color: .white.opacity(0.08), location: 0),
-                            .init(color: .white.opacity(0.12), location: 0.55),
-                            .init(color: .white, location: 1)
-                        ], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 80)
-                        Color.white
-                    }
-                } else {
-                    Color.white
-                }
-            }
             .clipped()
     }
 }

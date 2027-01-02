@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// A board in the move tree spans the neighboring columns. Leave room for
+/// their deepest branch, including the selection ring, before sizing its frame.
+enum AnalysisTreeThumbnail {
+    static let inset: CGFloat = 3
+    static let endMargin: CGFloat = 5
+
+    static func side(span: CGFloat, highestLevel: Int, numberHeight: CGFloat, vertical: Bool) -> CGFloat? {
+        let available = span - 40 * CGFloat(highestLevel)
+        // The vertical tree reserves a fixed column for move numbers.
+        if vertical { return available >= 180 ? 110 : nil }
+        // Two 5 pt insets, the number, the 15 pt stone radius and up to
+        // 19 pt below its center for the ring. Keep a 2 pt gap to the frame.
+        let occupied = 10 + max(21, ceil(numberHeight)) + 15 + 19
+        let side = floor(available - occupied - 2 - endMargin)
+        // Keep at least 5 pt per cell on a 19×19 preview, excluding the rim.
+        return side >= 19 * 5 + 2 * inset ? min(side, 110) : nil
+    }
+}
+
 /// Only the undivided compact phone landscape spends the home-indicator inset.
 /// Its pose comes from the window so opening a keyboard in portrait cannot
 /// accidentally enable landscape edge deferral.

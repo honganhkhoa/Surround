@@ -606,7 +606,7 @@ final class SurroundThemeTests: XCTestCase {
             return try nativeMaterialPixels(pond, scale: 1).pixels
         }
         let waiting = try render([])
-        // Keep the crescent below the toolbar gradient in both crops on iOS 18.
+        // Reserve the same toolbar area in both crops.
         let toolbar = CGRect(x: 0, y: 0, width: window.width, height: 120)
         let play = try render([board], controls: [toolbar])
         XCTAssertFalse(play == waiting, "The measured game should have a moon")
@@ -1903,6 +1903,34 @@ final class SurroundThemeTests: XCTestCase {
             XCTAssertGreaterThan(open.count, 100, "Home should show red and gold scales in the center")
             XCTAssertTrue(try markings([offscreen]) == open)
             XCTAssertTrue(try markings([pane]).isEmpty, "Glass should leave only the quiet silhouettes")
+        }
+    }
+
+    @MainActor
+    func testKoiPondHomeUsesTheFullWindowAfterAProvisionalTabLayout() throws {
+        let provisional = CGRect(x: 0, y: 0, width: 148, height: 64)
+        for regular in [false, true] {
+            let window = CGRect(x: 0, y: 0, width: regular ? 1032 : 440, height: regular ? 1376 : 956)
+            for still in [false, true] {
+                func routes(_ session: KoiPondSwimSession, in bounds: CGRect, at time: TimeInterval) -> [KoiPondSwimRoute] {
+                    let guide = bounds.insetBy(dx: bounds.width * 0.16, dy: bounds.height * 0.19)
+                    return session.routes(for: nil, window: bounds, water: bounds, board: guide,
+                                          detailed: true, avoiding: [], elapsed: time,
+                                          reduceMotion: still, regularWidth: regular)
+                }
+                let session = KoiPondSwimSession(seed: 31, isBoardlessPage: true)
+                XCTAssertFalse(routes(session, in: provisional, at: 0).isEmpty)
+                let opening = routes(session, in: window, at: 0)
+                let reference = routes(KoiPondSwimSession(seed: 31, isBoardlessPage: true), in: window, at: 0)
+                XCTAssertEqual(opening.map(\.id), reference.map(\.id))
+                XCTAssertEqual(opening.count, regular ? 7 : 5)
+                try assertKoiStayInPlace(reference, opening, in: window, at: 0)
+                if !still {
+                    let narrower = window.insetBy(dx: 1, dy: 0)
+                    let resized = routes(session, in: narrower, at: 2)
+                    try assertKoiStayInPlace(opening, resized, in: narrower, at: 2)
+                }
+            }
         }
     }
 
@@ -8760,6 +8788,33 @@ final class SurroundThemeTests: XCTestCase {
 
     func testGardenNightControlFallbacksKeepReadableTextAndRoles() throws {
         try assertNightControlFallbacksKeepReadableTextAndRoles(.rakedGarden)
+    }
+
+    func testLegacySceneToolbarInkStaysReadableOverLightAndDarkArtwork() throws {
+        let scenes: [SurroundTheme] = [.surroundStudio, .koiPond]
+        let backed = SurroundTheme.allCases.filter(\.usesLegacyToolbarSurface)
+        if #available(iOS 26.0, macCatalyst 26.0, *) {
+            XCTAssertTrue(backed.isEmpty)
+        } else {
+            XCTAssertEqual(Set(backed), Set(scenes))
+        }
+        for theme in scenes {
+            let ink = theme.usesLegacyToolbarSurface ? try XCTUnwrap(theme.legacyToolbarTint) : theme.foreground
+            let conditional = try XCTUnwrap(theme.conditionalMark)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let panel = theme.legacyToolbarPanel(reduceTransparency: false, contrast: .standard)
+                for color: Color in [.black, .white] {
+                    let surface = over(panel, color, style)
+                    XCTAssertGreaterThanOrEqual(contrast(ink, surface, style: style), 4.5)
+                    XCTAssertGreaterThanOrEqual(contrast(conditional, surface, style: style), 3)
+                }
+                for solid in [theme.legacyToolbarPanel(reduceTransparency: true, contrast: .standard),
+                              theme.legacyToolbarPanel(reduceTransparency: false, contrast: .increased)] {
+                    XCTAssertEqual(luminance(over(solid, .black, style), style: style),
+                                   luminance(over(solid, .white, style), style: style), accuracy: 0.001)
+                }
+            }
+        }
     }
 
     func testStudioNightControlFallbacksKeepReadableTextAndRoles() throws {

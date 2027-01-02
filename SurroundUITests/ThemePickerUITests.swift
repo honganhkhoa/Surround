@@ -44,9 +44,12 @@ final class ThemePickerUITests: SurroundJourneyUITestCase {
     /// row, which scrolls sideways: the row is dragged toward the tile.
     private func revealed(_ element: XCUIElement, in app: XCUIApplication) -> XCUIElement {
         let window = app.windows.firstMatch
-        for _ in 0..<14 where !element.isHittable {
+        for _ in 0..<14 {
             let bounds = window.frame
             let frame = element.frame
+            // On iOS 18, asking for an offscreen tile's activation point
+            // can fail the test before the row has a chance to scroll.
+            if bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), element.isHittable { break }
             if frame.maxY > bounds.maxY - 40 {
                 app.swipeUp()
             } else if frame.minY < bounds.minY + 100 {

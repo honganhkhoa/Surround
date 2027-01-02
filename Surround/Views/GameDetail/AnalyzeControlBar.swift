@@ -5,6 +5,15 @@
 
 import SwiftUI
 
+private extension View {
+    /// Larger symbols spill out of the 44 pt slot and touch the next button.
+    /// Keep the limit on the icon label so menu text can still grow.
+    func analyzeIconFrame() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.accessibility3)
+            .frame(width: AnalyzeControlBarMetrics.controlTarget, height: AnalyzeControlBarMetrics.controlTarget)
+    }
+}
+
 struct AnalyzeControlBar: View {
     private enum ConditionalMoveQuickActionPresentation {
         case labeled
@@ -402,7 +411,7 @@ struct AnalyzeControlBar: View {
         } label: {
             Label("More analysis actions", systemImage: "ellipsis.circle")
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: 44, height: 44)
+                .analyzeIconFrame()
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
@@ -463,7 +472,7 @@ struct AnalyzeControlBar: View {
             case .iconOnly:
                 Label(shortTitle, image: image)
                     .labelStyle(IconOnlyLabelStyle())
-                    .frame(width: 44, height: 44)
+                    .analyzeIconFrame()
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 10))
@@ -497,9 +506,11 @@ struct AnalyzeControlBar: View {
         } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(IconOnlyLabelStyle())
-                .frame(width: AnalyzeControlBarMetrics.controlTarget, height: AnalyzeControlBarMetrics.controlTarget)
+                .analyzeIconFrame()
+                // On iPadOS 18, a shape on the button can leave even the
+                // center of a chevron untappable. Include the label's frame.
+                .contentShape(RoundedRectangle(cornerRadius: 10))
         }
-        .contentShape(RoundedRectangle(cornerRadius: 10))
         .hoverEffect(.highlight)
         .disabled(destination == nil)
         .help(Text(title))
@@ -580,11 +591,13 @@ private struct MarkerToolMenu: View {
                 if tool == .letters || tool == .numbers {
                     Text(verbatim: currentLiteral)
                         .font(.body.bold().monospaced())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
                 } else {
                     Image(systemName: toolSystemImage(tool))
                 }
             }
-            .frame(width: 44, height: 44)
+            .analyzeIconFrame()
             .foregroundColor(tool == .moves ? .primary : .accentColor)
             .background {
                 RoundedRectangle(cornerRadius: 10)

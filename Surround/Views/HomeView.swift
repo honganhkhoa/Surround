@@ -777,6 +777,7 @@ struct HomeView: View {
             .appStoreScreenshotAvatar(player: ogs.user, size: 40)
             .frame(width: 40, height: 40)
             .clipShape(Circle())
+            .background { LegacySceneToolbarSurface(diameter: 40) }
             .accessibilityHidden(true)
         }
         .accessibilityLabel("Account")
@@ -1138,27 +1139,33 @@ struct ThemeSceneNavigationTitle: ViewModifier {
             }
             .background {
                 if #available(iOS 26.0, *) {
-                    ThemeNativeTitleStyle(
+                    ThemeNavigationItemStyle(
                         theme: theme,
                         colorScheme: theme.colorScheme ?? colorScheme,
                         stylesLargeTitle: !drawsOwnLargeTitle
                     )
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+                } else if theme.usesLegacyToolbarSurface {
+                    ThemeNavigationItemStyle(theme: theme, colorScheme: theme.colorScheme ?? colorScheme,
+                                             stylesLargeTitle: false)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
     }
 }
 
-/// A custom inline toolbar title can remain visible beside the expanded title.
-/// Keep UIKit's native fade and style only its text with a local
-/// shadow; the expanded SwiftUI title retains HomeSceneLegibility's backing.
-/// Where the system draws the large title too, it sits over the scene,
-/// while the inline title sits on the navigation bar.
-private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
+/// Style just this screen's navigation item. A custom inline title can
+/// linger beside the expanded title, so keep UIKit's native title fade.
+/// Earlier bars extract symbols from SwiftUI labels and discard their
+/// backgrounds. Back those symbols here, including Back and overflow.
+struct ThemeNavigationItemStyle: UIViewControllerRepresentable {
     let theme: SurroundTheme
     let colorScheme: ColorScheme
     let stylesLargeTitle: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     struct Ink: Equatable {
         let foreground: UIColor
@@ -1168,6 +1175,7 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
     struct Style: Equatable {
         let inline: Ink
         let large: Ink?
+        let toolbarPanel: UIColor?
     }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
@@ -1178,9 +1186,16 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
             return Ink(foreground: UIColor(theme.foreground).resolvedColor(with: traits),
                        backdrop: UIColor(theme.pageBackground).resolvedColor(with: traits))
         }
+        var panel: UIColor?
+        if theme.usesLegacyToolbarSurface {
+            let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+            panel = UIColor(theme.legacyToolbarPanel(reduceTransparency: reduceTransparency, contrast: contrast))
+                .resolvedColor(with: traits)
+        }
         controller.style = theme.showsSceneArt ? Style(
             inline: ink(colorScheme),
-            large: stylesLargeTitle ? ink(theme.sceneTextScheme(in: colorScheme)) : nil
+            large: stylesLargeTitle ? ink(theme.sceneTextScheme(in: colorScheme)) : nil,
+            toolbarPanel: panel
         ) : nil
     }
 
@@ -1263,6 +1278,13 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
             for index in installed.indices where current[index] !== installed[index] {
                 originals[index] = current[index]
             }
+            let toolbarBacking = style.toolbarPanel.map { panel in
+                let size = CGSize(width: 35, height: 35)
+                return UIGraphicsImageRenderer(size: size).image { _ in
+                    panel.setFill()
+                    UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+                }.resizableImage(withCapInsets: UIEdgeInsets(top: 17, left: 17, bottom: 17, right: 17))
+            }
             for index in Self.slots.indices {
                 // Leave absent variants nil so UIKit keeps its native fallback,
                 // including the transparent scroll-edge variant of standard.
@@ -1271,6 +1293,20 @@ private struct ThemeNativeTitleStyle: UIViewControllerRepresentable {
                     continue
                 }
                 let appearance = source.copy()
+                if let toolbarBacking {
+                    appearance.buttonAppearance.normal.backgroundImage = toolbarBacking
+                    // The native chevron sits off center. UIKit mirrors the
+                    // indicator and its transition mask in RTL, but the
+                    // background image uses physical insets in both directions.
+                    let padding: CGFloat = 6
+                    let offset = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -padding : padding
+                    appearance.backButtonAppearance.normal.backgroundImage = toolbarBacking.withAlignmentRectInsets(
+                        UIEdgeInsets(top: 0, left: offset, bottom: 0, right: -offset))
+                    let inset = UIEdgeInsets(top: 0, left: -padding, bottom: 0, right: padding)
+                    appearance.setBackIndicatorImage(
+                        source.backIndicatorImage.withAlignmentRectInsets(inset),
+                        transitionMaskImage: source.backIndicatorTransitionMaskImage.withAlignmentRectInsets(inset))
+                }
                 let shadow = NSShadow()
                 shadow.shadowColor = style.inline.backdrop.withAlphaComponent(0.95)
                 shadow.shadowBlurRadius = 3

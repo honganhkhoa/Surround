@@ -1796,9 +1796,9 @@ private struct StackHost<Content: View>: View {
     /// tint scope. Illustrated garden and keepsake scenes need matching ink.
     private var legacyGameDetailTint: Color? {
         let theme = SurroundTheme.current(storedID: gameThemeID)
-        guard theme.usesCustomDetailTint, theme != .feltMeadow,
+        guard let tint = theme.legacyToolbarTint, theme != .feltMeadow,
               let route = navigation.path.last else { return nil }
-        return route.showsGameDetail ? theme.foreground : nil
+        return route.showsGameDetail ? tint : nil
     }
 
     /// Whether this is a tab's own stack in SwiftUI's `TabView`. A presented
