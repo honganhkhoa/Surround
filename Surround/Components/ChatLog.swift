@@ -638,11 +638,8 @@ struct ChatLog: View {
                 }
                 .onReceive(placeKeeper.moves, perform: listMoved)
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { ids in
-                    guard isVisible else { return }
-                    visibleLineIDs = Set(ids)
-                    // Earlier lines are laid out, but the list has yet to
-                    // move on by their height.
-                    guard !placeKeeper.expectsEarlierLines else { return }
+                    guard isVisible, let lines = placeKeeper.linesOnScreen(reported: ids) else { return }
+                    visibleLineIDs = lines
                     // Once the other changes of this update are known.
                     let wasSettling = placeKeeper.isSettling
                     DispatchQueue.main.async { firstVisibleLineChanged(whileSettling: wasSettling) }

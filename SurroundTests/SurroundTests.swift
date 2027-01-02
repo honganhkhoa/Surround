@@ -526,6 +526,27 @@ final class ChatLogPlaceKeeperTests: XCTestCase {
         XCTAssertFalse(keeper.isNearTop(within: 1500))
     }
 
+    /// SwiftUI reports the lines at the old offset before the list has moved
+    /// on with those that join above. A swipe that stopped there left Chat
+    /// with a place some 10 messages too early, and Chat opened there again.
+    func testLinesReportedBeforeTheListMovesOnAreNotOnScreen() {
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        list.contentSize = CGSize(width: 300, height: 2000)
+        list.contentOffset.y = 1490
+        let keeper = ChatLogPlaceKeeper()
+        keeper.keepPlace(in: list)
+        XCTAssertEqual(keeper.linesOnScreen(reported: ["209", "210"]), ["209", "210"])
+
+        // More than one report can come before the list moves on.
+        keeper.earlierLinesWillJoin()
+        XCTAssertNil(keeper.linesOnScreen(reported: ["198", "199"]))
+        XCTAssertNil(keeper.linesOnScreen(reported: ["199", "200"]))
+
+        list.contentSize.height = 2800
+        XCTAssertEqual(list.contentOffset.y, 2290)
+        XCTAssertEqual(keeper.linesOnScreen(reported: ["208", "209"]), ["208", "209"])
+    }
+
     func testItFollowsChatIntoAnotherList() {
         let closed = UIScrollView(), open = UIScrollView()
         let keeper = ChatLogPlaceKeeper()

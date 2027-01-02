@@ -433,6 +433,15 @@ final class ChatLogPlaceKeeper {
         expectsEarlierLines = true
     }
 
+    /// The lines on screen, by SwiftUI's report of them. Nil if it tells of a
+    /// place the list is about to leave: earlier lines are laid out, and the
+    /// list has yet to move on by their height. Those on screen before are
+    /// still there then. The report of them that should follow can fail to
+    /// come, and a list at rest makes no other.
+    func linesOnScreen<ID: Hashable>(reported ids: [ID]) -> Set<ID>? {
+        expectsEarlierLines ? nil : Set(ids)
+    }
+
     /// The list was sent to a line. It has a second to get there.
     func listWillSettle(forNewLines: Bool = false, then action: @escaping () -> Void) {
         isForNewLines = forNewLines
