@@ -349,7 +349,10 @@ struct SingleGameView: View {
     }
 
     private var hasBoardEdits: Bool {
-        pendingMove != nil || analyticsPendingMove != nil || !stoneRemovalSelectedPoints.isEmpty
+        // A scoring tap sends immediately. Any retained points are for
+        // an explicit retry. The scoring session blocks actions until
+        // the request or its refresh settles.
+        pendingMove != nil || analyticsPendingMove != nil
     }
 
     /// Passing over Chat must not cover a staged stone or take its Escape
@@ -1775,6 +1778,9 @@ struct SingleGameView: View {
             // when Analyze shows it, as on entering Analyze.
             if showsAnalysisPanel { gameControlState.endOwnEstimate(of: game) }
         }
+        .onChange(of: game.gamePhase) { _, phase in
+            if phase != .stoneRemoval { stoneRemovalSelectedPoints.removeAll() }
+        }
         .onChange(of: reviewGamePhase) { _, _ in
             updateReviewGameObservation()
         }
@@ -1799,6 +1805,7 @@ struct SingleGameView: View {
             analyzeMarkupsByPosition.removeAll()
             pendingMove = nil
             pendingPosition = nil
+            stoneRemovalSelectedPoints.removeAll()
             stopReviewGameObservation()
             updateReviewGameObservation()
         }
