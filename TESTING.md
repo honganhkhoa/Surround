@@ -1366,6 +1366,7 @@ For a focused check of Mac menus and Settings, use these selectors.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsWindow \
+-only-testing:SurroundUITests/SurroundUITests/testMacRankSettingUpdatesHomeAndAnOpenGame \
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsThemeTrialAndReopen \
 -only-testing:SurroundUITests/SurroundUITests/testMacSettingsCanOpenADemoAfterTheLastMainWindowCloses \
 -only-testing:SurroundUITests/SurroundUITests/testMacReopeningSettingsReturnsTheDemoToTheRequestingWindow \
@@ -1448,8 +1449,16 @@ selectors with the signed Mac command above.
 -only-testing:SurroundUITests/ActivityBarUITests/testTheMacsGameActivityPopoverTracksItsToolbarItem \
 -only-testing:SurroundUITests/ActivityBarUITests/testMacLiveGameMenusKeepNowAndActivityInTheirWindow \
 -only-testing:SurroundUITests/ActivityConversationUITests/testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft \
+-only-testing:SurroundUITests/ActivityConversationUITests/testMacActivityConversationFitsItsHeadingAndBothActionsBesideBack \
 -only-testing:SurroundUITests/SurroundUITests/testMacOpenGameLinkValidatesTheHostBeforeNavigating
 ```
+
+On an empty Home tab, opening a game link should use the current window.
+Open another link while you’re studying a different board. The original
+window should keep the study. On iPad, use the arrow keys in the link
+editor while Analysis is active in a separate window. The caret should
+move and the board should stay in place. In a challenge opened from
+that window, Back from Rules should return to the unfinished challenge.
 
 The Mac hover test checks the same point before and after a window resize.
 `BoardPositionTests.testBoardPressMustFinishOnItsOriginalGridAndPosition`
@@ -1504,6 +1513,8 @@ device and multitasking mode that can create a second scene.
 
 ```sh
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardOpensAGameLinkAndReturnsToTheSameBoard \
+-only-testing:SurroundUITests/SurroundUITests/testIPadDedicatedBoardYieldsArrowKeysToTheLinkEditor \
+-only-testing:SurroundUITests/SurroundUITests/testIPadBackFromRulesKeepsTheDetachedChallenge \
 -only-testing:SurroundUITests/SurroundUITests/testOpeningALinkRevealsThePendingStoneOnAnotherTab \
 -only-testing:SurroundUITests/SurroundUITests/testIPadKeyboardStagesAndClearsACoordinate \
 -only-testing:SurroundUITests/SurroundUITests/testIPadAnalysisKeysFollowTheBoardAndLeaveTheChatCaretAlone \

@@ -138,6 +138,10 @@ its web address. Drop a game link into Surround or paste it in
 **File ▸ Open Game Link…**. Only HTTPS game addresses for the selected server
 are accepted. Production links and Beta links stay separate.
 
+If the game can’t load, choose **Try again** or open the same link again.
+While it’s loading, you can use **Back** to leave the page. A late reply
+won’t move you back to that game.
+
 ### Restoring windows
 
 The system can restore window destinations and panel choices on relaunch.
@@ -171,6 +175,11 @@ differs from the selected speed, you’ll see it beside the time settings.
 You can keep the clock or adjust it before creating the game.
 
 ## Joining a game
+
+You can leave **Quick Match** open or check **Activity** while a live
+search runs. When a match starts, the board opens automatically. If
+you’ve picked another game or started a new challenge draft, Surround
+can open the match in a separate window. You can also find it on Home.
 
 Open **New Game ▸ Open Challenges**. When only team games are available,
 the list opens on Rengo. After you choose a category, it stays selected
