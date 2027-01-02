@@ -256,7 +256,7 @@ extension FocusedValues {
 
 struct HostedPageDismiss {
     let owner: UUID
-    let tab: RootView
+    let tab: RootView?
     let action: DismissAction
 }
 
@@ -275,13 +275,8 @@ struct DirectDestinationCommands: ViewModifier {
     @Environment(\.hostedPageDismiss) private var hosted
     @Environment(\.isWindowStack) private var isWindowStack
     @State private var owner = UUID()
-    @State private var active = false
-
     func body(content: Content) -> some View {
-        if let hosted, let tab {
-            // Publishing focused scene values from a UIKit-hosted page can
-            // make iPadOS 26 rebuild every tab on each layout pass. Let the
-            // enclosing scene publish Back once, like the game commands.
+        if let hosted, isWindowStack {
             content
                 .onAppear {
                     // A cancelled swipe can briefly bring the previous page
@@ -293,11 +288,6 @@ struct DirectDestinationCommands: ViewModifier {
                 .onDisappear {
                     hosted.wrappedValue.removeAll { $0.owner == owner }
                 }
-        } else if isWindowStack && WindowCommandHost.isSupported {
-            content
-                .focusedSceneValue(\.windowDismiss, active ? dismiss : nil)
-                .onAppear { active = true }
-                .onDisappear { active = false }
         } else {
             content
         }
@@ -318,6 +308,14 @@ struct WindowCommandHost: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
     @StateObject private var window = CommandWindow()
     @State private var published: WindowCommandTarget?
+    @State private var pages: [HostedPageDismiss] = []
+
+    // Keep a stable dismiss action in the scene. Reading and publishing
+    // it on each layout of a pushed page can trigger another layout.
+    private var dismissPage: DismissAction? {
+        let root = nav.gameWindow == nil ? nav.rootView : nil
+        return pages.last { $0.tab == root }?.action
+    }
     @ObservedObject private var coordinator = AppWindowCoordinator.shared
 
     private var state: WindowCommandState? {
@@ -338,6 +336,8 @@ struct WindowCommandHost: ViewModifier {
                 .modifier(GameLinkReceiver(window: window, stack: stack))
                 .environment(\.attachedGameWindows, coordinator.attachedGames)
                 .background { CommandWindowReader(target: window).frame(width: 0, height: 0) }
+                .environment(\.hostedPageDismiss, $pages)
+                .focusedSceneValue(\.windowDismiss, dismissPage)
                 .focusedSceneValue(\.windowNavigation, published)
                 #if !targetEnvironment(macCatalyst)
                 .environment(\.tabCommandTarget, published)

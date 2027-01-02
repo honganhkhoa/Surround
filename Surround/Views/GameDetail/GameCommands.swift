@@ -364,18 +364,13 @@ private extension UIWindow {
 #endif
 
 /// Each iPad tab has its own UIHostingController. Publish the visible
-/// board and the selected page's Back action on the SwiftUI side of that
-/// boundary, where the scene installs the Game and Go menus.
+/// board on the SwiftUI side of that boundary, with the scene's menus.
 struct IPadTabCommandHost: ViewModifier {
     @State private var published: PublishedGameCommands?
-    @State private var pages: [HostedPageDismiss] = []
-    @EnvironmentObject private var navigation: NavigationService
 
     func body(content: Content) -> some View {
         content
             .environment(\.hostedGameCommands, $published)
-            .environment(\.hostedPageDismiss, $pages)
-            .focusedSceneValue(\.windowDismiss, pages.last { $0.tab == navigation.rootView }?.action)
             .focusedSceneValue(\.gameCommands, published)
     }
 }
