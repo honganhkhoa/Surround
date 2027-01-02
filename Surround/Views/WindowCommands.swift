@@ -255,7 +255,10 @@ struct HostedPageDismiss {
 }
 
 extension EnvironmentValues {
-    @Entry var hostedPageDismiss: Binding<HostedPageDismiss?>?
+    // A detached board or demo owns Back even without a tab. A sheet's
+    // stack, including one above a detached board, owns its own navigation.
+    @Entry var isWindowStack: Bool = false
+    @Entry var hostedPageDismiss: Binding<[HostedPageDismiss]>?
 }
 
 /// Unlike routes, direct-view destinations aren't in StackRouter.path.
@@ -264,26 +267,29 @@ struct DirectDestinationCommands: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.owningTabRoot) private var tab
     @Environment(\.hostedPageDismiss) private var hosted
+    @Environment(\.isWindowStack) private var isWindowStack
     @State private var owner = UUID()
     @State private var active = false
 
     func body(content: Content) -> some View {
-        if let hosted {
+        if let hosted, let tab {
             // Publishing focused scene values from a UIKit-hosted page can
             // make iPadOS 26 rebuild every tab on each layout pass. Let the
             // enclosing scene publish Back once, like the game commands.
             content
                 .onAppear {
-                    if let tab {
-                        hosted.wrappedValue = HostedPageDismiss(owner: owner, tab: tab, action: dismiss)
-                    }
+                    // A cancelled swipe can briefly bring the previous page
+                    // back. Removing it again must reveal the top action.
+                    var pages = hosted.wrappedValue.filter { $0.owner != owner }
+                    pages.append(HostedPageDismiss(owner: owner, tab: tab, action: dismiss))
+                    hosted.wrappedValue = pages
                 }
                 .onDisappear {
-                    if hosted.wrappedValue?.owner == owner { hosted.wrappedValue = nil }
+                    hosted.wrappedValue.removeAll { $0.owner == owner }
                 }
-        } else if WindowCommandHost.isSupported {
+        } else if isWindowStack && WindowCommandHost.isSupported {
             content
-                .focusedSceneValue(\.windowDismiss, active && tab != nil ? dismiss : nil)
+                .focusedSceneValue(\.windowDismiss, active ? dismiss : nil)
                 .onAppear { active = true }
                 .onDisappear { active = false }
         } else {

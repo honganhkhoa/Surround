@@ -361,14 +361,14 @@ private extension UIWindow {
 /// boundary, where the scene installs the Game and Go menus.
 struct IPadTabCommandHost: ViewModifier {
     @State private var published: PublishedGameCommands?
-    @State private var page: HostedPageDismiss?
+    @State private var pages: [HostedPageDismiss] = []
     @EnvironmentObject private var navigation: NavigationService
 
     func body(content: Content) -> some View {
         content
             .environment(\.hostedGameCommands, $published)
-            .environment(\.hostedPageDismiss, $page)
-            .focusedSceneValue(\.windowDismiss, page?.tab == navigation.rootView ? page?.action : nil)
+            .environment(\.hostedPageDismiss, $pages)
+            .focusedSceneValue(\.windowDismiss, pages.last { $0.tab == navigation.rootView }?.action)
             .focusedSceneValue(\.gameCommands, published)
     }
 }

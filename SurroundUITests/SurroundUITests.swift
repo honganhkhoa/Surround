@@ -9558,4 +9558,45 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(rule.exists(within: 10), "New game's form still has the chosen rules")
         #endif
     }
+
+    #if !targetEnvironment(macCatalyst)
+    func testIPadBackFromRulesKeepsTheDetachedChallenge() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad hardware keyboard")
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchApp(additionalLaunchArguments: [
+            Contract.homeStatesLaunchArgument, Contract.boardReadingLaunchArgument,
+            Contract.sceneActivationLaunchArgument,
+        ], language: "en")
+        let source = try XCTUnwrap(sessionToPreserve(in: app))
+        let game = Contract.fixtureGameID
+        let row = element(id.homeGame(game), in: app)
+        let open = openProfileContextMenu(for: row, expecting: id.gameMenuWindow(game),
+                                          title: "Open in New Window", in: app)
+        tap(open, description: "Open a dedicated game", in: app)
+        let session = try waitForNewScene(beside: source, in: app, focusGameWindow: true)
+        element(id.gameDetail(game), in: app)
+        tap(id.profileBannerAvatarEntry(797_416), in: app, matching: .button)
+        element(id.profileLoaded, in: app)
+        tap(id.profileChallenge, in: app)
+
+        let form = element(id.screenCustomGame, in: app, matching: .scrollView)
+        let rules = app.buttons["Advanced rules settings"].firstMatch
+        XCTAssertTrue(rules.exists(within: 8))
+        for _ in 0..<4 where !rules.isHittable { form.swipeUp() }
+        tap(rules, description: "Open advanced rules in the challenge", in: app)
+        let bar = app.navigationBars["Advanced rules settings"].firstMatch
+        XCTAssertTrue(bar.exists(within: 8))
+        tap(app.buttons["AGA"].firstMatch, description: "Choose AGA rules", in: app)
+        app.typeKey("[", modifierFlags: [.command])
+        let selected = form.buttons.matching(NSPredicate(
+            format: "label == %@ OR label BEGINSWITH %@", "AGA", "AGA "
+        )).firstMatch
+        XCTAssertTrue(pollUntil(timeout: 8) { !bar.exists && form.exists && selected.exists },
+                      "Back should close just the picker and keep the edited challenge")
+        keepScreenshot("Detached challenge after keyboard Back", in: app)
+        app.typeKey("w", modifierFlags: [.command])
+        XCTAssertTrue(pollUntil(timeout: 10) { !self.sceneProbe(for: session, in: app).exists })
+    }
+    #endif
 }

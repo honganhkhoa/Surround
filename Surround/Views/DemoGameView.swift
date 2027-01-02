@@ -852,7 +852,7 @@ struct DemoGameView: View {
         #if targetEnvironment(macCatalyst)
         screen
         #else
-        AppNavigationStack { screen }
+        AppNavigationStack(isWindowRoot: navigation.gameWindow == .demo(presentation.id)) { screen }
         #endif
     }
 

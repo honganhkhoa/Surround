@@ -1777,14 +1777,16 @@ struct TabStack<Content: View>: View {
 /// the navigation.
 struct AppNavigationStack<Content: View>: View {
     @StateObject private var navigation = StackRouter()
+    private let isWindowRoot: Bool
     private let content: () -> Content
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    init(isWindowRoot: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.isWindowRoot = isWindowRoot
         self.content = content
     }
 
     var body: some View {
-        StackHost(navigation: navigation, content: content)
+        StackHost(navigation: navigation, isWindowRoot: isWindowRoot, content: content)
     }
 }
 
@@ -1810,8 +1812,11 @@ struct StackHost<Content: View>: View {
     /// This view among those that draw its stack.
     @State private var host = UUID()
 
-    init(navigation: StackRouter, content: @escaping () -> Content) {
+    private let isWindowRoot: Bool
+
+    init(navigation: StackRouter, isWindowRoot: Bool = false, content: @escaping () -> Content) {
         self.navigation = navigation
+        self.isWindowRoot = isWindowRoot || navigation.tabRoot != nil
         self.content = content
     }
 
@@ -1868,6 +1873,7 @@ struct StackHost<Content: View>: View {
         // Presented stacks reset it: a sheet or popover inherits its
         // presenter's environment, but never hides that tab's bar.
         .environment(\.owningTabRoot, rootView)
+        .environment(\.isWindowStack, isWindowRoot)
         .environment(\.iPadTabContext, rootView == nil ? nil : iPadTabContext)
         #if os(iOS) && !targetEnvironment(macCatalyst) && canImport(SwiftUI, _version: 8.0)
         // Presented stacks have their own safe area and chrome ownership.

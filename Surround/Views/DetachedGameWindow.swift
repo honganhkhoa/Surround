@@ -184,7 +184,7 @@ private struct DetachedBoardStack: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        StackHost(navigation: stack) {
+        StackHost(navigation: stack, isWindowRoot: true) {
             DetachedBoard(number: number, account: account)
         }
         .modifier(WindowCommandHost(stack: stack))
@@ -350,7 +350,7 @@ private struct DetachedDemo: View {
 
     var body: some View {
         #if targetEnvironment(macCatalyst)
-        AppNavigationStack { screen }
+        AppNavigationStack(isWindowRoot: true) { screen }
         #else
         screen
         #endif
