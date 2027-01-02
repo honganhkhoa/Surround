@@ -34,10 +34,10 @@ extension OGSChallenge {
 
     /// Several identical actions can be visible at once. Keep the opponent,
     /// terms and any restrictions with the button when navigating by control.
-    func actionSummary(for viewerID: Int? = nil) -> String {
+    func actionSummary(for viewerID: Int? = nil, hidesRank: Bool) -> String {
         let sent = viewerID != nil && challenger?.id == viewerID
         let opponent = sent ? challenged : challenger
-        var parts = [opponent?.usernameAndRank ?? ""]
+        var parts = [opponent?.usernameAndRank(hidesRank: hidesRank) ?? ""]
         if rengo || challenged != nil || sent {
             parts.append(game.name.trimmingCharacters(in: .whitespacesAndNewlines))
         }

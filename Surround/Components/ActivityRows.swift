@@ -227,9 +227,8 @@ enum ActivityRowContents {
     static func board(width: Int, height: Int) -> String { "\(width)×\(height)" }
 
     /// Nil while the user hides ranks.
-    static func rank(_ user: OGSUser?) -> String? {
-        guard let user, !(userDefaults[.hidesRank] ?? false) else { return nil }
-        return user.formattedRank
+    static func rank(_ user: OGSUser?, hidesRank: Bool) -> String? {
+        hidesRank ? nil : user?.formattedRank
     }
 
     /// What a live game's row says in place of the turn: "Stone removal"
@@ -244,19 +243,19 @@ enum ActivityRowContents {
         return nil
     }
 
-    static func liveGame(_ facts: HomeGameFacts) -> ActivityRowContent {
+    static func liveGame(_ facts: HomeGameFacts, hidesRank: Bool) -> ActivityRowContent {
         let game = facts.game
         let state = pauseState(of: game) ?? facts.turnText
         let clock = game.gameData?.timeControl.system.shortDescription ?? ""
         return ActivityRowContent(
             title: facts.opponent?.username ?? "",
-            rank: rank(facts.opponent),
+            rank: rank(facts.opponent, hidesRank: hidesRank),
             details: [state, board(width: game.width, height: game.height), clock].filter { !$0.isEmpty },
             user: facts.opponent
         )
     }
 
-    static func challenge(_ challenge: OGSDirectChallenge, isLive: Bool) -> ActivityRowContent {
+    static func challenge(_ challenge: OGSDirectChallenge, isLive: Bool, hidesRank: Bool) -> ActivityRowContent {
         let game = challenge.game
         let ranked = game.ranked
             ? String(localized: "Ranked", comment: "ChallengeCell rank status")
@@ -265,7 +264,7 @@ enum ActivityRowContents {
         let more = [game.timeControl.shortDescription, String(localized: "\(komi, specifier: "%.1f") komi")]
         return ActivityRowContent(
             title: challenge.challenger?.username ?? "",
-            rank: rank(challenge.challenger),
+            rank: rank(challenge.challenger, hidesRank: hidesRank),
             details: [board(width: game.width, height: game.height), ranked, speed(isLive: isLive)],
             moreDetails: more.filter { !$0.isEmpty },
             user: challenge.challenger
@@ -608,6 +607,7 @@ struct ActivityGameMenu: ViewModifier {
 /// One of the user's live games: the opponent, their move or the user's,
 /// and the user's clock as Home draws it. The row opens the game.
 struct ActivityLiveGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let itemID: String
     let user: OGSUser?
@@ -619,7 +619,7 @@ struct ActivityLiveGameRow: View {
 
     var body: some View {
         let facts = HomeGameFacts(game: game, user: user)
-        let content = ActivityRowContents.liveGame(facts)
+        let content = ActivityRowContents.liveGame(facts, hidesRank: hidesRank)
         Button(action: open) {
             HStack(spacing: 12) {
                 ActivityRowTile(user: facts.opponent, symbol: nil, size: density.tile)

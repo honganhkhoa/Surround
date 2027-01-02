@@ -48,7 +48,7 @@ struct SettingsView: View {
         
     @State var notificationEnabled = Setting(.notificationEnabled).wrappedValue
     @State var showSupporterView = false
-    @State var hidesRank: Bool = Setting(.hidesRank).wrappedValue
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var stackRouter: StackRouter
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
@@ -131,9 +131,6 @@ struct SettingsView: View {
             Toggle(String(localized: "Hide ranks and ratings"), isOn: $hidesRank)
         }
         .padding(.horizontal)
-        .onChange(of: hidesRank) { _, newValue in
-            userDefaults[.hidesRank] = newValue
-        }
     }
     
     var canToggleNotifications: Bool {
@@ -236,7 +233,12 @@ struct SettingsView: View {
 }
 
 struct GameplaySettings: View {
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.showsBoardCoordinates) private var showsCoordinates: Bool
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.voiceCountdown) private var voiceCountdown: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
+    @AppStorage(.hapticsFeedback) private var haptics: Bool
+    @AppStorage(.autoSubmitForCorrespondenceGames) private var autoSubmitCorrespondence: Bool
     var withDemoOption = false
     @Environment(\.demoGames) private var demoGames
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
@@ -271,12 +273,12 @@ struct GameplaySettings: View {
 
     var body: some View {
         GroupBox(label: header) {
-            Toggle("Board coordinates", isOn: Setting(.showsBoardCoordinates).binding)
+            Toggle("Board coordinates", isOn: $showsCoordinates)
             #if !targetEnvironment(macCatalyst)
-            Toggle("Haptics", isOn: Setting(.hapticsFeedback).binding)
+            Toggle("Haptics", isOn: $haptics)
             #endif
-            Toggle("Stone sounds", isOn: Setting(.soundOnStonePlacement).binding)
-            Toggle("Voice countdown", isOn: Setting(.voiceCountdown).binding)
+            Toggle("Stone sounds", isOn: $stoneSounds)
+            Toggle("Voice countdown", isOn: $voiceCountdown)
             #if targetEnvironment(macCatalyst)
             Text("Sounds follow your Mac’s output volume.")
                 .font(.caption)
@@ -287,8 +289,8 @@ struct GameplaySettings: View {
                 .leadingAlignedInScrollView()
             #endif
             GroupBox(label: Text("Auto submiting moves")) {
-                Toggle("Live games", isOn: Setting(.autoSubmitForLiveGames).binding)
-                Toggle("Correspondence games", isOn: Setting(.autoSubmitForCorrespondenceGames).binding)
+                Toggle("Live games", isOn: $autoSubmitLive)
+                Toggle("Correspondence games", isOn: $autoSubmitCorrespondence)
             }
         }
         .padding(.horizontal)

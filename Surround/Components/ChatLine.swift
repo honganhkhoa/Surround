@@ -33,6 +33,7 @@ struct ChatLine: View {
     @Environment(\.surroundTheme) private var theme
 
     var chatLine: OGSChatLine
+    var hidesRank = false
     var showUsername = true
     var horizontalAlignment: HorizontalAlignment = .leading
     var isSelected = false
@@ -58,7 +59,7 @@ struct ChatLine: View {
     private var messageAccessibilityLabel: Text {
         // A merged row can omit its visible sender. Each message still needs
         // that context when VoiceOver focuses the bubble independently.
-        let sender = Text(verbatim: chatLine.user.usernameAndRank)
+        let sender = Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank))
         let body: Text
         if let reviewID = chatLine.reviewID {
             body = gameChatReviewLabel(reviewID: reviewID)
@@ -112,7 +113,7 @@ struct ChatLine: View {
 
     @ViewBuilder
     private var username: some View {
-        let username = Text(verbatim: "\(chatLine.user.usernameAndRank)")
+        let username = Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank))
         if isThirdPerson {
             username.italic()
         } else {
@@ -141,7 +142,7 @@ struct ChatLine: View {
                     comment: "Accessibility label for a button that opens a player's profile"
                 )
             )
-            .accessibilityValue(Text(verbatim: chatLine.user.usernameAndRank))
+            .accessibilityValue(Text(verbatim: chatLine.user.usernameAndRank(hidesRank: hidesRank)))
             .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileChatEntry(chatLine.id))
         } else {
             username

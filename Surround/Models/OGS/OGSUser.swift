@@ -190,16 +190,12 @@ struct OGSUser : Codable, Equatable, Hashable {
         return "?"
     }
     
-    func usernameAndRank(hidesRank: Bool = false) -> String {
+    func usernameAndRank(hidesRank: Bool) -> String {
         if hidesRank {
             return username
         } else {
             return "\(username) [\(formattedRank)]"
         }
-    }
-    
-    var usernameAndRank: String {
-        return usernameAndRank(hidesRank: userDefaults[.hidesRank] ?? false)
     }
     
     func isProvisional() -> Bool {

@@ -264,6 +264,7 @@ private struct ActivityNowRow: View {
 /// A live game, on your move or theirs, or one that started elsewhere, with
 /// Open game. Observing the game redraws its clock each second.
 private struct ActivityNowGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     /// The game's item (`ActivityModel.Item.id`).
     let itemID: String
@@ -313,7 +314,8 @@ private struct ActivityNowGameRow: View {
         let clockState = facts.clock(color)
         let timeLeft = facts.chipTimeLeft(color)
         let isSuddenDeath = isYourMove && clockState.running && clockState.suddenDeath
-        let rank = ActivityRowContents.rank(facts.opponent)
+        let content = ActivityRowContents.liveGame(facts, hidesRank: hidesRank)
+        let rank = content.rank
         let clock = ActivityBarClockFace(
             time: timeLeft.map(GameControlClock.init(timeLeft:)), color: color,
             mark: isSuddenDeath ? ActivityBarMarks.suddenDeath : nil,
@@ -323,7 +325,7 @@ private struct ActivityNowGameRow: View {
         )
         return ActivityNowRowModel(
             itemID: itemID, tile: .user(facts.opponent), lineOne: name, rank: rank,
-            lineTwo: ActivityNowRowModel.gameDetails(ActivityRowContents.liveGame(facts).details), clock: clock,
+            lineTwo: ActivityNowRowModel.gameDetails(content.details), clock: clock,
             accessibility: .liveGame(opponent: name, rank: rank, isYourMove: isYourMove, isSuddenDeath: isSuddenDeath,
                                      state: ActivityRowContents.pauseState(of: game), timeLeft: timeLeft,
                                      ticks: clockState.chipTimeTicks),
@@ -335,13 +337,14 @@ private struct ActivityNowGameRow: View {
 /// A live challenge sent to you: View opens its full card in Activity, and
 /// the rest of the row opens Activity.
 private struct ActivityNowChallengeRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let challenge: OGSDirectChallenge
     let model: ActivityModel.Challenge
     let isLead: Bool
     let context: ActivityNowContext
 
     var body: some View {
-        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive)
+        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive, hidesRank: hidesRank)
         let itemID = ActivityModel.Item.challenge(model).id
         let name = content.title
         let context = context

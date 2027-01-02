@@ -133,7 +133,7 @@ struct GameDetailView: View {
     }
     @StateObject private var gameControlState = GameControlState()
     @State private var selectedConditionalVariation: ConditionalMoveBranch?
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var stackRouter: StackRouter
     #if SURROUND_ANIMATION_DIAGNOSTICS
     @State private var animationObservationID = UUID()

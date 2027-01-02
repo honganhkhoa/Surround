@@ -183,6 +183,7 @@ private struct ChatLogRowView: View, Equatable {
             }
             ChatLine(
                 chatLine: row.chatLine,
+                hidesRank: hidesRank,
                 showUsername: !row.shouldMerge,
                 horizontalAlignment: isOwnMessage ? .trailing : .leading,
                 isSelected: isLineSelected,
@@ -208,7 +209,7 @@ private struct ChatLogRowView: View, Equatable {
 
 struct ChatLog: View {
     @Environment(\.openPlayerProfile) private var openPlayerProfile
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     @ObservedObject var session: ChatSessionState
     /// The page the list is on, to a chat that another page of its game can

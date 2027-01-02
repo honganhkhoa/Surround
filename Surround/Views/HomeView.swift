@@ -42,6 +42,7 @@ private enum RecentFinishedGamesLoadState: Equatable {
 }
 
 struct HomeView: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -881,7 +882,7 @@ struct HomeView: View {
     private var accountMenu: some View {
         Menu {
             if let user = ogs.user {
-                Text(verbatim: user.usernameAndRank)
+                Text(verbatim: user.usernameAndRank(hidesRank: hidesRank))
             }
             Divider()
             Button("Profile", systemImage: "person.crop.circle") {
@@ -924,7 +925,7 @@ struct HomeView: View {
             .accessibilityHidden(true)
         }
         .accessibilityLabel("Account")
-        .accessibilityValue(Text(verbatim: ogs.user?.usernameAndRank ?? ""))
+        .accessibilityValue(Text(verbatim: ogs.user?.usernameAndRank(hidesRank: hidesRank) ?? ""))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.accountMenu)
     }
 

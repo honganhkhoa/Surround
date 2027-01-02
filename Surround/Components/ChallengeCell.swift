@@ -8,8 +8,8 @@
 import SwiftUI
 
 private extension View {
-    func challengeContext(_ challenge: any OGSChallenge, viewerID: Int? = nil) -> some View {
-        let summary = Text(verbatim: challenge.actionSummary(for: viewerID))
+    func challengeContext(_ challenge: any OGSChallenge, viewerID: Int? = nil, hidesRank: Bool) -> some View {
+        let summary = Text(verbatim: challenge.actionSummary(for: viewerID, hidesRank: hidesRank))
         return accessibilityValue(summary).help(summary)
     }
 }
@@ -25,6 +25,7 @@ private func rengoTeamName(_ color: StoneColor?) -> String {
 #endif
 
 struct RengoPlayerCard: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     var challenge: any OGSChallenge
@@ -76,12 +77,12 @@ struct RengoPlayerCard: View {
                     openPlayerProfile(player)
                 } label: {
                     Text("View Profile")
-                    Text(verbatim: player.usernameAndRank)
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                     Image(systemName: "person.crop.circle")
                 }
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
             } else {
-                Text(verbatim: player.usernameAndRank)
+                Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
             }
             if canManageTeams {
                 Divider()
@@ -112,17 +113,17 @@ struct RengoPlayerCard: View {
             #if targetEnvironment(macCatalyst)
             // Catalyst renders only the menu arrow for an arbitrary
             // SwiftUI image hierarchy. Give the menu a native title.
-            Text(verbatim: player.usernameAndRank)
+            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
             #else
             avatar
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             #endif
         }
-        .accessibilityLabel(Text(verbatim: player.usernameAndRank))
+        .accessibilityLabel(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoMenu(challengeAccessibilityID, player.id))
         #if targetEnvironment(macCatalyst)
-        .help(Text(verbatim: player.usernameAndRank))
+        .help(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
         .accessibilityValue(Text(verbatim: rengoTeamName(color)))
         #endif
     }
@@ -136,18 +137,18 @@ struct RengoPlayerCard: View {
                 // A visitor has just one action. Keep the name visible
                 // and open the profile directly, as on a 1v1 card.
                 Button { openPlayerProfile(player) } label: {
-                    Text(verbatim: player.usernameAndRank)
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 .buttonStyle(.bordered)
                 .help(Text("View \(player.username)’s profile"))
-                .accessibilityLabel(Text(verbatim: player.usernameAndRank))
+                .accessibilityLabel(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
                 .accessibilityValue(Text(verbatim: rengoTeamName(color)))
                 .accessibilityHint(Text("View Profile"))
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileRengoEntry(challengeAccessibilityID, player.id))
             } else {
-                Text(verbatim: player.usernameAndRank)
+                Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
             }
             #else
             if canOpenProfile || canManageTeams {
@@ -158,7 +159,7 @@ struct RengoPlayerCard: View {
             #endif
             if !request.isPending {
                 #if !targetEnvironment(macCatalyst)
-                if !Setting(.hidesRank).wrappedValue {
+                if !hidesRank {
                     Text(verbatim: "[\(player.formattedRank)]")
                         .font(.caption).bold()
                         .foregroundColor(player.nameLabelColor)
@@ -314,6 +315,7 @@ struct RengoPlayersDetail: View {
 }
 
 struct RengoActions: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var challenge: OGSSeekgraphChallenge
     @EnvironmentObject var ogs: OGSService
@@ -402,7 +404,7 @@ struct RengoActions: View {
                                     Button(action: { joinRengoChallenge() }) {
                                         Text("Join", comment: "joinRengoChallenge").bold()
                                     }
-                                    .challengeContext(challenge)
+                                    .challengeContext(challenge, hidesRank: hidesRank)
                                     .disabled(ogs.hasPendingChallengeAction(challenge.id))
                                     .requiresChallengeConnection()
                                 }
@@ -457,6 +459,7 @@ struct RengoActions: View {
 }
 
 struct ChallengeCell<SettingActions: View>: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
@@ -528,7 +531,7 @@ struct ChallengeCell<SettingActions: View>: View {
                     comment: "Accessibility label for a button that opens a player's profile"
                 )
             )
-            .accessibilityValue(Text(verbatim: accessibilityValue ?? player.usernameAndRank))
+            .accessibilityValue(Text(verbatim: accessibilityValue ?? player.usernameAndRank(hidesRank: hidesRank)))
             .accessibilityIdentifier(accessibilityIdentifier)
         } else {
             content()
@@ -607,7 +610,7 @@ struct ChallengeCell<SettingActions: View>: View {
                     .clipShape(Circle())
                     .accessibilityHidden(true)
             }
-            Text(verbatim: player.usernameAndRank)
+            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -620,22 +623,22 @@ struct ChallengeCell<SettingActions: View>: View {
         } else if invitation.challenger?.id == viewerID {
             Button("Withdraw") { withdraw(invitation) }
                 .buttonStyle(.bordered)
-                .challengeContext(invitation, viewerID: viewerID)
+                .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
                 .activityCardAction(activityCellActions, .withdraw)
         } else if invitation.challenged == nil {
             Button("Accept") { accept(invitation) }
                 .buttonStyle(.bordered)
-                .challengeContext(invitation)
+                .challengeContext(invitation, hidesRank: hidesRank)
                 .activityCardAction(activityCellActions, .accept)
         } else if invitation.challenged?.id == viewerID {
             HStack(spacing: 10) {
                 Button("Reject") { reject(invitation) }
                     .buttonStyle(.bordered)
-                    .challengeContext(invitation, viewerID: viewerID)
+                    .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
                     .activityCardAction(activityCellActions, .reject)
                 Button("Accept") { accept(invitation) }
                     .buttonStyle(.borderedProminent)
-                    .challengeContext(invitation, viewerID: viewerID)
+                    .challengeContext(invitation, viewerID: viewerID, hidesRank: hidesRank)
                     .activityCardAction(activityCellActions, .accept)
             }
         }
@@ -649,7 +652,7 @@ struct ChallengeCell<SettingActions: View>: View {
                 for: host,
                 accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeEntry(invitation.id, host.id),
                 accessibilityValue: [
-                    invitation.game.name, host.usernameAndRank,
+                    invitation.game.name, host.usernameAndRank(hidesRank: hidesRank),
                     invitation.game.isPrivate ? String(localized: "Private") : nil,
                 ].compactMap { $0 }.joined(separator: ", ")
             ) {
@@ -739,7 +742,7 @@ struct ChallengeCell<SettingActions: View>: View {
                             accessibilityIdentifier: SurroundUITestContract.AccessibilityID.profileChallengeEntry(challengeAccessibilityID, challenger.id),
                             accessibilityValue: [
                                 challenge.game.name,
-                                challenger.usernameAndRank,
+                                challenger.usernameAndRank(hidesRank: hidesRank),
                                 challenge.game.isPrivate ? String(localized: "Private") : nil,
                             ].compactMap { $0 }.joined(separator: ", ")
                         ) {
@@ -753,7 +756,7 @@ struct ChallengeCell<SettingActions: View>: View {
                                         Stone(color: challengerStoneColor, shadowRadius: 1)
                                             .frame(width: 20, height: 20)
                                     }
-                                    Text(verbatim: challenger.usernameAndRank)
+                                    Text(verbatim: challenger.usernameAndRank(hidesRank: hidesRank))
                                 }
                                 if challenge.game.isPrivate {
                                     Text("Private")
@@ -783,7 +786,7 @@ struct ChallengeCell<SettingActions: View>: View {
                                         Text("Accept")
                                             .bold()
                                     }
-                                    .challengeContext(challenge)
+                                    .challengeContext(challenge, hidesRank: hidesRank)
                                     .activityCardAction(activityCellActions, .accept)
                                 }
                             }
@@ -795,7 +798,7 @@ struct ChallengeCell<SettingActions: View>: View {
                     HStack(alignment: .top) {
                         Spacer()
                         VStack(alignment: .trailing) {
-                            Text(verbatim: challenged.usernameAndRank)
+                            Text(verbatim: challenged.usernameAndRank(hidesRank: hidesRank))
                             if challenged.id == ogs.user?.id {
                                 if isRequesting {
                                     ProgressView()

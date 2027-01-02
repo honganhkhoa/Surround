@@ -172,12 +172,13 @@ struct PublicGamesList: View {
 /// Home's board size and hover target, with both players and clocks in
 /// view. A spectator needs both sides of the game.
 private struct MacPublicBoard: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let open: () -> Void
 
     private var title: String {
-        let black = game.currentPlayer(with: .black)?.usernameAndRank ?? String(localized: "Black")
-        let white = game.currentPlayer(with: .white)?.usernameAndRank ?? String(localized: "White")
+        let black = game.currentPlayer(with: .black)?.usernameAndRank(hidesRank: hidesRank) ?? String(localized: "Black")
+        let white = game.currentPlayer(with: .white)?.usernameAndRank(hidesRank: hidesRank) ?? String(localized: "White")
         let size = ActivityRowContents.board(width: game.width, height: game.height)
         return String(localized: "\(black) vs. \(white), \(size)")
     }

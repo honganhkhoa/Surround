@@ -6,9 +6,8 @@
 import SwiftUI
 
 struct PlayerProfileRatings: View {
-    @ObservedObject private var preferences = userDefaults
-    @Setting(.hidesRank) private var hidesRank: Bool
-    @Setting(.profileShowsRatings) private var showsRatings: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.profileShowsRatings) private var showsRatings: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -95,7 +94,7 @@ struct PlayerProfileRatings: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
-            Picker("Rating display", selection: _showsRatings.binding) {
+            Picker("Rating display", selection: $showsRatings) {
                 Text("Rank").tag(false)
                 Text("Rating").tag(true)
             }

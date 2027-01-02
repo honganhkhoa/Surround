@@ -2,6 +2,7 @@ import SwiftUI
 
 /// One native stack owns the full route history in compact and column layouts.
 struct PrivateMessagesView: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -534,7 +535,7 @@ struct PrivateMessagesView: View {
                                     navigation.openProfile(peer)
                                 } label: {
                                     Text("View Profile")
-                                    Text(verbatim: peer.usernameAndRank)
+                                    Text(verbatim: peer.usernameAndRank(hidesRank: hidesRank))
                                     Image(systemName: "person.crop.circle")
                                 }
                                 .accessibilityIdentifier(
@@ -589,6 +590,7 @@ struct PrivateMessagesView: View {
 }
 
 private struct MessagesConversationRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let peer: OGSUser
     let lastMessage: OGSPrivateMessage
     let isUnread: Bool
@@ -611,7 +613,7 @@ private struct MessagesConversationRow: View {
             MessageAvatar(user: peer, size: MessagesStyle.avatarSize)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(verbatim: peer.usernameAndRank)
+                    Text(verbatim: peer.usernameAndRank(hidesRank: hidesRank))
                         .font(.body.weight(isUnread ? .bold : .medium))
                     Spacer(minLength: 0)
                     Text(verbatim: timeLabel)
@@ -682,7 +684,7 @@ private struct MessagesConversationRow: View {
 /// it (`ConversationGameControlPlacement`); a tap opens it through Home, and
 /// the draft stays.
 struct MessagesConversationView: View {
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var nav: NavigationService
@@ -958,7 +960,7 @@ struct MessagesConversationView: View {
 
     private var peerSubtitle: Text? {
         let isFriend = ogs.friendship(for: peer.id) == .friends
-        if preferences[.hidesRank] == true { return isFriend ? Text("Friend") : nil }
+        if hidesRank { return isFriend ? Text("Friend") : nil }
         let rank = Text(verbatim: peer.formattedRank)
         return isFriend ? Text("\(rank) \(Text("· Friend"))") : rank
     }

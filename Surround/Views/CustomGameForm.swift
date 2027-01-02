@@ -8,6 +8,7 @@ import URLImage
 import Combine
 
 struct CustomGameForm: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
@@ -244,7 +245,7 @@ struct CustomGameForm: View {
             if let opponent = draft.opponent {
                 VStack(alignment: .leading) {
                     Text(verbatim: opponent.username).bold()
-                    if !Setting(.hidesRank).wrappedValue {
+                    if !hidesRank {
                         Text(verbatim: "[\(opponent.formattedRank)]").font(.subheadline)
                     }
                 }

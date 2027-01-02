@@ -99,7 +99,7 @@ private struct ActiveGamePopoverEntry: View {
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.surroundTheme) private var theme
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let isSelected: Bool
     let cellSize: CGFloat
@@ -108,7 +108,7 @@ private struct ActiveGamePopoverEntry: View {
     let onSelect: () -> Void
 
     private func playerLabel(_ player: OGSUser) -> String {
-        player.usernameAndRank(hidesRank: preferences[.hidesRank] ?? false)
+        player.usernameAndRank(hidesRank: hidesRank)
     }
 
     private var matchupLabel: String? {

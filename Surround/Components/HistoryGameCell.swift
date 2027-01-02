@@ -34,7 +34,7 @@ struct HistoryGameCell: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundTheme) private var theme
-    @ObservedObject var settings = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     /// The board stays 120 pt; the text beside it grows with Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 140
 
@@ -274,7 +274,7 @@ struct HistoryGameCell: View {
                     openPlayerProfile(player)
                 } label: {
                     Label("View Profile", systemImage: "person.crop.circle")
-                    Text(verbatim: player.usernameAndRank)
+                    Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                 }
                 .accessibilityIdentifier(
                     SurroundUITestContract.AccessibilityID.profileGameMenuEntry(gameID, player.id)
@@ -300,7 +300,6 @@ struct HistoryGameCell: View {
             ?? (userStoneColor == .black ? game.blackPlayer : game.whitePlayer)?.username
     }
 
-    private var hidesRank: Bool { settings[.hidesRank] ?? false }
 
     @ViewBuilder
     private var opponentLine: some View {
@@ -465,7 +464,7 @@ struct HistoryGameCell: View {
                 HomePlayerName(player: opponent, surface: nil, extra: extra,
                                nameFont: .system(size: 13, weight: .medium), rankFont: .system(size: 13))
             } else {
-                let players = [game.blackPlayer, game.whitePlayer].compactMap { $0?.usernameAndRank }
+                let players = [game.blackPlayer, game.whitePlayer].compactMap { $0?.usernameAndRank(hidesRank: hidesRank) }
                 Text(verbatim: displayGameName ?? players.joined(separator: " · "))
             }
             Spacer(minLength: 0)
@@ -521,7 +520,7 @@ struct HistoryGameCell: View {
         .frame(minHeight: 32)
         .modifier(MacHomeCellSurface(showsSeparator: false))
         .accessibilityElement(children: .combine)
-        .help([displayGameName, opponent?.usernameAndRank, resultTitle, resultDetail,
+        .help([displayGameName, opponent?.usernameAndRank(hidesRank: hidesRank), resultTitle, resultDetail,
                ended?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
     }
     #endif

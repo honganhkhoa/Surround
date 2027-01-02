@@ -552,6 +552,7 @@ private struct PrivateMessageTranscriptIdentity: Hashable {
 }
 
 struct PrivateMessageLog: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @EnvironmentObject var ogs: OGSService
@@ -663,7 +664,7 @@ struct PrivateMessageLog: View {
                         "View \(peer.username)’s profile",
                         comment: "Accessibility label for a button that opens a player's profile"
                     ))
-                    .accessibilityValue(Text(verbatim: peer.usernameAndRank))
+                    .accessibilityValue(Text(verbatim: peer.usernameAndRank(hidesRank: hidesRank)))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileMessageToolbarEntry(peer.id))
                 }
             }

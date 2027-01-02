@@ -128,8 +128,10 @@ final class ChallengeBehaviorTests: XCTestCase {
         challenge.game.timeControl.pauseOnWeekends = true
         let host = ratedUser(id: 42, rank: 25)
         challenge.challenger = host
-        let summary = challenge.actionSummary()
-        XCTAssertTrue(summary.hasPrefix(host.usernameAndRank))
+        let summary = challenge.actionSummary(hidesRank: false)
+        XCTAssertTrue(summary.hasPrefix(host.usernameAndRank(hidesRank: false)))
+        XCTAssertEqual(challenge.actionSummary(hidesRank: true),
+                       summary.replacingOccurrences(of: host.usernameAndRank(hidesRank: false), with: host.username))
         for term in [
             "Saturday group", "19×13", String(localized: "Unranked"), challenge.game.rules.fullName,
             challenge.game.timeControl.systemName, challenge.game.timeControl.shortDescription,
@@ -140,8 +142,8 @@ final class ChallengeBehaviorTests: XCTestCase {
         }
 
         challenge.game.handicap = -1
-        XCTAssertTrue(challenge.actionSummary().contains(challenge.handicapTerm.text))
-        XCTAssertFalse(challenge.actionSummary().contains(String(localized: "Komi: ")))
+        XCTAssertTrue(challenge.actionSummary(hidesRank: false).contains(challenge.handicapTerm.text))
+        XCTAssertFalse(challenge.actionSummary(hidesRank: false).contains(String(localized: "Komi: ")))
 
         challenge.challenger = ratedUser(id: 43, rank: 25)
         challenge.game.rengo = false
@@ -150,7 +152,7 @@ final class ChallengeBehaviorTests: XCTestCase {
         challenge.game.komi = nil
         challenge.game.disableAnalysis = false
         challenge.game.timeControl = TimeControlSystem.Absolute(totalTime: 300).timeControlObject
-        let updated = challenge.actionSummary()
+        let updated = challenge.actionSummary(hidesRank: false)
         XCTAssertTrue(updated.contains("player-43"))
         XCTAssertTrue(updated.contains(String(localized: "Ranked")))
         for term in [
@@ -174,11 +176,11 @@ final class ChallengeBehaviorTests: XCTestCase {
             setup.game.komi = value
             let term = try XCTUnwrap(setup.komiTerm)
             XCTAssertEqual(term.value, value.formatted(.number.precision(.fractionLength(1))))
-            XCTAssertTrue(setup.actionSummary().contains(term.text))
+            XCTAssertTrue(setup.actionSummary(hidesRank: false).contains(term.text))
         }
         setup.game.komi = nil
         XCTAssertNil(setup.komiTerm)
-        XCTAssertFalse(setup.actionSummary().contains(String(localized: "Komi: ")))
+        XCTAssertFalse(setup.actionSummary(hidesRank: false).contains(String(localized: "Komi: ")))
     }
 
     func testInvitationActionsIdentifyTheOtherPlayerAndTheLocalColor() {
@@ -196,9 +198,9 @@ final class ChallengeBehaviorTests: XCTestCase {
         for color: StoneColor? in [.black, .white, nil] {
             invitation.challengerColor = color
             for viewer in [host, guest] {
-                let label = invitation.actionSummary(for: viewer.id)
+                let label = invitation.actionSummary(for: viewer.id, hidesRank: false)
                 let sent = viewer.id == host.id
-                XCTAssertTrue(label.hasPrefix((sent ? guest : host).usernameAndRank))
+                XCTAssertTrue(label.hasPrefix((sent ? guest : host).usernameAndRank(hidesRank: false)))
                 XCTAssertFalse(label.contains(viewer.username))
                 XCTAssertTrue(label.contains("Practice"))
                 XCTAssertTrue(label.contains(String(localized: "Private")))

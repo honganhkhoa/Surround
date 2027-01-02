@@ -167,9 +167,9 @@ struct HomeGameFacts {
     }
 
     /// The whole row in one VoiceOver label, as the canvas's row button reads.
-    var accessibilityLabel: String {
+    func accessibilityLabel(hidesRank: Bool) -> String {
         var parts = [String]()
-        if let opponent { parts.append([opponent.usernameAndRank, turnText].filter { !$0.isEmpty }.joined(separator: ", ")) }
+        if let opponent { parts.append([opponent.usernameAndRank(hidesRank: hidesRank), turnText].filter { !$0.isEmpty }.joined(separator: ", ")) }
         if let note { parts.append(note.text) }
         let topName = opponent?.username ?? (topColor == .black ? String(localized: "Black") : String(localized: "White"))
         parts.append("\(topName): \(chipTime(topColor))")
@@ -329,7 +329,7 @@ struct HomePlayerName: View {
     var nameFont: Font = .callout.weight(.semibold)
     var rankFont: Font = .subheadline
     var accessibilityIdentifier = ""
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.surroundTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
 
@@ -347,7 +347,7 @@ struct HomePlayerName: View {
             } else {
                 name.accessibilityIdentifier(accessibilityIdentifier)
             }
-            if !(preferences[.hidesRank] ?? false) {
+            if !hidesRank {
                 Text(verbatim: player.formattedRank)
                     .font(rankFont)
                     .modifier(HomeSecondaryText(surface: surface))
@@ -385,6 +385,7 @@ struct HomeSecondaryText: ViewModifier {
 /// The Compact row: a 120 pt board (never smaller: it is about the smallest
 /// a board stays legible), the opponent, one line, and the two clocks.
 struct HomeGameRow: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     var opensGame: () -> Void
     var navigationAccessibilityIdentifier = ""
@@ -437,7 +438,7 @@ struct HomeGameRow: View {
     private func board(_ facts: HomeGameFacts) -> some View {
         HomeBoardButton(game: game, opensGame: opensGame,
                         accessibilityIdentifier: navigationAccessibilityIdentifier,
-                        accessibilityLabel: facts.accessibilityLabel)
+                        accessibilityLabel: facts.accessibilityLabel(hidesRank: hidesRank))
             .frame(width: Self.boardSize, height: Self.boardSize)
     }
 
@@ -513,6 +514,7 @@ private struct HomeGameNoteLine: View {
 /// never smaller than `HomeLayout.largeBoardSize`, where a 19×19 stone
 /// reaches the 14 pt detail threshold, so a theme's textures and art show.
 struct HomeGameTile: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     var opensGame: () -> Void
     var navigationAccessibilityIdentifier = ""
@@ -542,7 +544,7 @@ struct HomeGameTile: View {
                                      ? "" : "\(navigationAccessibilityIdentifier).playerInfo")
             HomeBoardButton(game: game, opensGame: opensGame,
                             accessibilityIdentifier: navigationAccessibilityIdentifier,
-                            accessibilityLabel: facts.accessibilityLabel)
+                            accessibilityLabel: facts.accessibilityLabel(hidesRank: hidesRank))
                 .aspectRatio(1, contentMode: .fit)
             HomeClockChip(game: game, facts: facts, color: facts.bottomColor, size: .tile) {
                 if facts.userColor != nil {
@@ -608,6 +610,7 @@ struct MacHomeActionText: ViewModifier {
 }
 
 struct MacHomeGameCard: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     enum Style { case live, tile, row }
 
     @ObservedObject var game: Game
@@ -665,7 +668,7 @@ struct MacHomeGameCard: View {
     }
 
     private var board: some View {
-        var label = [facts.accessibilityLabel, metadata].joined(separator: ". ")
+        var label = [facts.accessibilityLabel(hidesRank: hidesRank), metadata].joined(separator: ". ")
         if liveLowTime { label += ". " + String(localized: "Low on time") }
         return HomeBoardButton(game: game, opensGame: opensGame,
                                accessibilityIdentifier: identifier, accessibilityLabel: label)

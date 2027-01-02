@@ -9,7 +9,7 @@ import SwiftUI
 
 struct PlayerInfoLine: View {
     @ObservedObject var game: Game
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     var color: StoneColor
     var displayMode: GameCell.CellDisplayMode
     var conditionalMovesContext: ConditionalMovesPresentationContext?
@@ -164,7 +164,7 @@ struct PlayerInfoLine: View {
 
     @ViewBuilder
     private func standardLabel(_ player: OGSUser) -> some View {
-        let label = Text(verbatim: player.usernameAndRank)
+        let label = Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
             .font(.subheadline)
             .bold()
             .lineLimit(1)
@@ -182,7 +182,7 @@ struct PlayerInfoLine: View {
 
 struct GameCell: View {
     @ObservedObject var game: Game
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     var displayMode: CellDisplayMode = .full
     var opensGame: (() -> Void)?
     var showsConditionalMoves = false
@@ -236,14 +236,14 @@ struct GameCell: View {
             with: userColor.opponentColor()
            ) {
             let versus = String(localized: "vs.")
-            return Text(verbatim: "\(versus) \(opponent.usernameAndRank)")
+            return Text(verbatim: "\(versus) \(opponent.usernameAndRank(hidesRank: hidesRank))")
         }
         if let blackPlayer = game.blackPlayer,
            let whitePlayer = game.whitePlayer {
             let versus = String(localized: "vs.")
             return Text(
-                verbatim: "\(blackPlayer.usernameAndRank) \(versus) "
-                    + whitePlayer.usernameAndRank
+                verbatim: "\(blackPlayer.usernameAndRank(hidesRank: hidesRank)) \(versus) "
+                    + whitePlayer.usernameAndRank(hidesRank: hidesRank)
             )
         }
         return Text("Game")
@@ -379,6 +379,7 @@ struct GameRowOpenActions: View {
 }
 
 struct GameRowMenu: ViewModifier {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @ObservedObject var game: Game
     let open: () -> Void
     @EnvironmentObject private var ogs: OGSService
@@ -416,7 +417,7 @@ struct GameRowMenu: ViewModifier {
                             openPlayerProfile(player)
                         } label: {
                             Label("View Profile", systemImage: "person.crop.circle")
-                            Text(verbatim: player.usernameAndRank)
+                            Text(verbatim: player.usernameAndRank(hidesRank: hidesRank))
                         }
                         .accessibilityIdentifier(
                             SurroundUITestContract.AccessibilityID.profileGameMenuEntry(

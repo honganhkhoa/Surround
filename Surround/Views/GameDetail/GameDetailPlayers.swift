@@ -1465,7 +1465,7 @@ struct GameDetailPlayerIdentity: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @State private var showsTeam = false
     #if DEBUG && MAIN_APP
     @State private var nameWidths = (shown: CGFloat(0), ideal: CGFloat(0))
@@ -1502,7 +1502,7 @@ struct GameDetailPlayerIdentity: View {
             if game.rengo {
                 Button { showsTeam = true } label: { identityContent.frame(minHeight: targetHeight).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: team.map(\.usernameAndRank).joined(separator: ", ")))
+                    .accessibilityLabel(Text(verbatim: team.map { $0.usernameAndRank(hidesRank: hidesRank) }.joined(separator: ", ")))
                     .accessibilityValue(Text("Next: \(player?.username ?? "—")"))
                     .accessibilityHint("Shows team turn order")
             } else {
@@ -1744,7 +1744,7 @@ struct GameDetailPlayerIdentity: View {
                 .buttonStyle(.plain)
                 .help(Text("View \(player.username)’s profile"))
                 .accessibilityLabel(Text("View \(player.username)’s profile"))
-                .accessibilityValue(Text(verbatim: player.usernameAndRank))
+                .accessibilityValue(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
                 .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.profileBannerAvatarEntry(player.id))
         } else {
             content()
@@ -1884,7 +1884,7 @@ struct GameDetailPlayerIdentity: View {
                 .frame(minWidth: isAvatar ? targetHeight : 0, minHeight: targetHeight)
                 .help(Text("View \(player.username)’s profile"))
                 .accessibilityLabel(Text("View \(player.username)’s profile"))
-                .accessibilityValue(Text(verbatim: player.usernameAndRank))
+                .accessibilityValue(Text(verbatim: player.usernameAndRank(hidesRank: hidesRank)))
                 .accessibilityIdentifier(isAvatar
                     ? SurroundUITestContract.AccessibilityID.profileBannerAvatarEntry(player.id)
                     : SurroundUITestContract.AccessibilityID.profileBannerNameEntry(player.id))
@@ -2011,7 +2011,6 @@ private struct GameDetailTeamDetails: View {
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
-    @Setting(.hidesRank) private var hidesRank: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -2042,7 +2041,7 @@ private struct GameDetailTeamRows: View {
     let color: StoneColor
     var onSelect: ((OGSUser) -> Void)?
     @Environment(\.colorScheme) private var colorScheme
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     private var team: [OGSUser] { game.orderedRengoTeam[color] ?? game.gameData?.rengoTeams?[color] ?? [] }
 
     static func title(game: Game, color: StoneColor) -> String {
@@ -2157,7 +2156,7 @@ private struct GameDetailInformationContent: View {
     var recoversConnection = true
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.colorScheme) private var colorScheme
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @State private var selectedTeam: StoneColor?
 
     var body: some View {
@@ -2372,7 +2371,7 @@ struct GameDetailVoiceCountdown: ViewModifier {
     @EnvironmentObject private var ogs: OGSService
     @EnvironmentObject private var navigation: NavigationService
     private var inFront: Bool { AppAnnouncer.windows.frontmostWindow == navigation.announcerWindow }
-    @Setting(.voiceCountdown) private var voiceCountdown: Bool
+    @AppStorage(.voiceCountdown) private var voiceCountdown: Bool
     @StateObject private var announcer = VoiceCountdownAnnouncer()
     // A screen pushed over the game, or another tab, keeps this view and its
     // clock subscription alive, so speech follows visibility, as the stone

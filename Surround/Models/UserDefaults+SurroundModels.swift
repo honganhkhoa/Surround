@@ -514,6 +514,14 @@ extension SettingKey {
     // Reminder: When adding a key, check if it needs to be reset on logout.
 }
 
+/// Observe this key in every window using the same suite and default
+/// as Setting. A view reading Setting directly only updates on its next draw.
+extension AppStorage where Value == Bool {
+    init(_ key: SettingKey<Bool>) {
+        self.init(wrappedValue: key.defaultValue, key.name, store: userDefaults)
+    }
+}
+
 @propertyWrapper
 struct OptionalSetting<Value> where Value: Codable {
     var settingKey: SettingKey<Value>

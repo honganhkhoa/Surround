@@ -83,7 +83,7 @@ struct MessagesRequestResult {
 }
 
 struct MessagesRequestRow: View {
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -91,7 +91,7 @@ struct MessagesRequestRow: View {
     var hooks: MessagesRequestHooks? = nil
 
     private var profileAccessibilityValue: Text {
-        if preferences[.hidesRank] == true {
+        if hidesRank {
             return invitation.created.map { Text($0, format: .relative(presentation: .named)) } ?? Text(verbatim: "")
         }
         let rank = Text(verbatim: invitation.fromUser.formattedRank)
@@ -115,11 +115,11 @@ struct MessagesRequestRow: View {
                             .foregroundStyle(invitation.fromUser.nameLabelColor)
                             .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         HStack(spacing: 3) {
-                            if preferences[.hidesRank] != true {
+                            if !hidesRank {
                                 Text(verbatim: invitation.fromUser.formattedRank)
                             }
                             if let created = invitation.created {
-                                if preferences[.hidesRank] != true { Text("·") }
+                                if !hidesRank { Text("·") }
                                 Text(created, format: .relative(presentation: .named))
                             }
                         }
@@ -551,7 +551,7 @@ struct MessagesPlayerSearchResults: View {
 }
 
 private struct MessagesSearchPlayerRow: View {
-    @ObservedObject private var preferences = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @EnvironmentObject private var ogs: OGSService
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -573,7 +573,7 @@ private struct MessagesSearchPlayerRow: View {
     }
 
     private var relationshipText: Text? {
-        if preferences[.hidesRank] == true {
+        if hidesRank {
             return switch relationship {
             case .friends?: Text("Friend")
             case .requestSent?: Text("Request sent")
@@ -590,7 +590,7 @@ private struct MessagesSearchPlayerRow: View {
     }
 
     private var profileAccessibilityValue: Text {
-        if preferences[.hidesRank] == true { return relationshipText ?? Text(verbatim: "") }
+        if hidesRank { return relationshipText ?? Text(verbatim: "") }
         let rank = Text(verbatim: user.formattedRank)
         guard let relationshipText else { return rank }
         return Text("\(rank) \(relationshipText)")
@@ -625,7 +625,7 @@ private struct MessagesSearchPlayerRow: View {
                             .foregroundStyle(user.nameLabelColor)
                             .lineLimit(1)
                         HStack(spacing: 3) {
-                            if preferences[.hidesRank] != true { Text(verbatim: user.formattedRank) }
+                            if !hidesRank { Text(verbatim: user.formattedRank) }
                             if let relationshipText { relationshipText }
                         }
                         .font(.caption)

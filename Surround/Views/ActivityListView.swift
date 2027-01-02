@@ -240,7 +240,7 @@ struct ActivityListSource {
         switch snapshot.model.list.first(where: { $0.id == itemID }) {
         case .challenge(let item):
             content = ogs.challengesReceived.first { $0.id == item.id }
-                .map { ActivityRowContents.challenge($0, isLive: item.isLive) }
+                .map { ActivityRowContents.challenge($0, isLive: item.isLive, hidesRank: true) }
         case .waiting(let waiting):
             content = waitingTarget(ActivityWaitingRef.parse(waiting.id), in: snapshot.openChallenges)
                 .map { self.content(of: $0, waiting: waiting, now: snapshot.input.now) }
@@ -255,6 +255,7 @@ struct ActivityListSource {
 // MARK: - The list
 
 private struct ActivityListContent: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     let session: UUID
     let placement: ActivityListView.Placement
     let focus: ActivityRequest.Focus
@@ -649,7 +650,7 @@ private struct ActivityListContent: View {
     /// includes an automatic handicap.
     private func challengeRow(_ challenge: OGSDirectChallenge, model: ActivityModel.Challenge,
                               itemID: String, after: String?, isGameOverCard: Bool = false) -> some View {
-        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive)
+        let content = ActivityRowContents.challenge(challenge, isLive: model.isLive, hidesRank: hidesRank)
         let results = results
         let session = session
         let isUnusual = isGameOverCard ? challenge.isUnusualOnGameOverCard : model.isUnusual

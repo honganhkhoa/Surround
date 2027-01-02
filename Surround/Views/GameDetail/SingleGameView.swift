@@ -130,8 +130,8 @@ struct SingleGameView: View {
     var selectedChatChannel: Binding<OGSChatSendChannel> = .constant(.main)
     @AppStorage(SettingKey<Bool>.showsBoardCoordinates.name, store: userDefaults)
     private var showsBoardCoordinates = SettingKey<Bool>.showsBoardCoordinates.defaultValue
-    @Setting(.soundOnStonePlacement) var soundOnStonePlacement: Bool
-    @Setting(.hidesRank) private var hidesRank: Bool
+    @AppStorage(.soundOnStonePlacement) var soundOnStonePlacement: Bool
+    @AppStorage(.hidesRank) private var hidesRank: Bool
 
     @State private var selectedChatItem: ChatLogSelection?
     @State private var hoveredChatItem: ChatLogSelection?

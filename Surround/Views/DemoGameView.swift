@@ -659,6 +659,8 @@ private extension UIWindow {
 #endif
 
 struct DemoGameView: View {
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
     /// This opening of the demo: its game, its tab and what it wears. It
     /// belongs to the window, so all three outlive this view.
     @ObservedObject var presentation: DemoGamePresentation
@@ -669,7 +671,6 @@ struct DemoGameView: View {
     let close: () -> Void
     @AppStorage(SettingKey<String>.gameTheme.name, store: userDefaults)
     private var themeID = SurroundTheme.standard.rawValue
-    @ObservedObject private var preferences = userDefaults
     @StateObject private var stoneSoundPlayer = StonePlacementSoundPlayer()
     @EnvironmentObject private var navigation: NavigationService
     #if !targetEnvironment(macCatalyst)
@@ -699,9 +700,8 @@ struct DemoGameView: View {
     private var isTrying: Bool { choice.isTrying(saved: saved, entitlements: store.themeEntitlements) }
     private var isShowingUnchosen: Bool { choice.isShowingUnchosen(saved: saved, entitlements: store.themeEntitlements) }
 
-    private var showsCoordinates: Bool { Setting(.showsBoardCoordinates).wrappedValue }
-    private var autoSubmits: Bool { Setting(.autoSubmitForLiveGames).wrappedValue && !session.hasTypedStone }
-    private var playsStoneSounds: Bool { Setting(.soundOnStonePlacement).wrappedValue && isVisible }
+    private var autoSubmits: Bool { autoSubmitLive && !session.hasTypedStone }
+    private var playsStoneSounds: Bool { stoneSounds && isVisible }
 
     private func choose(_ theme: SurroundTheme) {
         let result = DemoThemeChoice.choosing(theme, saved: saved, entitlements: store.themeEntitlements)
@@ -752,7 +752,7 @@ struct DemoGameView: View {
             DemoGameContent(
                 session: session, game: session.game, worn: worn, saved: saved, isTrying: isTrying,
                 isShowingUnchosen: isShowingUnchosen,
-                store: store, presentation: presentation, showsCoordinates: showsCoordinates, autoSubmits: autoSubmits,
+                store: store, presentation: presentation, autoSubmits: autoSubmits,
                 choose: choose,
                 cycleLook: cycleLook,
                 unlock: unlock, becomeSupporter: becomeSupporter
@@ -879,6 +879,11 @@ struct DemoGameView: View {
 
 /// The demo's content, observing the game it draws.
 private struct DemoGameContent: View {
+    @AppStorage(.showsBoardCoordinates) private var showsCoordinates: Bool
+    @AppStorage(.soundOnStonePlacement) private var stoneSounds: Bool
+    @AppStorage(.voiceCountdown) private var voiceCountdown: Bool
+    @AppStorage(.autoSubmitForLiveGames) private var autoSubmitLive: Bool
+    @AppStorage(.hapticsFeedback) private var haptics: Bool
     @ObservedObject var session: DemoGameSession
     @ObservedObject var game: Game
     let worn: SurroundTheme
@@ -887,13 +892,11 @@ private struct DemoGameContent: View {
     let isShowingUnchosen: Bool
     @ObservedObject var store: SurroundService
     @ObservedObject var presentation: DemoGamePresentation
-    let showsCoordinates: Bool
     let autoSubmits: Bool
     let choose: (SurroundTheme) -> Void
     let cycleLook: () -> Void
     let unlock: () -> Void
     let becomeSupporter: () -> Void
-    @ObservedObject private var preferences = userDefaults
     /// The Duo draws the toolbar as a rail beside the content.
     @Environment(\.isVerticalToolbar) private var isVerticalToolbar
 
@@ -1088,13 +1091,13 @@ private struct DemoGameContent: View {
 
     private var gameplayToggles: [(String, Text, Binding<Bool>)] {
         var toggles = [
-            ("coordinates", Text("Board coordinates"), Setting(.showsBoardCoordinates).binding),
-            ("sounds", Text("Stone sounds"), Setting(.soundOnStonePlacement).binding),
-            ("voice", Text("Voice countdown"), Setting(.voiceCountdown).binding),
-            ("autoSubmit", Text("Auto-submit moves", comment: "Gameplay setting on its card in the demo game: moves are played without a Submit step in live games"), Setting(.autoSubmitForLiveGames).binding),
+            ("coordinates", Text("Board coordinates"), $showsCoordinates),
+            ("sounds", Text("Stone sounds"), $stoneSounds),
+            ("voice", Text("Voice countdown"), $voiceCountdown),
+            ("autoSubmit", Text("Auto-submit moves", comment: "Gameplay setting on its card in the demo game: moves are played without a Submit step in live games"), $autoSubmitLive),
         ]
         #if !targetEnvironment(macCatalyst)
-        toggles.insert(("haptics", Text("Haptics"), Setting(.hapticsFeedback).binding), at: 1)
+        toggles.insert(("haptics", Text("Haptics"), $haptics), at: 1)
         #endif
         return toggles
     }

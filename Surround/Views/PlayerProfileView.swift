@@ -397,7 +397,7 @@ struct AccountProfileView: View {
 }
 
 private struct PlayerProfileIdentity: View {
-    @ObservedObject private var settings = userDefaults
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -484,7 +484,7 @@ private struct PlayerProfileIdentity: View {
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(nameColor)
                     .fixedSize(horizontal: false, vertical: true)
-                if !(settings[.hidesRank] ?? false) {
+                if !hidesRank {
                     Text(verbatim: user.formattedRank)
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 7).padding(.vertical, 3)
@@ -504,7 +504,7 @@ private struct PlayerProfileIdentity: View {
                 VStack(alignment: .leading, spacing: 4) { membership }
             }
             #else
-            Text(verbatim: user.usernameAndRank)
+            Text(verbatim: user.usernameAndRank(hidesRank: hidesRank))
                 .font(.title2.bold())
                 .foregroundStyle(nameColor)
                 .fixedSize(horizontal: false, vertical: true)

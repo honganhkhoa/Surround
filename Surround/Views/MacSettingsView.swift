@@ -2,14 +2,6 @@
 import SwiftUI
 import UserNotifications
 
-/// Observe the keys individually. A plain Setting binding reads a new value
-/// when asked, but does not invalidate an already visible Mac switch.
-private extension AppStorage where Value == Bool {
-    init(_ key: SettingKey<Bool>) {
-        self.init(wrappedValue: key.defaultValue, key.name, store: userDefaults)
-    }
-}
-
 enum MacSettingsDestination {
     case demo(DemoGamePresentation, themeTrial: Bool)
     case game(Int, board: Game?, account: Int)
@@ -490,7 +482,7 @@ struct MacSettingsView: View {
                         Button("View your profile") { sheet = .profile }
                             .accessibilityIdentifier(ID.profileSettingsEntry)
                     } label: {
-                        Text(verbatim: user.usernameAndRank)
+                        Text(verbatim: user.usernameAndRank(hidesRank: hidesRank))
                     }
                     Divider()
                     Button("Log out", role: .destructive) { ogs.logout() }

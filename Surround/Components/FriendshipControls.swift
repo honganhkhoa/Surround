@@ -334,6 +334,7 @@ struct FriendshipControls: View {
 }
 
 struct FriendRequestCard: View {
+    @AppStorage(.hidesRank) private var hidesRank: Bool
     @Environment(\.openPlayerProfile) private var openPlayerProfile
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     let invitation: OGSFriendInvitation
@@ -351,7 +352,7 @@ struct FriendRequestCard: View {
             .frame(width: 40, height: 40)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: user.usernameAndRank).bold().foregroundStyle(user.nameLabelColor)
+                Text(verbatim: user.usernameAndRank(hidesRank: hidesRank)).bold().foregroundStyle(user.nameLabelColor)
                 if let created = invitation.created {
                     Text(created, format: .relative(presentation: .named))
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -369,7 +370,7 @@ struct FriendRequestCard: View {
                 Button { openPlayerProfile(user) } label: { identity }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text("View \(user.username)’s profile"))
-                    .accessibilityValue(Text(verbatim: user.usernameAndRank))
+                    .accessibilityValue(Text(verbatim: user.usernameAndRank(hidesRank: hidesRank)))
                     .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.friendRequestProfile(user.id))
             } else {
                 identity
