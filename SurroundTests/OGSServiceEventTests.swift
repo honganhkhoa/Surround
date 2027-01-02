@@ -7962,15 +7962,18 @@ final class OGSServiceEventTests: XCTestCase {
         let output = SpokenText()
         let announcer = AppAnnouncer(now: { 100 }, scenes: windows, output: output)
 
-        let open = first.openerForChallenge()
+        let open = first.openerForLiveMatch { _ in
+            XCTFail("The original window is ready")
+            return false
+        }
         var openings = 0
         let entry = OGSQuickMatchDraft(
             mode: .exact, boardSize: 9, speed: .rapid, system: .fischer
         ).makeAutomatchEntry(uuid: "found-search")
         XCTAssertTrue(service.findAutomatch(entry: entry) { gameID in
+            guard open(gameID) else { return XCTFail("Open the match exactly once") }
             openings += 1
             announcer.post(.init(.gameStarted(gameID), audience: .anyWindow, speech: "Game found"), from: windowA)
-            open(gameID)
         })
         for _ in 0..<2 {
             socket.deliver(name: "automatch/start", data: ["uuid": entry.uuid, "game_id": 901])

@@ -878,6 +878,61 @@ final class AppRouteTests: XCTestCase {
     }
 
     @MainActor
+    func testLiveMatchFollowsTheSearchThroughNewGameAndActivity() {
+        for showActivity in [false, true] {
+            let navigation = NavigationService()
+            navigation.home.showingNewGameView = true
+            let open = navigation.openerForLiveMatch { _ in
+                XCTFail("The search is still visible")
+                return false
+            }
+            navigation.home.showingNewGameView = false
+            if showActivity {
+                navigation.openActivity(source: .homeSearching, horizontalSizeClass: .regular)
+            } else {
+                navigation.home.showingNewGameView = true
+            }
+            XCTAssertTrue(open(42))
+            XCTAssertFalse(navigation.home.showingNewGameView)
+            XCTAssertNil(navigation.main.activity)
+            XCTAssertEqual(navigation.gameLoading(in: .home), 42)
+        }
+    }
+
+    @MainActor
+    func testLiveMatchProtectsANewDraftAndLaterGamePicks() {
+        for canOpenWindow in [false, true] {
+            let navigation = NavigationService()
+            var requests: [GameWindowID] = []
+            let open = navigation.openerForLiveMatch { requests.append($0); return canOpenWindow }
+            let sheet = StackRouter(), draft = ChallengeDraft()
+            navigation.home.showingNewGameView = true
+            navigation.hostAppeared(UUID(), of: sheet, inSelectedTab: true)
+            sheet.formDraft = draft
+            XCTAssertEqual(open(42), canOpenWindow)
+            XCTAssertEqual(requests, [.game(42)])
+            XCTAssertTrue(navigation.home.showingNewGameView)
+            XCTAssertTrue(sheet.formDraft === draft)
+            XCTAssertNil(navigation.gameLoading(in: .home))
+
+            sheet.formDraft = nil
+            navigation.home.showingNewGameView = false
+            let later = navigation.openerForLiveMatch { requests.append($0); return canOpenWindow }
+            navigation.showHomeGame(makeGame(41))
+            XCTAssertEqual(later(43), canOpenWindow)
+            XCTAssertEqual(requests, [.game(42), .game(43)])
+            XCTAssertEqual(navigation.homesGame?.ogsID, 41)
+            let stale = navigation.openerForLiveMatch { _ in
+                XCTFail("The searching window closed")
+                return true
+            }
+            navigation.windowClosed()
+            XCTAssertFalse(stale(44))
+            XCTAssertNil(navigation.gameLoading(in: .home))
+        }
+    }
+
+    @MainActor
     func testChallengeReplyCannotClearANewerSheetOrAReusedWindow() {
         let (navigation, window) = coveredWindow()
         navigation.home.showingNewGameView = true
@@ -2354,7 +2409,12 @@ final class AppRouteTests: XCTestCase {
             navigation.home.showingPreferredSettings = true
             ogs.user = OGSUser(username: "First", id: 101)
             XCTAssertTrue(navigation.home.showingNewGameView && navigation.home.showingPreferredSettings)
+            let lateMatch = navigation.openerForLiveMatch { _ in
+                XCTFail("A search belongs to the previous account")
+                return true
+            }
             ogs.user = accountID.map { OGSUser(username: "Second", id: $0) }
+            XCTAssertFalse(lateMatch(42))
             XCTAssertFalse(navigation.home.showingNewGameView)
             XCTAssertFalse(navigation.home.showingPreferredSettings)
         }

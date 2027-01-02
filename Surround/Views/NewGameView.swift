@@ -194,6 +194,7 @@ struct NewGameView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @State var newGameOption: NewGameOption = .quickMatch
@@ -562,15 +563,18 @@ struct NewGameView: View {
     }
 
     private func gameFound() -> (Int) -> Void {
-        let open = nav.openerForChallenge()
+        let open = nav.openerForLiveMatch { [openWindow] id in
+            guard AppWindowCoordinator.supportsGameWindows else { return false }
+            AppWindowCoordinator.shared.show(id, using: openWindow)
+            return true
+        }
         return { [weak nav, weak ogs, account] gameID in
-            guard ogs?.accountIdentity == account else { return }
+            guard ogs?.accountIdentity == account, open(gameID) else { return }
             nav?.announce(.init(
                 .gameStarted(gameID),
                 audience: .anyWindow,
                 speech: String(localized: "Game found")
             ))
-            open(gameID)
         }
     }
 

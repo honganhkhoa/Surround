@@ -95,6 +95,7 @@ struct ChallengeOpening: Equatable {
     let sequence: UInt64
     let newGame: UUID?
     let activity: UUID?
+    var isLiveMatch = false
 }
 /// What a visible Game Detail shows, for display sleep, started games and
 /// the low-time haptic.
@@ -642,7 +643,7 @@ class NavigationService: ObservableObject {
             .dropFirst()
             .sink { [weak self] change in
                 guard let self else { return }
-                self.discardChallengeOpenings()
+                self.endSearchSession()
                 self.conversationDrafts.discardDrafts(exceptAccount: change.to)
                 for stack in self.stacks { stack.forgetGameEdits() }
                 self.stack(for: .privateMessages).reset()
@@ -1050,7 +1051,7 @@ class NavigationService: ObservableObject {
     /// outlive it, and a sheet's did each time (seen on iPadOS 18.6, 26.5
     /// and 27.2).
     func windowClosed() {
-        discardChallengeOpenings()
+        endSearchSession()
         reportAccountPhase(nil)
         #if targetEnvironment(macCatalyst)
         if hasLocalMacPresentation { hasLocalMacPresentation = false }
@@ -1225,6 +1226,38 @@ class NavigationService: ObservableObject {
         earliestChallengeToOpen = challengeSequence + 1
     }
 
+    private var searchSession = UUID()
+
+    private func endSearchSession() {
+        searchSession = UUID()
+        discardChallengeOpenings()
+    }
+
+    /// A live search outlasts its sheet. The player can be watching the
+    /// search again in New Game or Activity. Bind the open to what is there
+    /// when the match arrives, then recheck it after any cover lowers.
+    /// A later game pick or a draft stays put. Where supported, the clock
+    /// can still come up in a window of its own.
+    @MainActor
+    func openerForLiveMatch(separately: @escaping (GameWindowID) -> Bool) -> (Int) -> Bool {
+        challengeSequence += 1
+        let sequence = challengeSequence
+        let session = searchSession
+        return { [weak self] id in
+            guard let self, self.searchSession == session,
+                  let route = AppRoute(rootView: .home, ogsGameID: id) else { return false }
+            let origin = ChallengeOpening(
+                sequence: sequence, newGame: self.home.newGamePresentation,
+                activity: self.main.activity?.id, isLiveMatch: true
+            )
+            guard self.canOpenChallenge(origin) else {
+                return self.navigationHold?.isCovered != true && separately(.game(id))
+            }
+            self.begin(.gameOpen(route, challenge: origin))
+            return true
+        }
+    }
+
     /// Capture the initiating window before sending Accept or Start. If the
     /// player has since opened another form or is working on a different
     /// game, the new board stays available on Home.
@@ -1247,8 +1280,11 @@ class NavigationService: ObservableObject {
               main.accountSheet == nil,
               MainActor.assumeIsolated({ demoGames.presentation == nil }) else { return false }
         #if targetEnvironment(macCatalyst)
-        guard macStore == nil else { return false }
+        guard macStore == nil, !origin.isLiveMatch || !hasLocalMacPresentation else { return false }
         #endif
+        if origin.isLiveMatch, presentedStacks.allObjects.contains(where: {
+            $0.isActive && (!$0.path.isEmpty || $0.hasChallengeDraft)
+        }) { return false }
         let stack = stack(for: .home)
         return !stack.hasChallengeDraft && !stack.hasStagedStone && !stack.hasStudy()
     }
