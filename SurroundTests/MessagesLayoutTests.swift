@@ -30,11 +30,26 @@ final class MessagesLayoutTests: XCTestCase {
             XCTAssertEqual(bar.challengeWidth, bar.showsChallengeTitle ? 116 : 34)
             XCTAssertEqual(bar.actionWidth, bar.challengeWidth + 8 + 34)
         }
-        let pushed = MacMessageToolbar(paneWidth: nil)
-        XCTAssertFalse(pushed.showsGameChip)
-        XCTAssertTrue(pushed.showsChallengeTitle)
-        XCTAssertTrue(pushed.showsAvatar)
-        XCTAssertEqual(pushed.actionWidth, 158)
+    }
+
+    func testPushedMacConversationReservesBackBeforeAddingTheChallengeTitle() {
+        XCTAssertFalse(MacMessageToolbar(paneWidth: nil).showsChallengeTitle, "First layout before measurement")
+        for activity in [false, true] {
+            let clearance: CGFloat = activity ? 100 : 148
+            for width in stride(from: CGFloat(300), through: 960, by: 1) {
+                let bar = MacMessageToolbar(paneWidth: nil, pushedWidth: width, inActivity: activity)
+                XCTAssertFalse(bar.showsGameChip)
+                XCTAssertLessThanOrEqual(bar.headingWidth + bar.actionWidth + clearance, width)
+                XCTAssertGreaterThanOrEqual(bar.headingWidth, 76)
+                XCTAssertEqual(bar.showsChallengeTitle, width >= clearance + 322)
+                XCTAssertEqual(bar.showsAvatar, width >= clearance + 240)
+                XCTAssertEqual(bar.actionWidth, bar.showsChallengeTitle ? 158 : 76)
+            }
+        }
+        let popover = MacMessageToolbar(paneWidth: nil, pushedWidth: 400, inActivity: true)
+        XCTAssertTrue(popover.showsAvatar)
+        XCTAssertEqual(popover.headingWidth, 224)
+        XCTAssertFalse(popover.showsChallengeTitle)
     }
 
     func testMacSidebarAndInboxLeaveSpaceForTheConversation() {

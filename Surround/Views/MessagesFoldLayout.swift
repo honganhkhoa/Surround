@@ -61,22 +61,21 @@ struct MacMessageToolbar: Equatable {
 
     var showsAvatar: Bool { headingWidth >= Self.minimumWithAvatar }
 
-    init(paneWidth: CGFloat?) {
+    init(paneWidth: CGFloat?, pushedWidth: CGFloat = 320, inActivity: Bool = false) {
+        let width = paneWidth ?? pushedWidth
         showsGameChip = (paneWidth ?? 0) >= 530
-        let clearance: CGFloat = showsGameChip ? 52 : 100
+        // A push needs Back. Activity has no separate game icon.
+        let back: CGFloat = paneWidth == nil ? 48 : 0
+        let gameIcon: CGFloat = showsGameChip || inActivity ? 0 : 48
+        let clearance: CGFloat = 52 + back + gameIcon
         let profileWidth = Self.actionSpacing + Self.actionSize
         let titleWidth: CGFloat = 116
         // Adding the title must not make an already visible avatar disappear.
         let minimum = Self.minimumWithAvatar + titleWidth + profileWidth + clearance
-        showsChallengeTitle = paneWidth.map { $0 >= minimum } ?? true
+        showsChallengeTitle = width >= minimum
         challengeWidth = showsChallengeTitle ? titleWidth : Self.actionSize
         actionWidth = challengeWidth + profileWidth
-        if let width = paneWidth {
-            headingWidth = min(344, max(120, width - actionWidth - clearance))
-        } else {
-            // A pushed conversation has no inbox beside it.
-            headingWidth = 254
-        }
+        headingWidth = min(paneWidth == nil ? 254 : 344, max(0, width - actionWidth - clearance))
     }
 }
 

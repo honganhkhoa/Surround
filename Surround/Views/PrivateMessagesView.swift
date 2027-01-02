@@ -708,7 +708,10 @@ struct MessagesConversationView: View {
     let peer: OGSUser
     var paneWidth: CGFloat?
     private var isPane: Bool { paneWidth != nil }
-    private var macBar: MacMessageToolbar { MacMessageToolbar(paneWidth: paneWidth) }
+    @State private var pushedWidth: CGFloat = 320
+    private var macBar: MacMessageToolbar {
+        MacMessageToolbar(paneWidth: paneWidth, pushedWidth: pushedWidth, inActivity: activityConnection != nil)
+    }
 
     var body: some View {
         // One read of the window's state for the control, in the pass that
@@ -717,6 +720,15 @@ struct MessagesConversationView: View {
         // pass inside that call gives the same answer.
         let control = gameControl()
         conversationContent(headingControl: control.item(at: .headingChip))
+        #if targetEnvironment(macCatalyst)
+        // The conversation can be inside Activity's popover. Its window
+        // size and the Messages split view both overstate the available room.
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width.rounded(.down)
+        } action: { width in
+            if !isPane, width > 0 { pushedWidth = width }
+        }
+        #endif
         .modifier(MessagesConversationNavigation(isPane: isPane, title: peer.username))
         .toolbar {
             #if targetEnvironment(macCatalyst)
