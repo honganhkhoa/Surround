@@ -1265,8 +1265,11 @@ struct HomeSheets: ViewModifier {
                     .takesNavigation(of: nav)
             }
             .sheet(isPresented: $nav.home.showingNewGameView) {
+                // Recreate the entire stack, including any pushed picker.
+                // The old account's searches end without individual events.
+                let account = ogs.accountIdentity
                 AppNavigationStack {
-                    NewGameView(newGameOption: initialNewGameOption)
+                    NewGameView(account: account, newGameOption: initialNewGameOption)
                         .navigationTitle("New game")
                         .navigationBarTitleDisplayMode(.inline)
                         #if DEBUG && MAIN_APP
@@ -1293,6 +1296,7 @@ struct HomeSheets: ViewModifier {
                         .environmentObject(ogs)
                         .environmentObject(nav)
                 }
+                .id(account)
                 .takesNavigation(of: nav)
                 #if targetEnvironment(macCatalyst)
                 // Reserve room for three translated clock columns

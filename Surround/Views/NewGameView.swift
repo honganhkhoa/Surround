@@ -184,6 +184,7 @@ struct OpenChallengesForm<Header: View>: View {
 }
 
 struct NewGameView: View {
+    let account: OGSService.AccountIdentity
     @EnvironmentObject private var stackRouter: StackRouter
     @StateObject private var customGameDraft = ChallengeDraft()
     // A mode change can recreate CustomGameForm. Keep the send with
@@ -495,11 +496,6 @@ struct NewGameView: View {
         .onChange(of: quickMatchDraft) { _, draft in
             persistQuickMatchDraftIfNecessary(draft)
         }
-        .onChange(of: ogs.user?.id) { _, _ in
-            // An identity change clears the service's searches without
-            // individual lifecycle events for the previous account.
-            quickMatchSubmission = QuickMatchSubmissionState()
-        }
         .onReceive(ogs.automatchLifecycleEvents) { event in
             handleAutomatchLifecycleEvent(event)
         }
@@ -546,7 +542,7 @@ struct NewGameView: View {
     private func persistQuickMatchDraftIfNecessary(
         _ draft: OGSQuickMatchDraft
     ) {
-        guard hasLoadedQuickMatchDraft,
+        guard account == ogs.accountIdentity, hasLoadedQuickMatchDraft,
               allowsLocalPersistence,
               lastPersistedQuickMatchDraft != draft else {
             return
@@ -567,7 +563,8 @@ struct NewGameView: View {
 
     private func gameFound() -> (Int) -> Void {
         let open = nav.openerForChallenge(closesNewGame: true)
-        return { [weak nav] gameID in
+        return { [weak nav, weak ogs, account] gameID in
+            guard ogs?.accountIdentity == account else { return }
             nav?.announce(.init(
                 .gameStarted(gameID),
                 audience: .anyWindow,
@@ -581,7 +578,7 @@ struct NewGameView: View {
         entries: [OGSAutomatchEntry],
         retryingFailedEntries: Bool = false
     ) {
-        guard !entries.isEmpty else { return }
+        guard account == ogs.accountIdentity, !entries.isEmpty else { return }
         if entries.contains(where: { !$0.isCorrespondence }),
            ogs.isReconcilingAutomatches || activeLiveEntry != nil {
             return
@@ -689,7 +686,7 @@ struct NewGameView: View {
     }
 
     private func cancelQuickMatch(_ entry: OGSAutomatchEntry) {
-        guard cancellingEntryID == nil else { return }
+        guard account == ogs.accountIdentity, cancellingEntryID == nil else { return }
         if allowsRemoteActivity && !ogs.cancelAutomatch(entry: entry) {
             quickMatchRequestFailure = QuickMatchRequestFailure(
                 operation: .cancel,
@@ -706,7 +703,7 @@ struct NewGameView: View {
 
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(8))
-            guard cancellingEntryID == entry.uuid else { return }
+            guard !Task.isCancelled, account == ogs.accountIdentity, cancellingEntryID == entry.uuid else { return }
             cancellingEntryID = nil
             quickMatchRequestFailure = QuickMatchRequestFailure(
                 operation: .cancelTimedOut,
@@ -745,6 +742,7 @@ struct NewGameView: View {
     private func handleAutomatchLifecycleEvent(
         _ event: OGSAutomatchLifecycleEvent
     ) {
+        guard account == ogs.accountIdentity else { return }
         quickMatchSubmission.handle(event.kind)
         switch event.kind {
         case .entry:
@@ -784,7 +782,7 @@ struct NewGameView: View {
             // A list replay can retire several batch members together. Show
             // one total instead of overwriting a singular notice for each UUID.
             DispatchQueue.main.async {
-                guard reconciliationNoticeGeneration == generation else { return }
+                guard account == ogs.accountIdentity, reconciliationNoticeGeneration == generation else { return }
                 let count = unconfirmedSearchIDs.count
                 let notice = count == 1
                     ? String(localized: "OGS did not confirm this search. Your settings are unchanged, so you can search again.")
@@ -806,37 +804,36 @@ private func newGamePreview(
 ) -> some View {
     let openChallenge = OGSChallengeSampleData.sampleOpenChallenge
     let rengoChallenge = OGSChallengeSampleData.sampleRengoChallenge
+    let ogs = OGSService.previewInstance(
+        user: OGSUser(
+            username: "HongAnhKhoa",
+            id: 314459,
+            ranking: 27
+        ),
+        eligibleOpenChallenges: [
+            openChallenge,
+            rengoChallenge,
+        ],
+        openChallengesSent: [
+            openChallenge,
+        ],
+        cachedUsers: [
+            OGSUser(
+                username: "hakhoa4",
+                id: 1769
+            ),
+            OGSUser(
+                username: "honganhkhoa",
+                id: 1526
+            ),
+        ]
+    )
     return AppNavigationStack {
-        NewGameView(newGameOption: option)
+        NewGameView(account: ogs.accountIdentity, newGameOption: option)
             .navigationTitle("New game")
             .navigationBarTitleDisplayMode(.inline)
     }
-    .environmentObject(
-        OGSService.previewInstance(
-            user: OGSUser(
-                username: "HongAnhKhoa",
-                id: 314459,
-                ranking: 27
-            ),
-            eligibleOpenChallenges: [
-                openChallenge,
-                rengoChallenge,
-            ],
-            openChallengesSent: [
-                openChallenge,
-            ],
-            cachedUsers: [
-                OGSUser(
-                    username: "hakhoa4",
-                    id: 1769
-                ),
-                OGSUser(
-                    username: "honganhkhoa",
-                    id: 1526
-                ),
-            ]
-        )
-    )
+    .environmentObject(ogs)
     .environmentObject(NavigationService())
     .environment(\.surroundAllowsRemoteActivity, false)
     .environment(\.surroundAllowsLocalPersistence, false)

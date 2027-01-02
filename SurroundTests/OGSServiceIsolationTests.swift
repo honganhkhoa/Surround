@@ -446,6 +446,29 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertEqual(observer.successes, 0)
     }
 
+    func testQuickMatchDraftAndActionsBelongToOneSignIn() throws {
+        let (service, _) = try signedInForSettings()
+        let original = service.accountIdentity
+        let draft = OGSQuickMatchDraft(mode: .exact, boardSize: 9, speed: .rapid, system: .fischer)
+        service.preferences[.lastQuickMatchDraft] = draft
+        service.preferences[.lastAutomatchEntry] = draft.makeAutomatchEntry(uuid: "old-search")
+
+        service.ogsUIConfig = try makeUIConfig(jwt: "refreshed", userID: 72)
+        XCTAssertEqual(service.accountIdentity, original)
+        XCTAssertEqual(service.preferences[.lastQuickMatchDraft], draft)
+        XCTAssertEqual(service.preferences[.lastAutomatchEntry]?.uuid, "old-search")
+
+        try signInForPrivateMessageTest(service, userID: 73)
+        XCTAssertNotEqual(service.accountIdentity, original)
+        XCTAssertNil(service.preferences[.lastQuickMatchDraft])
+        XCTAssertNil(service.preferences[.lastAutomatchEntry])
+        XCTAssertEqual(service.preferences.loadQuickMatchDraft(), .ogsDefault)
+
+        try signInForPrivateMessageTest(service, userID: 72)
+        XCTAssertEqual(service.accountIdentity.userID, original.userID)
+        XCTAssertNotEqual(service.accountIdentity, original)
+    }
+
     func testPreferredSettingsResetOnAccountSwitchButSurviveConfigRefresh() throws {
         let (service, socket) = try signedInForSettings()
         let observer = SettingObserver()

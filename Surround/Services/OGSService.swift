@@ -1294,6 +1294,17 @@ class OGSService: ObservableObject {
         return authenticationGenerationStorage
     }
 
+    /// Match both the player and this sign-in. Logging out and back in
+    /// as the same player must invalidate work from the earlier session.
+    struct AccountIdentity: Hashable {
+        let userID: Int?
+        let generation: UInt
+    }
+
+    var accountIdentity: AccountIdentity {
+        AccountIdentity(userID: user?.id, generation: authenticationGeneration)
+    }
+
     /// Preview queues use the same identity fence as their detail requests.
     var finishedGamePreviewAuthenticationGeneration: UInt { authenticationGeneration }
 
@@ -2720,6 +2731,12 @@ class OGSService: ObservableObject {
                     preferences.reset(.lastSeenPrivateMessageByOGSUserId)
                 }
                 advanceAuthenticationGeneration()
+                if previousConfig != nil, newValue != nil {
+                    // Direct switches do not go through logout(). Clear
+                    // the old fallback too, or it will seed the new draft.
+                    preferences.reset(.lastAutomatchEntry)
+                    preferences.reset(.lastQuickMatchDraft)
+                }
                 // A fresh identity cannot reuse the previous player's widget,
                 // game snapshot, registration or in-flight overview.
                 endOverviewLoad()
