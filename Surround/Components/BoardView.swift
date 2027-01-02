@@ -151,10 +151,12 @@ private struct BoardPointerPreview: ViewModifier {
     @State private var legal = false
 
     func body(content: Content) -> some View {
-        if let board, WindowCommandHost.isSupported {
+        // Keep the grid in the same branch as play starts and stops.
+        // The board already disables hit testing when it cannot take a move.
+        if WindowCommandHost.isSupported {
             content
                 .overlay(alignment: .topLeading) {
-                    if let grid = target?.grid, legal, let candidate {
+                    if let board, let grid = target?.grid, legal, let candidate {
                         let diameter = max(0, grid.cell - 2 * appearance.stonePadding(at: grid.cell))
                         let detailed = usesDetailedStoneRendering(at: grid.cell)
                         Stone(color: board.nextToMove, shadowRadius: detailed ? 1 : 0)
@@ -167,7 +169,7 @@ private struct BoardPointerPreview: ViewModifier {
                     }
                 }
                 .onContinuousHover { phase in
-                    guard let target, case .play(let placementRule) = target.action,
+                    guard let board, let target, case .play(let placementRule) = target.action,
                           case .active(let location) = phase,
                           let point = target.grid.point(at: location) else {
                         clear()
