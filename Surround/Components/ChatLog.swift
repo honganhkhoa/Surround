@@ -113,9 +113,10 @@ private struct ChatLogRowView: View, Equatable {
     let row: ChatLogRow
     let game: Game
     let isOwnMessage: Bool
-    /// The sender's name reads this setting itself. It is here to draw the
-    /// name again when the setting changes.
     let hidesRank: Bool
+    /// The pointer callback captures the scene phase from its environment.
+    /// Refresh it on reactivation even if the line itself has not changed.
+    let isSceneActive: Bool
     let isMoveSelected: Bool
     let isLineSelected: Bool
     let selectMove: (Int) -> Void
@@ -130,6 +131,7 @@ private struct ChatLogRowView: View, Equatable {
         lhs.game === rhs.game
             && lhs.isOwnMessage == rhs.isOwnMessage
             && lhs.hidesRank == rhs.hidesRank
+            && lhs.isSceneActive == rhs.isSceneActive
             && lhs.isMoveSelected == rhs.isMoveSelected
             && lhs.isLineSelected == rhs.isLineSelected
             && (lhs.openInAnalysis == nil) == (rhs.openInAnalysis == nil)
@@ -570,6 +572,7 @@ struct ChatLog: View {
                 game: game,
                 isOwnMessage: ogs.user?.id == row.chatLine.user.id,
                 hidesRank: hidesRank,
+                isSceneActive: scenePhase == .active,
                 isMoveSelected: target != nil && target == row.moveDividerNumber.map(ChatLogSelection.Target.move),
                 isLineSelected: target == .chatLine(row.chatLine.id),
                 selectMove: { toggleSelection(moveSelection($0)) },

@@ -1091,7 +1091,12 @@ struct SingleGameView: View {
                     .layoutPriority(stacksCorner ? 1 : 0)
             }
             #if targetEnvironment(macCatalyst)
-            if !compact && !zenMode { Spacer(minLength: 0) }
+            if !compact && !zenMode {
+                // In Analysis the preview stands alone. Give its label the
+                // space left by the player name before expanding the gap.
+                Spacer(minLength: 0)
+                    .layoutPriority(showsAnalysisPanel && showsChatPreview && !stacksCorner ? -1 : 0)
+            }
             #endif
             if !plan.hidesActionIdentity {
                 GameDetailPlayerIdentity(game: game, color: topLeftPlayerColor.opponentColor(),

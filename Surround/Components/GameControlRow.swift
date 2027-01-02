@@ -218,6 +218,7 @@ private struct GameMainActionStyle: ButtonStyle {
 private struct GameShowingChipStyle: ButtonStyle {
     var height: CGFloat
     var alignment: Alignment
+    var fillsSlot: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -225,7 +226,7 @@ private struct GameShowingChipStyle: ButtonStyle {
             .contentShape(Capsule())
             .modifier(GameControlGlass(shape: Capsule()))
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .frame(maxWidth: fillsSlot ? .infinity : nil, maxHeight: .infinity, alignment: alignment)
     }
 }
 
@@ -465,7 +466,8 @@ struct GameControlRow: View {
         .buttonStyle(GameShowingChipStyle(
             height: metrics.faceHeight,
             alignment: row ? (alignsControlsToBottom ? .bottomTrailing : .trailing)
-                : (columnRow && alignsControlsToBottom ? .bottom : .center)
+                : (columnRow && alignsControlsToBottom ? .bottom : .center),
+            fillsSlot: !(usesMacLayout && previewOnly && row)
         ))
         .accessibilityLabel(showing.accessibilityLabel)
         .accessibilityIdentifier(showing == .estimate ? "game.estimate.clear" : "game.chat.preview.return")
