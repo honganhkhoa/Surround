@@ -660,28 +660,52 @@ class SurroundUITestCase: XCTestCase {
         // Use the validated rectangle, without resolving the log's origin again
         // after a keyboard or layout transition has changed its dimensions.
         let appFrame = app.frame
-        app
-            .coordinate(withNormalizedOffset: .zero)
-            .withOffset(
-                CGVector(
-                    dx: gutterX - appFrame.minX,
-                    dy: viewport.midY - appFrame.minY
-                )
-            )
+        let point = chatBackgroundPoint(
+            in: chatLog, viewport: viewport, appFrame: appFrame, gutterX: gutterX
+        )
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: point.x - appFrame.minX, dy: point.y - appFrame.minY))
             .tap()
         return true
     }
 
+    // On a full-width log, both gutters can be inside the system gesture
+    // area. On iPadOS 26.5 a tap 12 pt from the trailing edge timed out
+    // there. Prefer the blank space beside a visible message in that case.
+    private func chatBackgroundPoint(
+        in chatLog: XCUIElement, viewport: CGRect, appFrame: CGRect, gutterX: CGFloat
+    ) -> CGPoint {
+        let gutter = CGPoint(x: gutterX, y: viewport.midY)
+        guard !appFrame.insetBy(dx: chatScreenEdgeInset, dy: 0).contains(gutter) else {
+            return gutter
+        }
+
+        let prefix = SurroundUITestContract.AccessibilityID.gameChatLine("")
+        let messages = chatLog.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        for message in messages.allElementsBoundByIndex.reversed() {
+            let line = message.frame.intersection(viewport)
+            guard !line.isEmpty, line.height >= 44 else { continue }
+            // Leave at least 44 pt between the tap and either side of the gap.
+            let left = line.minX - viewport.minX
+            let right = viewport.maxX - line.maxX
+            guard max(left, right) >= 88 else { continue }
+            let x = left > right ? viewport.minX + left / 2 : viewport.maxX - right / 2
+            return CGPoint(x: x, y: line.midY)
+        }
+        return gutter
+    }
+
+    private var chatScreenEdgeInset: CGFloat { 24 }
+
     // The log's 10-point horizontal padding leaves a background gutter on both
     // sides. iPadOS 27 ignores taps in a strip along the screen's leading edge
     // that is wider than that gutter, so a log that starts at the edge (the
-    // compact layout) is tapped in its trailing gutter instead.
+    // compact layout) uses its trailing gutter as the fallback.
     private func chatLogGutterX(
         _ frame: CGRect,
         in app: XCUIApplication
     ) -> CGFloat {
-        let leadingScreenEdgeInset: CGFloat = 24
-        if frame.minX - app.frame.minX < leadingScreenEdgeInset {
+        if frame.minX - app.frame.minX < chatScreenEdgeInset {
             return frame.maxX - 4
         }
         return frame.minX + 4
