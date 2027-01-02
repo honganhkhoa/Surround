@@ -8,20 +8,35 @@
 import Combine
 import Foundation
 
-/// One New Game or Preferred Settings screen. Closing a window can
+/// Each subscription belongs to one challenge screen. Closing a window can
 /// bypass onDisappear, and a late disappearance must not release the
 /// subscription of another screen or a challenge still being sent.
-final class SeekGraphScreen {
+final class ChallengeScreenSubscription {
+    enum Feed { case seekGraph, availability }
+    let owner = UUID()
+    private let feed: Feed
+    private let lifetime = ViewLifetime()
     private weak var service: OGSService?
     private weak var stack: StackRouter?
     private var closing: AnyCancellable?
+
+    init(_ feed: Feed) {
+        self.feed = feed
+    }
 
     func appear(using service: OGSService, in stack: StackRouter) {
         guard self.service !== service || self.stack !== stack else { return }
         if self.service !== service {
             disappear()
             self.service = service
-            service.subscribeToSeekGraph()
+            switch feed {
+            case .seekGraph:
+                service.subscribeToSeekGraph()
+                lifetime.release = { [weak service] in service?.unsubscribeFromSeekGraphWhenDone() }
+            case .availability:
+                service.subscribeToAutomatchAvailability(for: owner)
+                lifetime.release = { [weak service, owner] in service?.unsubscribeFromAutomatchAvailability(for: owner) }
+            }
         }
         self.stack = stack
         closing = stack.windowCloses.sink { [weak self] in self?.disappear() }
@@ -30,17 +45,10 @@ final class SeekGraphScreen {
     func disappear() {
         closing = nil
         stack = nil
-        let previous = service
         service = nil
-        previous?.unsubscribeFromSeekGraphWhenDone()
-    }
-
-    deinit {
-        // SwiftUI may drop a sheet's state while rebuilding a scene.
-        // Publish the last removal outside the view update.
-        if let service {
-            DispatchQueue.main.async { [weak service] in service?.unsubscribeFromSeekGraphWhenDone() }
-        }
+        let release = lifetime.release
+        lifetime.release = nil
+        release?()
     }
 }
 

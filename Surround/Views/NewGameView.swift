@@ -190,7 +190,7 @@ struct NewGameView: View {
     // A mode change can recreate CustomGameForm. Keep the send with
     // the draft for the entire presentation, including a pending reply.
     @StateObject private var customGameRequest = ChallengeRequest()
-    @State private var seekGraph = SeekGraphScreen()
+    @State private var seekGraph = ChallengeScreenSubscription(.seekGraph)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surroundAllowsRemoteActivity) private var allowsRemoteActivity
     @Environment(\.surroundAllowsLocalPersistence) private var allowsLocalPersistence

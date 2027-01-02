@@ -456,7 +456,8 @@ struct QuickMatchForm<Header: View>: View {
     let activeCorrespondenceSearchCount: Int
     let isSubmitting: Bool
     @State private var advancedIsExpanded = false
-    @State private var availabilityOwner = UUID()
+    @EnvironmentObject private var stackRouter: StackRouter
+    @State private var availability = ChallengeScreenSubscription(.availability)
     let eligibleOpenChallenges: [OGSSeekgraphChallenge]
     let allowsRemoteActivity: Bool
     let activeLiveEntry: OGSAutomatchEntry?
@@ -519,7 +520,7 @@ struct QuickMatchForm<Header: View>: View {
     private var activitySnapshot: OGSQuickMatchActivitySnapshot {
         OGSQuickMatchActivitySnapshot(
             availableEntries: ogs.automatchAvailableEntryByID.values,
-            popularity: ogs.quickMatchPopularityStats(for: availabilityOwner),
+            popularity: ogs.quickMatchPopularityStats(for: availability.owner),
             currentUserID: ogs.user?.id,
             currentRank: ogs.user?.ranking,
             lowerRankDifference: displayedDraft.lowerRankDifference,
@@ -788,20 +789,17 @@ struct QuickMatchForm<Header: View>: View {
             }
         }
         .task(id: popularityRequestKey) {
-            guard allowsRemoteActivity else { return }
-            ogs.subscribeToAutomatchAvailability(for: availabilityOwner)
+            guard allowsRemoteActivity, !Task.isCancelled else { return }
+            availability.appear(using: ogs, in: stackRouter)
             guard let userRank = popularityRequestKey.userRank else { return }
             ogs.refreshQuickMatchPopularityStats(
-                for: availabilityOwner,
+                for: availability.owner,
                 userRank: userRank,
                 lowerRankDifference: popularityRequestKey.lowerRankDifference,
                 upperRankDifference: popularityRequestKey.upperRankDifference
             )
         }
-        .onDisappear {
-            guard allowsRemoteActivity else { return }
-            ogs.unsubscribeFromAutomatchAvailability(for: availabilityOwner)
-        }
+        .onDisappear { availability.disappear() }
     }
 
     private var findTitle: String {

@@ -6277,6 +6277,33 @@ final class OGSServiceEventTests: XCTestCase {
         )
     }
 
+    func testAvailabilityEndsOnWindowClosureOrLossOfViewState() {
+        let socket = FakeWebsocket()
+        let service = makeService(socket: socket)
+        let first = ChallengeScreenSubscription(.availability)
+        let a = StackRouter(), b = StackRouter()
+        first.appear(using: service, in: a)
+        do {
+            let second = ChallengeScreenSubscription(.availability)
+            second.appear(using: service, in: b)
+            second.appear(using: service, in: b)
+            a.windowClosed()
+            first.disappear()
+            XCTAssertFalse(socket.emissions.contains { $0.command == "automatch/available/unsubscribe" })
+            socket.dropSocket()
+            socket.openSocket(authenticate: true)
+            XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 2)
+            withExtendedLifetime(second) {}
+        }
+        drainMainQueue()
+        b.windowClosed()
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/unsubscribe" }.count, 1)
+        socket.dropSocket()
+        socket.openSocket(authenticate: true)
+        XCTAssertEqual(socket.emissions.filter { $0.command == "automatch/available/subscribe" }.count, 2)
+        withExtendedLifetime(service) {}
+    }
+
     func testAutomatchAvailabilitySubscriptionReconnectsAndCleansUp() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket)
@@ -7628,7 +7655,7 @@ final class OGSServiceEventTests: XCTestCase {
 
     func testClosingANewGameWindowReleasesOnlyItsOwnSeekGraphSubscription() {
         let (service, socket) = seekGraphHoldService()
-        let newGame = SeekGraphScreen(), preferred = SeekGraphScreen()
+        let newGame = ChallengeScreenSubscription(.seekGraph), preferred = ChallengeScreenSubscription(.seekGraph)
         let first = StackRouter(), second = StackRouter()
         newGame.appear(using: service, in: first)
         newGame.appear(using: service, in: first)
@@ -7654,9 +7681,9 @@ final class OGSServiceEventTests: XCTestCase {
     func testReplacingAChallengeSheetIgnoresTheOldWindowAndReleasesDroppedState() {
         let (service, socket) = seekGraphHoldService()
         let old = StackRouter(), replacement = StackRouter()
-        weak var released: SeekGraphScreen?
+        weak var released: ChallengeScreenSubscription?
         do {
-            let screen = SeekGraphScreen()
+            let screen = ChallengeScreenSubscription(.seekGraph)
             released = screen
             screen.appear(using: service, in: old)
             service.onSeekGraphEvent(data: [])
@@ -7676,7 +7703,7 @@ final class OGSServiceEventTests: XCTestCase {
 
     func testClosingAWindowDuringAChallengeSendCannotReleaseTheSendsHold() {
         let (service, socket) = seekGraphHoldService()
-        let screen = SeekGraphScreen(), stack = StackRouter()
+        let screen = ChallengeScreenSubscription(.seekGraph), stack = StackRouter()
         screen.appear(using: service, in: stack)
         let send = SeekGraphSendHold(service: service)
         service.onSeekGraphEvent(data: [])

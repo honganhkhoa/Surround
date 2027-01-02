@@ -25,7 +25,7 @@ struct PreferredSettingsView: View {
     @EnvironmentObject var ogs: OGSService
     @EnvironmentObject var nav: NavigationService
     @EnvironmentObject private var stackRouter: StackRouter
-    @State private var seekGraph = SeekGraphScreen()
+    @State private var seekGraph = ChallengeScreenSubscription(.seekGraph)
     @Environment(\.colorScheme) private var colorScheme
 
     private let preferredSettingsOverride: [OGSChallengeTemplate]?
