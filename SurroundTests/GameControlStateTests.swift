@@ -178,6 +178,38 @@ final class GameControlStateTests: XCTestCase {
     }
 
     @MainActor
+    func testOtherWindowsSeeAnalysisStepsChangeWithoutALiveMove() throws {
+        let (game, _, _) = try liveMoveFixture()
+        let live = game.currentPosition
+        let tree = game.moveTree
+        let controls = AnalysisNavigation(
+            moveTree: tree,
+            selectedPosition: .constant(live),
+            preferredNextPositionByPosition: .constant([:]),
+            currentPosition: live
+        )
+        XCTAssertNil(controls.destination(for: .next))
+        var treeChanges = 0, gameChanges = 0
+        let a = tree.objectWillChange.sink { treeChanges += 1 }
+        let b = game.objectWillChange.sink { gameChanges += 1 }
+        defer { a.cancel(); b.cancel() }
+        let next = try game.makeMove(move: .placeStone(5, 3), fromAnalyticsPosition: live)
+        XCTAssertTrue(game.currentPosition === live)
+        XCTAssertTrue(controls.destination(for: .next) === next)
+        XCTAssertTrue(next.previousPosition === live)
+        XCTAssertEqual(treeChanges, 1)
+        XCTAssertEqual(gameChanges, 0)
+        let second = try game.position(after: .placeStone(5, 4), from: next)
+        XCTAssertNotNil(tree.registerAnalysisLine([second], from: next))
+        XCTAssertEqual(treeChanges, 2)
+
+        XCTAssertNotNil(tree.removeBranch(startingAt: next))
+        XCTAssertNil(controls.destination(for: .next))
+        XCTAssertEqual(treeChanges, 3)
+        XCTAssertEqual(gameChanges, 0)
+    }
+
+    @MainActor
     func testAnalysisCoordinatesOnlyExtendTheSelectedLocalBranch() throws {
         let (game, service, socket) = try liveMoveFixture()
         let account = try XCTUnwrap(service.user?.id)

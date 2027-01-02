@@ -556,7 +556,10 @@ class MoveTree: ObservableObject {
         fromPosition: BoardPosition,
         mainBranch: Bool
     ) -> BoardPosition {
-        register(
+        // Live moves publish the current position on Game. A single
+        // analysis move changes only the tree shared by the open boards.
+        if !mainBranch, contains(fromPosition) { objectWillChange.send() }
+        return register(
             newPosition: newPosition,
             fromPosition: fromPosition,
             source: mainBranch ? .main : .analysis,

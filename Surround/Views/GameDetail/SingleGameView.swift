@@ -415,9 +415,12 @@ struct SingleGameView: View {
                     showsEstimate: estimateBoard != nil
                 )
                 .onChange(of: analyticsPendingMove) { _, move in
-                    guard let move,
-                          let next = try? game.makeMove(move: move, fromAnalyticsPosition: analyticsPosition)
-                    else { return }
+                    guard let move else { return }
+                    guard let next = try? game.makeMove(move: move, fromAnalyticsPosition: analyticsPosition) else {
+                        analyticsPendingMove = nil
+                        analyticsPendingPosition = nil
+                        return
+                    }
                     selectAnalysisMove(next)
                 }
             } else {
@@ -1502,7 +1505,7 @@ struct SingleGameView: View {
 
     private var presentedGameContent: some View {
         gameContent
-        .modifier(GameCommandFocus(target: commandTarget))
+        .modifier(GameCommandFocus(target: commandTarget, moveTree: game.moveTree))
         .sheet(item: $analysisEntry) { request in
             BoardCoordinateEntry(request: request.board) { coordinate in
                 guard analysisEntry?.id == request.id, analysisEntryApplies else { return }

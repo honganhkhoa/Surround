@@ -377,6 +377,8 @@ struct IPadTabCommandHost: ViewModifier {
 
 struct GameCommandFocus: ViewModifier {
     let target: GameCommandTarget?
+    // A branch can change the available steps without moving this board.
+    @ObservedObject var moveTree: MoveTree
     @Environment(\.hostedGameCommands) private var hosted
     #if !targetEnvironment(macCatalyst)
     @Environment(\.tabCommandTarget) private var scene
