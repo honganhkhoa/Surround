@@ -633,6 +633,77 @@ final class OGSServiceIsolationTests: XCTestCase {
     }
 
     @MainActor
+    func testOverlappingWidgetTimelinesShareOneLoadAndFinishExactlyOnce() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"), label: "timeline"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let account = try XCTUnwrap(OverviewAccount(service.preferences))
+        let timelines = WidgetTimelineRequests<Int>()
+        var received: [Int?] = []
+        var loads = 0
+        let changes = PassthroughSubject<Int, Never>()
+        for _ in 0..<2 {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                loads += 1
+                return changes.sink(receiveValue: deliver)
+            }
+        }
+        XCTAssertEqual(loads, 1)
+        changes.send(1)
+        changes.send(2)
+        XCTAssertEqual(received, [1, 1])
+        for id in 3...4 {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                deliver(id)
+                return nil
+            }
+        }
+        XCTAssertEqual(received, [1, 1, 3, 4])
+    }
+
+    @MainActor
+    func testReplacingAWidgetLoginDrainsEveryCallerAndIgnoresLateResults() throws {
+        let service = makeService(
+            environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),
+            httpClient: makeHTTPClient(responseUsername: "unused"), label: "timeline-login"
+        )
+        try signInForPrivateMessageTest(service, userID: 14)
+        let first = try XCTUnwrap(OverviewAccount(service.preferences))
+        let timelines = WidgetTimelineRequests<Int>()
+        var received: [Int?] = []
+        var replies: [(Int) -> Void] = []
+        var cancelled = 0
+        func request(_ account: OverviewAccount?) {
+            timelines.request(for: account, receive: { received.append($0) }) { _, deliver in
+                replies.append(deliver)
+                return AnyCancellable { cancelled += 1 }
+            }
+        }
+        request(first)
+        request(first)
+        service.logout()
+        try signInForPrivateMessageTest(service, userID: 14)
+        let second = try XCTUnwrap(OverviewAccount(service.preferences))
+        XCTAssertNotEqual(first, second)
+        request(second)
+        XCTAssertEqual(cancelled, 1)
+        XCTAssertEqual(received, [nil, nil])
+        XCTAssertEqual(replies.count, 2)
+        try XCTUnwrap(replies.first)(1)
+        try XCTUnwrap(replies.last)(2)
+        XCTAssertEqual(received, [nil, nil, 2])
+        request(second)
+        request(second)
+        service.logout()
+        request(OverviewAccount(service.preferences))
+        try XCTUnwrap(replies.last)(3)
+        XCTAssertEqual(received, [nil, nil, 2, nil, nil, nil])
+        XCTAssertEqual(cancelled, 3)
+    }
+
+    @MainActor
     func testWidgetChecksFinishOnceAfterSynchronousAndDelayedCompletionsDuringLogout() throws {
         let service = makeService(
             environment: OGSEnvironment(rootURL: URL(string: "https://ogs.test")!),

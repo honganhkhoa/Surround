@@ -6,10 +6,60 @@
 //
 
 import Foundation
+import Combine
 import UIKit
 import DictionaryCoding
 import Alamofire
 import UserNotifications
+
+/// WidgetKit can ask one provider for another timeline before the first
+/// finishes. Share the overview and its notification checks for one login.
+/// Nil completes every displaced caller without handing it another login's games.
+@MainActor
+final class WidgetTimelineRequests<Entry> {
+    private final class Request {
+        let account: OverviewAccount
+        var receivers: [(Entry?) -> Void]
+        var subscription: AnyCancellable?
+
+        init(account: OverviewAccount, receive: @escaping (Entry?) -> Void) {
+            self.account = account
+            receivers = [receive]
+        }
+
+        func finish(_ value: Entry?) {
+            subscription = nil
+            let waiting = receivers
+            receivers.removeAll()
+            for receive in waiting { receive(value) }
+        }
+    }
+
+    private var active: Request?
+    nonisolated init() {}
+
+    func request(for account: OverviewAccount?, receive: @escaping (Entry?) -> Void,
+                 start: (OverviewAccount, @escaping (Entry) -> Void) -> AnyCancellable?) {
+        if let active, active.account == account {
+            active.receivers.append(receive)
+            return
+        }
+        let previous = active
+        let next = account.map { Request(account: $0, receive: receive) }
+        active = next
+        previous?.finish(nil)
+        guard let next else { receive(nil); return }
+        // A receiver can ask again synchronously. A cache hit or a
+        // publisher that already has a result can finish synchronously too.
+        guard active === next else { return }
+        let subscription = start(next.account) { [weak self, weak next] value in
+            guard let self, let next, self.active === next else { return }
+            self.active = nil
+            next.finish(value)
+        }
+        if active === next { next.subscription = subscription }
+    }
+}
 
 /// The overview and every asynchronous game check belong to the login
 /// that started this timeline. A newer login can have the same player ID.

@@ -161,7 +161,8 @@ class Provider: TimelineProvider {
         )
     }
 
-    var overviewLoadingCancellable: AnyCancellable?
+    private let timelines = WidgetTimelineRequests<CorrespondenceGamesEntry>()
+
     func getTimeline(
         in context: Context,
         completion: @escaping (Timeline<CorrespondenceGamesEntry>) -> Void
@@ -180,17 +181,20 @@ class Provider: TimelineProvider {
         }
 #endif
 
-        guard let account = OverviewAccount(userDefaults) else {
-            completion(Timeline(entries: [notLoggedInEntry], policy: .after(Date().addingTimeInterval(15 * 60))))
-            return
+        DispatchQueue.main.async {
+            let account = OverviewAccount(userDefaults)
+            self.timelines.request(for: account, receive: { entry in
+                let current = OverviewAccount(userDefaults) == account
+                let safeEntry = current ? (entry ?? self.notLoggedInEntry) : self.notLoggedInEntry
+                let refresh = Date().addingTimeInterval(current ? 15 * 60 : 60)
+                completion(Timeline(entries: [safeEntry], policy: .after(refresh)))
+            }, start: self.refreshTimeline)
         }
+    }
 
-        func deliver(_ entry: CorrespondenceGamesEntry) {
-            let stillSignedIn = OverviewAccount(userDefaults) == account
-            let safeEntry = stillSignedIn ? entry : self.notLoggedInEntry
-            let refresh = Date().addingTimeInterval(stillSignedIn ? 15 * 60 : 60)
-            completion(Timeline(entries: [safeEntry], policy: .after(refresh)))
-        }
+    @MainActor
+    private func refreshTimeline(for account: OverviewAccount,
+                                 deliver: @escaping (CorrespondenceGamesEntry) -> Void) -> AnyCancellable? {
         func deliverFailure() {
             deliver(CorrespondenceGamesEntry(
                 date: Date(),
@@ -204,10 +208,10 @@ class Provider: TimelineProvider {
         }
         if let entry = cachedEntry(allowStale: false) {
             deliver(entry)
-            return
+            return nil
         }
 
-        overviewLoadingCancellable = SurroundService.shared.getOGSOverview().catch { error in
+        return SurroundService.shared.getOGSOverview().catch { error in
             return Future<[String: Any], Error> { promise in
                 guard OverviewAccount(userDefaults) == account else {
                     promise(.failure(OGSServiceError.notLoggedIn))
@@ -239,7 +243,11 @@ class Provider: TimelineProvider {
                     promise(.failure(OGSServiceError.notLoggedIn))
                 }
             }.eraseToAnyPublisher()
-        }.sink(receiveCompletion: { result in
+        }
+        .first()
+        .replaceEmpty(with: [:])
+        .receive(on: DispatchQueue.main)
+        .sink(receiveCompletion: { result in
             if case .failure(let error) = result {
                 if case OGSServiceError.notLoggedIn = error {
                     deliver(self.notLoggedInEntry)
