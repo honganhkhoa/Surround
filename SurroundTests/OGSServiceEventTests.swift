@@ -2886,9 +2886,10 @@ final class OGSServiceEventTests: XCTestCase {
             XCTAssertTrue(game.visibleChatLog.isEmpty)
             XCTAssertEqual(game.chatUnreadCount, 0)
 
-            // This account gets the first line too, which was read here.
+            // This account gets the first line too, which only the last one
+            // has read.
             for number in [1, 3] { socket.deliver(name: "game/51/chat", data: makePersonalChatLine(number)) }
-            XCTAssertEqual(game.chatUnreadCount, 1)
+            XCTAssertEqual(game.chatUnreadCount, 2)
             socket.deliver(name: "game/51/reset-chats")
             XCTAssertEqual(game.visibleChatLog.map(\.id), ["note 1", "note 3"], "They are for this account.")
         }
@@ -2897,6 +2898,7 @@ final class OGSServiceEventTests: XCTestCase {
     /// A public game's page stays as the account changes. The lines that OGS
     /// sent for the earlier account alone go at once: the socket can be away,
     /// or no longer connect that game. A game without a page loses them too.
+    /// And what that account had read goes with it.
     func testAnAccountChangeTakesTheEarlierOnesChat() throws {
         let socket = FakeWebsocket()
         let service = makeService(socket: socket, installsObservers: false)
@@ -2918,6 +2920,7 @@ final class OGSServiceEventTests: XCTestCase {
             return game
         }
         service.disconnect(from: games[1], owner: owner)
+        games.forEach { $0.markAllChatAsRead() }
         socket.dropSocket()
         XCTAssertEqual(games.map(\.visibleChatLog.count), [1, 1, 1])
 
@@ -2926,6 +2929,15 @@ final class OGSServiceEventTests: XCTestCase {
         XCTAssertEqual(games.map(\.chatUnreadCount), [0, 0, 0])
         XCTAssertTrue(home.pages[.game(55)]?.game === games[0])
         XCTAssertTrue(home.pages[.game(56)]?.game === games[1])
+
+        socket.authenticatedUserID = 0
+        socket.openSocket(authenticate: true)
+        for (game, id) in zip(games, 55...57) {
+            service.connect(to: game, withChat: true, owner: owner)
+            socket.deliver(name: "game/\(id)/reset-chats")
+            socket.deliver(name: "game/\(id)/chat", data: makePersonalChatLine())
+        }
+        XCTAssertEqual(games.map(\.chatUnreadCount), [1, 1, 1])
     }
 
     /// An account change ends all connections, those of the public games too,

@@ -453,6 +453,23 @@ class GameTests: XCTestCase {
         }
     }
 
+    /// A public game stays on its page as a guest signs in, and OGS sends its
+    /// chat again. What they have read stays read, also once their overview,
+    /// which doesn't list the game, has taken the stored place away.
+    func testAGuestWhoSignsInKeepsWhatTheyHaveRead() throws {
+        let chat = try chatLines(1...4)
+        for isStored in [true, false] {
+            let game = try makeGame(withChat: chat, readUpTo: 2)
+            XCTAssertEqual(game.chatUnreadCount, 2)
+            game.removeChatOfEarlierAccount()
+            XCTAssertEqual(game.chatUnreadCount, 0)
+            if !isStored { game.preferences.reset(.lastSeenChatIdByOGSGameId) }
+            game.resetChats()
+            chat.forEach(game.addChatLine)
+            XCTAssertEqual(game.chatUnreadCount, 2, "stored: \(isStored)")
+        }
+    }
+
     func testRengoUpdateWaitsForMissingPlayersWithoutChangingOrder() {
         let game = GameTests.sampleGame(ogsId: 26_268_396)
         game.gameData?.rengo = true

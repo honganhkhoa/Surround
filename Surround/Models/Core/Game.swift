@@ -1661,15 +1661,12 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     }
 
     func resetChats() {
+        if chatAccountID != ogs?.connectionAccountID { removeChatOfEarlierAccount() }
         if let ogsId = self.ogsID {
             lastSeenChatId = preferences[.lastSeenChatIdByOGSGameId]?[ogsId]
         }
         chatLinesToReplay = Set(chatLog.map(\.id))
-        if chatAccountID == ogs?.connectionAccountID {
-            awaitChatReplay()
-        } else {
-            removeChatLinesToReplay()
-        }
+        awaitChatReplay()
     }
 
     /// OGS says neither when a replay is over nor what it leaves out, as a line
@@ -1696,10 +1693,15 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
     }
 
     /// OGS may have sent some of the lines to the signed-in account alone, and
-    /// that account has gone. The next connection sends the chat for the new one.
+    /// that account has gone. The next connection sends the chat for the new
+    /// one, who has read none of it. Only a guest who signs in keeps what they
+    /// have read.
     func removeChatOfEarlierAccount() {
         chatLinesToReplay = Set(chatLog.map(\.id))
         removeChatLinesToReplay()
+        guard chatAccountID != nil else { return }
+        lastSeenChatId = nil
+        readChatLinesLeftOut = []
     }
 
     private func removeChatLinesToReplay() {

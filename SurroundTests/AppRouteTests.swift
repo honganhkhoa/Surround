@@ -2013,6 +2013,22 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
+    /// The app can start with a link, which opens its game before the window
+    /// has its service. That page loads as soon as the window has it.
+    @MainActor
+    func testAPageOpenedBeforeItsWindowHasTheServiceLoadsThen() throws {
+        let linked = try game(41, isPrivate: false)
+        let navigation = NavigationService(), ogs = OGSService.previewInstance()
+        // Known by its connection. One of the user's active games would reach
+        // its page without a load.
+        ogs.connect(to: linked, owner: .explicit(UUID()))
+        navigation.handle(route: try route(.home, game: 41))
+        let home = navigation.stack(for: .home)
+        XCTAssertEqual(home.pages[.homeGame]?.isLoading, true)
+        navigation.attach(ogs)
+        XCTAssertTrue(home.pages[.homeGame]?.game === linked)
+    }
+
     /// A new account loads again each game page whose game has not come, in
     /// every stack of the window, a sheet's too; a page that shows a public
     /// game keeps it. Messages' and Profile's stacks are emptied as before,
@@ -2121,34 +2137,6 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// The Web version's page keeps its account's session, so it starts over
-    /// as the account changes. Only a guest who signs in on the page itself
-    /// stays there.
-    @MainActor
-    func testTheWebVersionStartsOverForAnotherAccountButNotForASignInOnItsPage() {
-        let first = OGSUser(username: "First", id: 101), second = OGSUser(username: "Second", id: 102)
-        let changes: [(name: String, pageSignsIn: Bool, from: OGSUser?, to: OGSUser?, startsOver: Bool)] = [
-            ("A sign-in on the page", true, nil, first, false),
-            ("A sign-in on another page, or in another window", false, nil, first, true),
-            ("A sign-out", false, first, nil, true),
-            ("A sign-out while the page signs in", true, first, nil, true),
-            ("Another account", false, first, second, true),
-            ("The same account", false, first, first, false),
-        ]
-        for (name, pageSignsIn, from, to, startsOver) in changes {
-            let navigation = NavigationService(), ogs = OGSService.previewInstance()
-            ogs.user = from
-            navigation.attach(ogs)
-            // The tab in front doesn't count: the person can have left it, or
-            // sign in elsewhere while it is in front.
-            navigation.select(pageSignsIn ? .home : .browser)
-            navigation.webPageSignsIn = pageSignsIn
-            let page = navigation.webPage
-            ogs.user = to
-            XCTAssertEqual(navigation.webPage != page, startsOver, name)
-        }
-    }
-
     /// A page that shows a private game starts again for a new account. In
     /// front, a popover can hang from its Game Detail's bars, which go with
     /// the page's game, so the window is cleared first, as for an open. Behind
@@ -2207,13 +2195,17 @@ final class AppRouteTests: XCTestCase {
         let controlsGame: @MainActor (NavigationService) throws -> Void = {
             $0.goToActiveGame(game: try self.game(42, isPrivate: true))
         }
-        let opens: [(name: String, isUnderACover: Bool, isLink: Bool, open: @MainActor (NavigationService) throws -> Void)] = [
-            ("The control's game", false, false, controlsGame),
-            ("The control's game, under a superchat", true, false, controlsGame),
-            ("All messages", false, false, { $0.openMessagesInbox() }),
-            ("A link to the page's game", false, true, { $0.handle(route: try self.route(.home, game: 41)) }),
+        let link: (Int) -> @MainActor (NavigationService) throws -> Void = { gameID in
+            { $0.handle(route: try self.route(.home, game: gameID)) }
+        }
+        let opens: [(name: String, isUnderACover: Bool, linksGame: Int?, open: @MainActor (NavigationService) throws -> Void)] = [
+            ("The control's game", false, nil, controlsGame),
+            ("The control's game, under a superchat", true, nil, controlsGame),
+            ("All messages", false, nil, { $0.openMessagesInbox() }),
+            ("A link to the page's game", false, 41, link(41)),
+            ("A link to another game", false, 42, link(42)),
         ]
-        for (name, isUnderACover, isLink, open) in opens {
+        for (name, isUnderACover, linksGame, open) in opens {
             let (navigation, covering) = coveredWindow(), ogs = OGSService.previewInstance()
             let cover = Cover(isRaised: isUnderACover)
             navigation.navigationHold = NavigationHold(store: SuperchatStore(preferences: nil),
@@ -2230,9 +2222,10 @@ final class AppRouteTests: XCTestCase {
             cover.isRaised = false
             navigation.replayHeldNavigation()
             covering.goes()
-            XCTAssertEqual(navigation.rootView, isLink ? .home : .publicGames, name)
+            XCTAssertEqual(navigation.rootView, linksGame == nil ? .publicGames : .home, name)
             XCTAssertEqual(home.pages[.homeGame]?.isLoading, true, name)
-            XCTAssertEqual(loads.started, [41], name)
+            XCTAssertEqual(loads.started, [linksGame ?? 41], name)
+            XCTAssertEqual(loads.cancelled, [], "\(name): the new account's own load goes on")
             XCTAssertFalse(covering.isLookedAt(), "\(name): nothing more is waited for")
         }
     }

@@ -180,6 +180,7 @@ final class OGSServiceIsolationTests: XCTestCase {
                 Self.lock.lock()
                 if let accountBody = Self.accountBody, username == Self.accountUsername {
                     body = accountBody
+                    headers["Set-Cookie"] = "csrftoken=answers-token; Path=/"
                     statusCode = Self.accountStatusCode
                     responseGate = Self.accountGate
                     responseStarted = Self.accountStarted
@@ -3531,32 +3532,25 @@ final class OGSServiceIsolationTests: XCTestCase {
 
     /// The app asks OGS for its sign-in again as it comes to the front. An
     /// answer that comes after a sign-out, in this window or in another, must
-    /// not sign that account in again. A guest who has just signed in on OGS's
-    /// page asks for the first time, and so does one who has only a session: OGS
-    /// gives it as a sign-in with another service begins.
+    /// not sign that account in again. Nor does a guest's answer.
     func testASignInThatAnswersAfterASignOutIsNotStored() throws {
         let service = makeService(
             environment: .production,
             httpClient: makeHTTPClient(responseUsername: "late-sign-in"),
             label: "late-sign-in"
         )
-        let cases: [(name: String, isSignedIn: Bool, isGuests: Bool, change: (() throws -> Void)?, stored: String?)] = [
-            ("A guest who has only a session", false, true, nil, nil),
-            ("A guest signs in", false, false, nil, "answered"),
-            ("Still signed in", true, false, nil, "answered"),
-            ("Signed out", true, false, { service.logout() }, nil),
-            ("Signed out and in again", true, false, {
+        let cases: [(name: String, change: (() throws -> Void)?, stored: String?)] = [
+            ("Still signed in", nil, "answered"),
+            ("Signed out", { service.logout() }, nil),
+            ("Signed out and in again", {
                 service.logout()
                 try self.signInForPrivateMessageTest(service, userID: 101)
             }, "test-jwt-101"),
-            ("Signed out in another window", true, false, { try self.makeWindow(beside: service).logout() }, nil),
+            ("Signed out in another window", { try self.makeWindow(beside: service).logout() }, nil),
         ]
-        for (name, isSignedIn, isGuests, change, stored) in cases {
-            if isSignedIn { try signInForPrivateMessageTest(service, userID: 101) }
-            let held = holdAccountAnswer(try JSONSerialization.data(withJSONObject: [
-                "csrf_token": "csrf", "user_jwt": "answered",
-                "user": ["username": "player-101", "id": 101, "anonymous": isGuests],
-            ]), to: "late-sign-in")
+        for (name, change, stored) in cases {
+            try signInForPrivateMessageTest(service, userID: 101)
+            let held = holdAccountAnswer(try accountAnswer(jwt: "answered"), to: "late-sign-in")
             if change == nil { held.gate.signal() }
             let answered = expectation(description: "\(name): the answer comes")
             let request = service.fetchUIConfig().sink { _ in answered.fulfill() } receiveValue: { _ in }
@@ -3569,6 +3563,134 @@ final class OGSServiceIsolationTests: XCTestCase {
             wait(for: [answered], timeout: 60)
             XCTAssertEqual(service.preferences[.ogsUIConfig]?.userJwt, stored, name)
         }
+
+        service.logout()
+        let held = holdAccountAnswer(try accountAnswer(jwt: "guests", isGuests: true), to: "late-sign-in")
+        held.gate.signal()
+        let answered = expectation(description: "A guest's answer comes")
+        let request = service.fetchUIConfig().sink { _ in answered.fulfill() } receiveValue: { _ in }
+        defer { request.cancel() }
+        wait(for: [held.asked, answered], timeout: 60)
+        XCTAssertNil(service.preferences[.ogsUIConfig])
+    }
+
+    /// The Web version's page keeps its account's session, so it starts over
+    /// as the account changes, whichever tab is in front. A guest who signs in
+    /// on the page itself stays there: the app takes the page's session with
+    /// its account, once OGS has said whose it is. OGS gives a guest a session
+    /// too, as a sign-in with another service begins.
+    ///
+    /// They can sign in on another page too, as the one that Settings opens.
+    /// And somebody can sign in in another window before OGS has answered. The
+    /// app keeps that account with its own session then, and the page starts
+    /// over for it. And a page signs the app in only once: its session outlasts
+    /// a sign-out.
+    @MainActor
+    func testTheWebVersionStaysOnlyForASignInOnItsOwnPage() throws {
+        let cases: [(name: String, isTabsPage: Bool, signsInElsewhere: Bool, tab: RootView)] = [
+            ("A guest signs in on the page", true, false, .browser),
+            ("They have left the page meanwhile", true, false, .home),
+            ("They sign in on a page of Settings", false, false, .settings),
+            ("Another window signs in meanwhile", true, true, .browser),
+        ]
+        let client = makeHTTPClient(responseUsername: "web-page")
+        let cookies = try [("sessionid", "pages-session"), ("csrftoken", "pages-token")].map { name, value in
+            try XCTUnwrap(HTTPCookie(properties: [
+                .name: name, .value: value, .domain: "online-go.com", .path: "/",
+            ]))
+        }
+        for (name, isTabsPage, signsInElsewhere, tab) in cases {
+            let other = makeService(environment: .production, httpClient: client, label: "web-page")
+            let service = makeService(
+                environment: .production, httpClient: client, sharing: other, label: "web-page"
+            )
+            let navigation = NavigationService()
+            navigation.attach(service)
+            navigation.select(tab)
+            let pagesAccount = service.requestAccount, page = navigation.webPage
+            if isTabsPage { navigation.webPageSession = "pages-session" }
+            /// The app signs in with the page's session, and something may
+            /// happen before OGS answers. Returns whether the app refused it.
+            func signIn(asGuest: Bool, meanwhile: () throws -> Void = {}) throws -> Bool {
+                let held = holdAccountAnswer(
+                    try accountAnswer(jwt: "pages-jwt", isGuests: asGuest), to: "web-page"
+                )
+                // Each window asks for its account's overview too, sooner or later.
+                held.asked.assertForOverFulfill = false
+                let ended = expectation(description: "\(name): the sign-in ends")
+                var isRefused = false
+                let signIn = service.thirdPartyLogin(cookies: cookies, onPageMadeFor: pagesAccount).sink {
+                    if case .failure = $0 { isRefused = true }
+                    ended.fulfill()
+                } receiveValue: { _ in }
+                wait(for: [held.asked], timeout: 60)
+                XCTAssertNil(service.preferences[.ogsSessionId], "\(name): nothing is stored before the answer")
+                XCTAssertNil(cookie(named: "sessionid", in: client.cookieStorage), name)
+                try meanwhile()
+                for _ in 1...8 { held.gate.signal() }
+                wait(for: [ended], timeout: 60)
+                signIn.cancel()
+                return isRefused
+            }
+
+            XCTAssertFalse(try signIn(asGuest: true), name)
+            XCTAssertNil(service.user, name)
+            XCTAssertNil(service.preferences[.ogsSessionId], "\(name): a guest's session isn't the app's")
+            XCTAssertEqual(navigation.webPage, page, name)
+            let asked = StubURLProtocol.lock.withLock {
+                StubURLProtocol.requests.last { $0.url?.path == "/api/v1/ui/config" }
+            }
+            XCTAssertEqual(
+                asked?.value(forHTTPHeaderField: "Cookie").map { Set($0.components(separatedBy: "; ")) },
+                ["sessionid=pages-session", "csrftoken=pages-token"], name
+            )
+            XCTAssertEqual(asked?.httpShouldHandleCookies, false, name)
+
+            let isRefused = try signIn(asGuest: false) {
+                if signsInElsewhere { try signInForPrivateMessageTest(other, userID: 202) }
+            }
+            drainMainQueue()
+            XCTAssertEqual(isRefused, signsInElsewhere, name)
+            let account = signsInElsewhere ? 202 : 101
+            let session = signsInElsewhere ? "test-session-202" : "pages-session"
+            XCTAssertEqual(service.user?.id, account, name)
+            XCTAssertEqual(service.preferences[.ogsUIConfig]?.user.id, account, name)
+            XCTAssertEqual(service.preferences[.ogsSessionId], session, name)
+            XCTAssertEqual(cookie(named: "sessionid", in: client.cookieStorage), session, name)
+            XCTAssertEqual(
+                cookie(named: "csrftoken", in: client.cookieStorage) == "answers-token", !signsInElsewhere,
+                "\(name): OGS can renew it with the answer"
+            )
+            let signedInPage = isTabsPage && !signsInElsewhere ? page : page + 1
+            XCTAssertEqual(navigation.webPage, signedInPage, name)
+
+            service.logout()
+            XCTAssertEqual(navigation.webPage, signedInPage + 1, "\(name), and out")
+            XCTAssertTrue(try signIn(asGuest: false), "\(name), and out: the page signs nobody in again")
+            XCTAssertNil(service.user, name)
+            XCTAssertNil(service.preferences[.ogsSessionId], name)
+            XCTAssertNil(cookie(named: "sessionid", in: client.cookieStorage), name)
+        }
+
+        // Nothing but another account starts the page over.
+        let service = makeService(environment: .production, httpClient: client, label: "web-page")
+        let navigation = NavigationService()
+        try signInForPrivateMessageTest(service, userID: 101)
+        navigation.attach(service)
+        let page = navigation.webPage
+        try signInForPrivateMessageTest(service, userID: 101)
+        XCTAssertEqual(navigation.webPage, page, "The same account again")
+        try signInForPrivateMessageTest(service, userID: 202)
+        XCTAssertEqual(navigation.webPage, page + 1, "Another account in its place")
+        service.logout()
+    }
+
+    /// What OGS answers as the app asks whose its session is.
+    private func accountAnswer(jwt: String, isGuests: Bool = false) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "csrf_token": "csrf", "user_jwt": jwt,
+            "user": ["username": "player-101", "id": 101, "anonymous": isGuests],
+        ])
     }
 
     /// The app's next window, signed in as `service` is.
