@@ -835,7 +835,6 @@ final class StackRouterTests: XCTestCase {
         let router = Router()
         let host = UUID()
         nav.hostAppeared(host, of: router, inSelectedTab: true)
-        let service = OGSService.previewInstance(user: firstPlayer)
         let other = Game(width: 19, height: 19, blackName: "Black", whiteName: "White", gameId: .OGS(124))
         var opened: [(Int, Game?)] = []
         router.openRelatedGame = { opened.append(($0, $1)) }
@@ -844,7 +843,7 @@ final class StackRouterTests: XCTestCase {
         router.openHistory(for: firstPlayer)
         let history = try XCTUnwrap(router.path.last)
         router.openGame(other, using: nav)
-        router.openGame(gameID: 125, using: nav, service: service)
+        router.openGame(gameID: 125, using: nav)
         XCTAssertEqual(opened.map(\.0), [124, 125])
         XCTAssertIdentical(opened.first?.1, other)
         XCTAssertNil(opened.last?.1)
@@ -857,7 +856,7 @@ final class StackRouterTests: XCTestCase {
         XCTAssertEqual(router.path, [profile, history])
         nav.goBack(from: history, in: .home, gameStack: router)
         XCTAssertEqual(router.path, [profile])
-        router.openGame(gameID: 123, using: nav, service: service)
+        router.openGame(gameID: 123, using: nav)
         XCTAssertTrue(router.path.isEmpty)
         XCTAssertEqual(opened.count, 2)
         router.hostDisappeared(host)
