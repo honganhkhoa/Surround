@@ -21,9 +21,9 @@ final class AppWindowCoordinatorTests: XCTestCase {
             windows.connect(first, owner: owner) { XCTFail("A repeated attachment stole the tap") }
             windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73)))
             XCTAssertEqual(raised, [second.announcerWindow])
-            XCTAssertEqual(second.pendingGameOpen?.ogsGameID, 73)
-            XCTAssertNil(first.pendingGameOpen)
-            second.clearPendingGameOpen()
+            XCTAssertEqual(second.gameLoading(in: .home), 73)
+            XCTAssertFalse(first.isLoadingTabGame)
+            second.stack(for: .home).back()
         }
     }
 
@@ -128,8 +128,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.deliverWaitingRoute()
         XCTAssertTrue(windows.preferredMainNavigation === replacement)
         XCTAssertNil(windows.waiting)
-        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 18)
-        XCTAssertNil(settings.pendingGameOpen)
+        XCTAssertEqual(replacement.gameLoading(in: .publicGames), 18)
+        XCTAssertFalse(settings.isLoadingTabGame)
     }
 
     func testNotificationsNeedTheGameAndNumericIDExpectedByBothSenders() {
@@ -162,7 +162,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.deliverWaitingRoute()
         XCTAssertTrue(main.hasReceivedExternalRoute)
         XCTAssertEqual(main.rootView, .home)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertNil(windows.waiting)
     }
 
@@ -182,13 +182,13 @@ final class AppWindowCoordinatorTests: XCTestCase {
         var activations = 0
         windows.connect(main, owner: UUID()) { activations += 1 }
         windows.deliverWaitingRoute()
-        let ticket = main.pendingGameOpen?.id
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 22)
+        let ticket = main.stack(for: .home).pages[.homeGame]?.ticket
+        XCTAssertEqual(main.gameLoading(in: .home), 22)
         XCTAssertNil(windows.waiting)
         windows.deliverWaitingRoute()
         XCTAssertEqual(activations, 1)
-        XCTAssertEqual(main.pendingGameOpen?.id, ticket)
-        XCTAssertNil(unrelated.pendingGameOpen)
+        XCTAssertEqual(main.stack(for: .home).pages[.homeGame]?.ticket, ticket)
+        XCTAssertFalse(unrelated.isLoadingTabGame)
     }
 
     @MainActor
@@ -202,7 +202,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.deliverWaitingRoute()
         XCTAssertEqual(activations, 1)
         XCTAssertNil(windows.waiting)
-        XCTAssertNil(restored.pendingGameOpen)
+        XCTAssertFalse(restored.isLoadingTabGame)
     }
 
     @MainActor
@@ -228,8 +228,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.connect(replacement, owner: UUID()) {}
         windows.deliverWaitingRoute()
         XCTAssertNil(windows.waiting)
-        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 32)
-        XCTAssertNil(original.pendingGameOpen)
+        XCTAssertEqual(replacement.gameLoading(in: .home), 32)
+        XCTAssertFalse(original.isLoadingTabGame)
     }
 
     @MainActor
@@ -245,20 +245,20 @@ final class AppWindowCoordinatorTests: XCTestCase {
         focus.update(b.announcerWindow, owner: ownerB, activation: .active, focused: true)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 42)))
         XCTAssertEqual(activations, ["b"])
-        XCTAssertNil(a.pendingGameOpen)
-        XCTAssertEqual(b.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertFalse(a.isLoadingTabGame)
+        XCTAssertEqual(b.gameLoading(in: .home), 42)
         let url = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 17)?.url())
         XCTAssertTrue(windows.handle(url: url, from: a))
-        XCTAssertEqual(a.pendingGameOpen?.ogsGameID, 17)
-        XCTAssertEqual(b.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(a.gameLoading(in: .publicGames), 17)
+        XCTAssertEqual(b.gameLoading(in: .home), 42)
         XCTAssertEqual(activations, ["b"])
         focus.update(a.announcerWindow, owner: ownerA, activation: .active, focused: true)
         focus.update(b.announcerWindow, owner: ownerB, activation: .background)
         focus.update(a.announcerWindow, owner: ownerA, activation: .background)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 43)))
         XCTAssertEqual(activations, ["b", "a"])
-        XCTAssertEqual(a.pendingGameOpen?.ogsGameID, 43)
-        XCTAssertEqual(b.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(a.gameLoading(in: .home), 43)
+        XCTAssertEqual(b.gameLoading(in: .home), 42)
     }
 
     @MainActor
@@ -279,8 +279,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let ticket = try XCTUnwrap(study.stack(for: .home).pages[.homeGame]?.ticket)
         windows.open(route)
         XCTAssertEqual(activated, ["study"])
-        XCTAssertNil(study.pendingGameOpen)
-        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertFalse(study.isLoadingTabGame)
+        XCTAssertFalse(front.isLoadingTabGame)
         XCTAssertEqual(study.stack(for: .home).pages[.homeGame]?.ticket, ticket)
         XCTAssertTrue(front.stack(for: .home).pages[.homeGame]?.game === other)
 
@@ -293,7 +293,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         study.select(.publicGames)
         windows.open(route)
         XCTAssertEqual(activated.last, "front")
-        XCTAssertEqual(front.pendingGameOpen?.ogsGameID, 71)
+        XCTAssertEqual(front.gameLoading(in: .home), 71)
         XCTAssertEqual(study.rootView, .publicGames)
     }
 
@@ -316,13 +316,13 @@ final class AppWindowCoordinatorTests: XCTestCase {
 
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 82)))
         XCTAssertEqual(raised, ["other"])
-        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 82)
+        XCTAssertEqual(other.gameLoading(in: .home), 82)
         XCTAssertEqual(front.rootView, .publicGames)
-        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertFalse(front.isLoadingTabGame)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 81)))
         XCTAssertEqual(raised, ["other", "front"])
         XCTAssertEqual(front.rootView, .home)
-        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertFalse(front.isLoadingTabGame)
         XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
         XCTAssertTrue(home.hasStagedStone)
     }
@@ -347,9 +347,9 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let other = NavigationService()
         windows.connect(other, owner: UUID()) {}
         windows.deliverWaitingRoute()
-        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 84)
+        XCTAssertEqual(other.gameLoading(in: .publicGames), 84)
         XCTAssertNil(windows.waiting)
-        XCTAssertNil(front.pendingGameOpen)
+        XCTAssertFalse(front.isLoadingTabGame)
         XCTAssertTrue(front.home.showingNewGameView)
         XCTAssertTrue(home.hasStagedStone)
     }
@@ -370,19 +370,19 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 85)?.url())
         XCTAssertTrue(windows.handle(url: same, from: receiver))
         XCTAssertEqual(receiver.rootView, .home)
-        XCTAssertNil(receiver.pendingGameOpen)
+        XCTAssertFalse(receiver.isLoadingTabGame)
         XCTAssertEqual(raised, 0)
 
         let another = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 86)?.url())
         XCTAssertTrue(windows.handle(url: another, from: receiver))
-        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 86)
-        XCTAssertNil(receiver.pendingGameOpen)
+        XCTAssertEqual(other.gameLoading(in: .home), 86)
+        XCTAssertFalse(receiver.isLoadingTabGame)
         XCTAssertEqual(raised, 1)
 
         let list = try XCTUnwrap(AppRoute(rootView: .home)?.url())
         XCTAssertTrue(windows.handle(url: list, from: receiver))
         XCTAssertEqual(raised, 2)
-        XCTAssertNil(other.pendingGameOpen)
+        XCTAssertFalse(other.isLoadingTabGame)
         XCTAssertEqual(other.rootView, .home)
         XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
         XCTAssertTrue(home.hasStagedStone)
@@ -408,7 +408,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(windows.handle(url: try XCTUnwrap(same.url()), from: main))
         XCTAssertEqual(main.rootView, .publicGames)
         XCTAssertEqual(activations, 0)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertEqual(tab.pages[.game(93)]?.ticket, ticket)
 
         // A turn shortcut changes only Home and should still work there.
@@ -429,7 +429,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         tab.reportGameEdit(nil, owner: owner)
         XCTAssertFalse(main.hasStagedStone)
         windows.deliverWaitingRoute()
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 95)
+        XCTAssertEqual(main.gameLoading(in: .home), 95)
     }
 
     @MainActor
@@ -450,7 +450,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(windows.waiting, route)
         XCTAssertEqual(tab.path, path)
         XCTAssertNil(main.stagedGameTab(96))
-        tab.reset(preserving: nil)
+        tab.reset()
         XCTAssertFalse(main.hasStagedStone)
 
         let sheet = StackRouter()
@@ -491,7 +491,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(tab.drafts[draft.id] === draft)
         XCTAssertEqual(draft.gameName, "Saturday")
 
-        tab.reset(preserving: nil)
+        tab.reset()
         XCTAssertTrue(windows.handle(url: url, from: main))
         XCTAssertTrue(main.hasReceivedExternalRoute)
         XCTAssertEqual(main.rootView, .home)
@@ -513,12 +513,12 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(requests, 1)
         XCTAssertEqual(windows.waiting, route)
         XCTAssertTrue(main.home.showingNewGameView)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         let other = NavigationService()
         windows.connect(other, owner: UUID()) {}
         windows.deliverWaitingRoute()
         XCTAssertNil(windows.waiting)
-        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 82)
+        XCTAssertEqual(other.gameLoading(in: .home), 82)
         XCTAssertTrue(sheet.formDraft === draft)
         sheet.hostDisappeared(host)
         XCTAssertFalse(main.hasWorkToPreserve)
@@ -568,9 +568,9 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let replacement = NavigationService()
         windows.connect(replacement, owner: UUID()) {}
         windows.deliverWaitingRoute()
-        XCTAssertEqual(replacement.pendingGameOpen?.ogsGameID, 89)
+        XCTAssertEqual(replacement.gameLoading(in: .publicGames), 89)
         XCTAssertNil(windows.waiting)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertTrue(home.hasStagedStone)
     }
 
@@ -583,8 +583,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.connect(shown, owner: UUID()) { XCTFail("URL has a receiving window") }
         windows.connect(receiver, owner: UUID()) {}
         windows.open(route, from: receiver)
-        XCTAssertEqual(receiver.pendingGameOpen?.ogsGameID, 73)
-        XCTAssertNil(shown.pendingGameOpen)
+        XCTAssertEqual(receiver.gameLoading(in: .home), 73)
+        XCTAssertFalse(shown.isLoadingTabGame)
 
         XCTAssertTrue(shown.displaysGame(73))
         shown.home.showingNewGameView = true
@@ -593,8 +593,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let phone = AppWindowCoordinator(focus: .init(), supportsMultipleScenes: false)
         phone.connect(shown, owner: UUID()) {}
         phone.open(route)
-        XCTAssertEqual(shown.pendingGameOpen?.ogsGameID, 73)
-        XCTAssertFalse(shown.displaysGame(73))
+        XCTAssertEqual(shown.homesGame?.ogsID, 73)
+        XCTAssertTrue(shown.displaysGame(73), "A link reuses a game the page already shows.")
     }
 
     @MainActor
@@ -613,13 +613,13 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(activations, ["game", "game"])
         XCTAssertEqual(reveals, 2, "A previously failed game gets a new chance on each open")
         subscription.cancel()
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertTrue(main.home.showingNewGameView)
-        XCTAssertNil(detached.pendingGameOpen)
+        XCTAssertFalse(detached.isLoadingTabGame)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 99)), from: detached)
         XCTAssertEqual(activations.last, "main")
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 99)
-        XCTAssertNil(detached.pendingGameOpen)
+        XCTAssertEqual(main.gameLoading(in: .home), 99)
+        XCTAssertFalse(detached.isLoadingTabGame)
     }
 
     @MainActor
@@ -648,7 +648,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: other))
         XCTAssertTrue(board.path.isEmpty)
         XCTAssertEqual(raised, 2)
-        XCTAssertNil(game.pendingGameOpen)
+        XCTAssertFalse(game.isLoadingTabGame)
     }
 
     @MainActor
@@ -703,7 +703,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         }
         XCTAssertNil(released)
         windows.open(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 51)))
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 51)
+        XCTAssertEqual(main.gameLoading(in: .home), 51)
     }
 
     func testAnotherWindowDeletingAVariationReturnsItsReaderToTheNearestSurvivingMove() throws {
@@ -761,18 +761,18 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let same = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 73))
         windows.open(same, from: main)
         XCTAssertEqual(main.rootView, .home)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertEqual(stack.pages[.homeGame]?.ticket, ticket)
         let other = try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 74))
         windows.open(other, from: main)
-        XCTAssertEqual(spare.pendingGameOpen?.ogsGameID, 74)
+        XCTAssertEqual(spare.gameLoading(in: .home), 74)
         XCTAssertFalse(main.hasReceivedExternalRoute)
         stack.reportGameEdit(.init(ticket: ticket, kind: .stone), owner: owner)
         XCTAssertTrue(main.hasStagedHomeStone)
         stack.reportGameEdit(nil, owner: owner)
         XCTAssertFalse(main.hasWorkToPreserve)
         windows.open(other, from: main)
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 74)
+        XCTAssertEqual(main.gameLoading(in: .home), 74)
     }
 
     func testEditsWhileOpeningAStudyKeepTheSourcePage() {
@@ -803,7 +803,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.requestGameWindow(key) { launches.append($0) }
         windows.request(move) { launches.append($0) }
         windows.openLocalGame(linked, in: source) { launches.append($0) }
-        XCTAssertNil(source.pendingGameOpen)
+        XCTAssertFalse(source.isLoadingTabGame)
         XCTAssertNil(windows.opening(key, for: 7), "A link never acquires a later move's handoff.")
         XCTAssertEqual(launches, [key])
 
@@ -831,7 +831,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(windows.waiting, route)
         XCTAssertTrue(windows.handle(url: try XCTUnwrap(route.url()), from: main))
         XCTAssertEqual(windows.waiting, route)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
 
         var raised = 0
         let game = NavigationService(gameWindow: key)
@@ -840,7 +840,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.deliverWaitingRoute()
         XCTAssertEqual(raised, 1)
         XCTAssertTrue(main.home.showingNewGameView)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertNil(windows.waiting)
     }
 
@@ -867,7 +867,7 @@ final class AppWindowCoordinatorTests: XCTestCase {
         windows.cancel(.game(72), ticket: second.ticket)
         windows.cancel(.game(72), ticket: second.ticket)
         XCTAssertEqual(raised, 1)
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 72)
+        XCTAssertEqual(main.gameLoading(in: .home), 72)
         XCTAssertNil(windows.waiting)
     }
 
@@ -1087,14 +1087,14 @@ final class AppWindowCoordinatorTests: XCTestCase {
         let main = NavigationService()
         XCTAssertFalse(main.restoreMainWindow(bookmark, account: nil, hasWaitingRoute: false))
         XCTAssertFalse(main.restoreMainWindow(bookmark, account: 7, hasWaitingRoute: false))
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertTrue(main.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
         XCTAssertEqual(main.rootView, .publicGames)
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 8)
+        XCTAssertEqual(main.gameLoading(in: .publicGames), 8)
         XCTAssertFalse(main.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
         let game = NavigationService(gameWindow: .game(100))
         XCTAssertFalse(game.restoreMainWindow(bookmark, account: 5, hasWaitingRoute: false))
-        XCTAssertNil(game.pendingGameOpen)
+        XCTAssertFalse(game.isLoadingTabGame)
     }
 
     @MainActor
@@ -1112,8 +1112,8 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertEqual(ready, [false, true])
         XCTAssertTrue(first.restoreMainWindow(saved, account: 5, hasWaitingRoute: windows.waiting != nil))
         XCTAssertFalse(second.restoreMainWindow(saved, account: 5, hasWaitingRoute: windows.waiting != nil))
-        XCTAssertEqual(first.pendingGameOpen?.ogsGameID, 24)
-        XCTAssertEqual(second.pendingGameOpen?.ogsGameID, 42)
+        XCTAssertEqual(first.gameLoading(in: .home), 24)
+        XCTAssertEqual(second.gameLoading(in: .home), 42)
         subscription.cancel()
     }
 
@@ -1124,11 +1124,11 @@ final class AppWindowCoordinatorTests: XCTestCase {
         XCTAssertFalse(main.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: true))
         main.handleExternal(try XCTUnwrap(AppRoute(rootView: .home)))
         XCTAssertFalse(main.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         let early = NavigationService()
         XCTAssertTrue(early.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))
         early.handleExternal(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 7)))
-        XCTAssertEqual(early.pendingGameOpen?.ogsGameID, 7)
+        XCTAssertEqual(early.gameLoading(in: .publicGames), 7)
         let selected = NavigationService()
         selected.showHomeGame(NavigationProbe.game(9))
         XCTAssertFalse(selected.restoreMainWindow(bookmark, account: 1, hasWaitingRoute: false))

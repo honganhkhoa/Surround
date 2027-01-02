@@ -567,16 +567,7 @@ class SurroundService: NSObject, ObservableObject {
                         promise(.failure(SurroundServiceError.notLoggedIn))
                         return
                     }
-                    if case .failure(let error) = response.result {
-                        promise(.failure(error))
-                        return
-                    }
-                    if let responseValue = response.value, let json = try? JSONSerialization.jsonObject(with: responseValue) as? [String: Any] {
-                        
-                        promise(.success(json))
-                    } else {
-                        promise(.failure(OGSServiceError.invalidJSON))
-                    }
+                    promise(Result { try Self.overview(in: response.result.get(), for: userDefaults) })
                 })
             } else {
                 promise(.failure(SurroundServiceError.notLoggedIn))
@@ -584,6 +575,23 @@ class SurroundService: NSObject, ObservableObject {
         }.eraseToAnyPublisher()
     }
     
+    /// The overview in the server's answer. The server goes by the account
+    /// that this device was registered for, which can have signed out since,
+    /// also while it answered. This throws where the overview lists another
+    /// account's games: the app and the widget then ask OGS itself, and a
+    /// notification's extension stores nothing. One that lists none, or only
+    /// games with the signed-in account, doesn't tell, and counts. While nobody
+    /// is signed in, none counts.
+    static func overview(in answer: Data, for preferences: UserDefaults) throws -> [String: Any] {
+        guard let overview = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
+            throw OGSServiceError.invalidJSON
+        }
+        guard preferences.isAccountsOverview(overview) != false else {
+            throw OGSServiceError.staleAuthenticationContext
+        }
+        return overview
+    }
+
     // - Subscriptions
     static let supporterProductIds = Set([1, 2, 3, 4].map { "com.honganhkhoa.Surround.SurroundSupporter\($0)" })
     private var supporterProductIds: Set<String> { Self.supporterProductIds }

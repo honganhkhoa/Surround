@@ -82,7 +82,7 @@ protocol OGSWebsocketProtocol: AnyObject {
     /// Starts reconnection only when there is no active connection attempt.
     func reconnectIfNeeded()
 
-    /// Drops the current transport and enters the reconnection loop.
+    /// Drops the current transport at once and enters the reconnection loop.
     func closeThenReconnect()
 
     /// Sends one OGS command, optionally carrying data and correlating a
@@ -803,9 +803,14 @@ class OGSWebsocket: NSObject, OGSWebsocketProtocol, OGSWebsocketTransportDelegat
 
     /// Tears down the current transport and schedules exponential reconnection.
     ///
-    /// Pending callbacks fail immediately, and the first retry is scheduled
-    /// after one second. Use terminal `close()` during test teardown instead.
+    /// The transport goes at once, as the account may have changed: what it
+    /// brought counts no more. Then pending callbacks fail, and the next
+    /// attempt is scheduled, after one second unless failed attempts have made
+    /// the wait longer. Until it begins, commands fail as not sent; only
+    /// `onConnectTasks` wait until it has opened. Use terminal `close()` during
+    /// test teardown instead.
     func closeThenReconnect() {
+        dropTransport()
         scheduler.async {
             guard !self.isClosed else { return }
             self.enterReconnecting()
@@ -943,12 +948,7 @@ class OGSWebsocket: NSObject, OGSWebsocketProtocol, OGSWebsocketTransportDelegat
         connectWatchdog = nil
         pingCancellable?.cancel()
         pingCancellable = nil
-        opened = false
-        authenticated = false
-        authenticatedUserID = nil
-        transport?.delegate = nil
-        transport?.disconnect()
-        transport = nil
+        dropTransport()
         failPendingCallbacks(reason: "WebSocket connection closed")
 
         status = .reconnecting
@@ -961,6 +961,15 @@ class OGSWebsocket: NSObject, OGSWebsocketProtocol, OGSWebsocketTransportDelegat
         }
 
         scheduleNextConnectionAttempt()
+    }
+
+    private func dropTransport() {
+        opened = false
+        authenticated = false
+        authenticatedUserID = nil
+        transport?.delegate = nil
+        transport?.disconnect()
+        transport = nil
     }
 
     private func handleConnectionFailure(for transport: OGSWebsocketTransport) {

@@ -338,7 +338,8 @@ struct SuperchatCoverPresentation: Equatable {
 
     let moderator: SuperchatModerator
     let showsChips: Bool
-    /// The window kept another account: no conversation, games or field.
+    /// The window doesn't show the account, or not yet: no conversation, games
+    /// or field.
     let isStale: Bool
     let endCard: EndCard
 

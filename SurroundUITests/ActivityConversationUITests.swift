@@ -7,9 +7,10 @@
 //  section's row on an iPad with its sidebar shown, opens the list, and a
 //  conversation read there leaves the count; a draft typed in the list is
 //  Messages' draft too. Messages' own conversations show the live game that
-//  needs you in their top bar, and go offline with their window. Offline UI
-//  tests can't send, so a reply is checked up to Send. CI runs the class
-//  with the list's journeys, in its Activity phase.
+//  needs you in their top bar, and go offline with their window. An iPad's
+//  sidebar comes back after a game that a link opens while a reply is typed.
+//  Offline UI tests can't send, so a reply is checked up to Send. CI runs
+//  the class with the list's journeys, in its Activity phase.
 //
 
 import XCTest
@@ -58,6 +59,56 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(waitForAbsence(query(ID.activityList, in: app), timeout: stateSettleTimeout),
                       "All messages closes the list")
         element(ID.screenMessages, in: app)
+    }
+
+    /// A wide window, as an iPhone's held sideways, shows a conversation
+    /// beside the inbox, and becoming narrow brings that conversation over
+    /// it. All messages shows the inbox all the same where the window became
+    /// narrow behind another tab, so that Messages hears of it only now. In
+    /// front of the person the conversation still comes over the inbox.
+    func testAllMessagesShowsTheInboxInAWindowThatBecameNarrow() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("This journey turns an iPhone or resizes an iPad's window.")
+        #else
+        try XCTSkipIf(isDuo, "XCUIDevice turns neither the Duo nor its window.")
+        if !isPhone {
+            guard #available(iOS 26.0, *) else { throw XCTSkip("This journey resizes an iPad window, which iPadOS 26 allows.") }
+        }
+        let app = launch(.nothingLeads, orientation: .landscapeLeft)
+        let giveBack = WindowToGiveBack(app)
+        let fullWindow = windowFrame(in: app)
+        addTeardownBlock { [weak self] in self?.growWindowBackIfNeeded(giveBack, to: fullWindow) }
+        func makeNarrow() {
+            guard !isPhone else { return turnWindow(to: .portrait, in: app) }
+            giveBack.isResized = true
+            let window = resizeWindow(to: CGSize(width: 375, height: 548), in: app)
+            XCTAssertLessThan(window.width, 500, "The window reaches a compact width")
+        }
+
+        selectMainNavigation(ID.navigationMessages, in: app)
+        element("messages.detailPane", in: app)
+        selectMainNavigation(ID.navigationHome, in: app)
+        element(ID.screenHome, in: app)
+        makeNarrow()
+
+        tap(activityLead(nowRow: "waiting", in: app), description: "3 waiting", in: app)
+        tap(revealInList(query(ID.activityAllMessages, in: app), in: app), description: "All messages", in: app)
+        XCTAssertTrue(waitForAbsence(query(ID.activityList, in: app), timeout: stateSettleTimeout),
+                      "All messages closes the list")
+        let inbox = element("messages.inboxScroll", in: app)
+        XCTAssertTrue(waitUntilHittable(inbox, timeout: stateSettleTimeout), "All messages shows the inbox")
+        XCTAssertFalse(query("messages.conversation", in: app).exists,
+                       "No conversation comes over the inbox that All messages opened")
+        keepScreenshot("The inbox after All messages in a window that became narrow", in: app)
+
+        if isPhone { turnWindow(to: .landscapeLeft, in: app) } else { growWindowBack(to: fullWindow, in: app) }
+        let pane = element("messages.detailPane", in: app)
+        makeNarrow()
+        // The conversation has the same identifier beside the inbox.
+        let conversation = query("messages.conversation", in: app)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { !pane.exists && conversation.exists },
+                      "In front of the person the conversation comes over the inbox")
+        #endif
     }
 
     func testAConversationRepliesInPlaceAndKeepsItsDraft() {
@@ -152,8 +203,11 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     ///   toolbar items carry no identifier. Each is clicked at its centre;
     ///   the icon's badge isn't checked, as the Mac's toolbar draws none
     ///   beside a title.
-    /// A tap shows the game on Home's route, and the draft typed first is
-    /// still in the composer back in Messages.
+    /// A tap shows the game on Home's route. Back in Messages the conversation
+    /// is still open, with the draft typed first in its composer. The side
+    /// pane keeps its conversation by itself, so an iPad and the Mac then push
+    /// one from the player's profile, on Messages' stack, and find that open
+    /// too.
     func testAConversationShowsTheControlWhileALiveGameNeedsYou() throws {
         #if targetEnvironment(macCatalyst)
         let draft = "Back soon"
@@ -199,6 +253,13 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
         goBack(in: app)
         element(ID.screenHome, in: app)
+
+        selectSidebarEntry(ID.navigationMessages, in: app)
+        // The conversation beside the inbox has the same identifier.
+        let pushed = query("messages.conversation", in: app), pane = query("messages.detailPane", in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { !pane.exists && pushed.exists },
+                      "The conversation pushed from the profile is still open")
+        keepWindowScreenshots("The conversation pushed from the profile again", in: app)
         #else
         let draft = "Back soon"
         let app = launch(.several)
@@ -223,10 +284,26 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         backToHome(in: app)
 
         selectMainNavigation(ID.navigationMessages, in: app)
-        element(ID.screenMessages, in: app)
-        openConversation(tenukiTomID, in: app)
+        element(place == .pane ? "messages.conversation.heading" : "messages.conversation", in: app)
+        keepScreenshot("The conversation again", in: app)
         let kept = element(ID.privateMessageComposer, in: app, matching: .textField)
         XCTAssertTrue(waitForValue(draft, in: kept, timeout: stateSettleTimeout), "The draft is kept")
+
+        if place == .pane, !isPhone {
+            tap(ID.profileMessageToolbarEntry(tenukiTomID), in: app, matching: .button)
+            element(ID.screenPlayerProfile, in: app)
+            tap(ID.profileMessage, in: app, matching: .button)
+            element("messages.conversation", in: app)
+            tap(gameControl(in: app), description: "The pushed conversation's control", in: app)
+            element(ID.gameDetail(FixtureID.harborMistGameID), in: app)
+            backToHome(in: app)
+            selectMainNavigation(ID.navigationMessages, in: app)
+            // The conversation beside the inbox has the same identifier.
+            let pushed = query("messages.conversation", in: app), pane = query("messages.detailPane", in: app)
+            XCTAssertTrue(pollUntil(timeout: 10) { !pane.exists && pushed.exists },
+                          "The conversation pushed from the profile is still open")
+            keepScreenshot("The conversation pushed from the profile again", in: app)
+        }
 
         // A phone turned to landscape: Messages' two columns, the chip in the pane.
         guard isPhone, !isDuo, place == .pushed else { return }
@@ -335,6 +412,40 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// An iPad's open sidebar comes back after a game, also after one that a
+    /// link opens while a reply is typed in Messages. On iPadOS 27.2 the
+    /// window's SwiftUI host took the keyboard's height from the tab
+    /// container for a moment as the keyboard left. The app noted that size
+    /// as the one with the sidebar beside content, and left the sidebar
+    /// closed in the window's own size.
+    func testTheSidebarComesBackAfterALinksGameOverATypedReply() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip("The Mac sidebar is always shown.")
+        #else
+        try XCTSkipIf(isPhone, "The iPad tab sidebar only.")
+        let app = launch(.several)
+        let gameID = SurroundUITestContract.fixtureGameID
+        showIPadSidebar(true, in: app)
+        openConversation(tenukiTomID, in: app)
+        let field = element(ID.privateMessageComposer, in: app, matching: .textField)
+        focusReplyField(field, in: app)
+        field.typeText("Good")
+        // The fault was seen there with a docked keyboard only.
+        if #available(iOS 27.0, *) {
+            XCTAssertTrue(pollUntil(timeout: 10) { self.dockedKeyboardFrame(in: app) != nil },
+                          "The journey needs a docked software keyboard: disconnect the simulator's hardware keyboard")
+        }
+
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        XCTAssertTrue(pollUntil(timeout: stateSettleTimeout) { !self.iPadSidebarIsShown(in: app) },
+                      "The game has the window for itself")
+        backToHome(in: app)
+        XCTAssertTrue(pollUntil(timeout: 10) { self.iPadSidebarIsShown(in: app) },
+                      "Leaving the game brings the sidebar back")
+        #endif
+    }
+
     // MARK: Launching
 
     private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
@@ -392,22 +503,29 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     /// swipe the element itself; a drag that starts on a row can open it
     /// (seen on iOS 18.6); and on the trailing side a drag can grab the
     /// scroll indicator, which scrolls the other way (seen in an iPadOS 18
-    /// sheet).
+    /// sheet). In a window that doesn't fill the screen most drags beside its
+    /// edge did nothing (iPadOS 26.5), so there it drags from the list's
+    /// middle. The list's last rows can't reach its middle: it ends once a
+    /// drag leaves a row where it was, if the row can be tapped there.
     private func revealInList(_ row: XCUIElement, in app: XCUIApplication,
                               file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = element(ID.activityList, in: app, file: file, line: line)
         XCTAssertTrue(row.exists(within: 10), "Expected \(row) in the list", file: file, line: line)
+        let floats = !isPhone && windowFrame(in: app).minX > app.frame.minX + 1
+        var lastY: CGFloat?
         for _ in 0..<6 {
             let frame = list.frame
             let viewport = frame.insetBy(dx: 0, dy: 60)
             let rowCenter = CGPoint(x: row.frame.midX, y: row.frame.midY)
-            if row.isHittable && viewport.contains(rowCenter) { break }
+            if row.isHittable && (viewport.contains(rowCenter) || rowCenter.y == lastY) { break }
+            lastY = rowCenter.y
             let limit = min(frame.height * 0.4, 300)
             let distance = viewport.midY - rowCenter.y
             // The scroll view starts to follow about 10 pt into a drag.
             let travel = max(-limit, min(limit, distance + (distance < 0 ? -10 : 10)))
             let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: frame.minX + 8 - app.frame.minX, dy: frame.midY - app.frame.minY))
+                .withOffset(CGVector(dx: frame.minX + (floats ? frame.width / 2 : 8) - app.frame.minX,
+                                     dy: frame.midY - app.frame.minY))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: travel)),
                         withVelocity: .slow, thenHoldForDuration: 0.1)
         }

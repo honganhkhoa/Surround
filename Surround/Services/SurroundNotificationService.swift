@@ -157,7 +157,11 @@ struct SurroundNotificationService {
             let decoder = DictionaryDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             guard let game = try? decoder.decode(OGSGame.self, from: gameData), game.gameId == id else { return }
-            self.scheduleGameEndNotificationIfNecessary(oldGame: oldGame, newGame: Game(ogsGame: game))
+            let newGame = Game(ogsGame: game)
+            if newGame.gameData?.outcome != nil, oldGame.gameData?.outcome == nil, self.isCurrent {
+                self.preferences.saveNotifiedGame(id, from: data)
+            }
+            self.scheduleGameEndNotificationIfNecessary(oldGame: oldGame, newGame: newGame)
         }
     }
 

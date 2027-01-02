@@ -54,7 +54,7 @@ struct ActivityListView: View {
     var header: AnyView?
     /// How a live row shows its game. A game's popover switches as its Game
     /// Detail does, in place on Home's route; nil opens the game on Home's
-    /// route and resets the window's stacks.
+    /// route (`NavigationService.goToActiveGame(game:)`).
     var switchGame: ((Game) -> Void)?
     /// The window's connection status, which root lists and a game's
     /// popover share with the window's other carriers. Nil makes the list's
@@ -366,7 +366,7 @@ private struct ActivityListContent: View {
                 let nav = nav
                 navigation.gameOpenOverride = { [weak nav] gameID, _ in
                     nav?.closeActivity()
-                    nav?.openGame(gameID, closesNewGame: true)
+                    nav?.openGame(gameID)
                 }
             }
         }
@@ -763,7 +763,7 @@ private struct ActivityListContent: View {
 
     private func openGame(_ gameID: Int) {
         closeList()
-        nav.openGame(gameID, closesNewGame: true)
+        nav.openGame(gameID)
     }
 
     /// The inbox's route closes the list, and New game in its stack.

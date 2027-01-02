@@ -683,8 +683,7 @@ typealias ActivityFocus = ResultFocus<String, ActivityFocusControl>
 
 /// What an accepted challenge, or a started Rengo game, does next.
 enum ActivityAcceptRule: Equatable {
-    /// A live game: the list closes, then the game opens with
-    /// `closesNewGame: true`.
+    /// A live game: the list closes, and the game opens.
     case closeAndOpen(gameID: Int)
     /// A correspondence game: the list stays, showing the outcome.
     case stay(outcome: ActivityOutcome)

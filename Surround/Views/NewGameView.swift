@@ -562,7 +562,7 @@ struct NewGameView: View {
     }
 
     private func gameFound() -> (Int) -> Void {
-        let open = nav.openerForChallenge(closesNewGame: true)
+        let open = nav.openerForChallenge()
         return { [weak nav, weak ogs, account] gameID in
             guard ogs?.accountIdentity == account else { return }
             nav?.announce(.init(

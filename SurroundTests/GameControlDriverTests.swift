@@ -146,7 +146,9 @@ final class GameControlDriverTests: XCTestCase {
         let names = Contract.ConnectionCommand.allCases.map(\.rawValue)
         XCTAssertEqual(names, ["com.honganhkhoa.Surround.debug.connection.drop",
                                "com.honganhkhoa.Surround.debug.connection.restore",
-                               "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay"])
+                               "com.honganhkhoa.Surround.debug.connection.pass-unreachable-delay",
+                               "com.honganhkhoa.Surround.debug.connection.answer-game-fetches",
+                               "com.honganhkhoa.Surround.debug.connection.answer-player-searches"])
         XCTAssertTrue(Set(names).isDisjoint(with: Contract.SuperchatCommand.allCases.map(\.rawValue)))
     }
 }

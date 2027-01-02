@@ -183,17 +183,14 @@ final class AppWindowCoordinator: ObservableObject {
         guard let id = route.ogsGameID, !focusGame(.game(id)), openings[.game(id)] == nil else { return }
         switch source.placement(forGameLink: route) {
         case .current:
-            break
+            let stack = source.stack(for: source.rootView)
+            if let top = stack.path.last, case .failed(id)? = stack.pages[top]?.content {
+                source.retryPage(at: top, in: stack)
+            }
         case .staged(let tab):
             source.select(tab)
         case .inTab:
-            source.requestGameOpen(route)
-            // The same completion path as a Home fetch. Never complete
-            // another game or a request deferred by a covering sheet.
-            if let loaded, loaded.ogsID == id, let pending = source.pendingGameOpen,
-               pending.ogsGameID == id, pending.rootView == route.rootView {
-                source.finishGameOpen(pending, with: loaded)
-            }
+            source.requestGameOpen(route, picked: loaded)
         case .separate:
             separately(.game(id))
             return

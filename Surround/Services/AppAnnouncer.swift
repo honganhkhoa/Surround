@@ -75,6 +75,12 @@ extension AppAnnouncement.Key {
         Self("friendship.\(notice.uuidString)")
     }
 
+    /// A game's page on screen could not load its game. Each failure is its
+    /// own event, so a load that fails again is said again.
+    static func gamePageFailed(_ failure: UUID) -> Self {
+        Self("game-page.failed.\(failure.uuidString)")
+    }
+
     /// Quick Match searches the user just started, in any order.
     static func quickMatchStarted(_ entryIDs: [String]) -> Self {
         Self("quick-match.started.\(entryIDs.sorted().joined(separator: ","))")

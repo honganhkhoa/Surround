@@ -911,6 +911,10 @@ struct SingleGameView: View {
         _ plan: ConditionalMovePlan,
         onSuccess: (() -> Void)? = nil
     ) {
+        // From iOS 26 on, SwiftUI doesn't show an alert that is asked for
+        // while a bar button's popover is open, such as Conditional moves,
+        // and leaves its flag on. Off again, it can show the next failure.
+        showingConditionalMoveSubmissionError = false
         conditionalMoveRequest.performRequest(
             gameID: game.ID,
             accountID: ogs.user?.id,
@@ -1115,7 +1119,7 @@ struct SingleGameView: View {
     // Opening chat never focuses the field; the keyboard appears only when
     // the field is tapped. Sharing a variation still requests focus itself.
     private var conversationPanel: some View {
-        ChatLog(game: game, session: chatSession, selection: chatSelection,
+        ChatLog(game: game, session: chatSession, page: chatPage, selection: chatSelection,
                 pointerPreview: Binding(get: { hoveredChatItem }, set: { item in
                     // Recheck after the hover delay. A blocked preview must
                     // not spring up when the player clears the stone.
@@ -1709,7 +1713,7 @@ struct SingleGameView: View {
             if estimated { clearChatPreview() }
         }
         .onChange(of: showsChatPanel, initial: true) { _, visible in
-            if visible { game.markAllChatAsRead() }
+            if visible && !chatSession.isWithAnotherPage(than: chatPage) { game.markAllChatAsRead() }
         }
         .onChange(of: allowsChatHover) { _, allowed in
             if !allowed { hoveredChatItem = nil }

@@ -52,7 +52,7 @@ final class OGSGameLinkTests: XCTestCase {
         main.home.showingNewGameView = true
         pick(other)
         XCTAssertTrue(main.home.showingNewGameView)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertEqual(requests, [.game(53)])
         main.home.showingNewGameView = false
         main.showHomeGame(NavigationProbe.game(52))
@@ -69,7 +69,7 @@ final class OGSGameLinkTests: XCTestCase {
         XCTAssertEqual(main.rootView, .home)
         XCTAssertEqual(activations, 1)
         XCTAssertEqual(home.pages[.homeGame]?.ticket, ticket)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         XCTAssertTrue(home.hasStagedStone)
     }
 
@@ -87,8 +87,8 @@ final class OGSGameLinkTests: XCTestCase {
             }
         }
         XCTAssertEqual(raised, ["game", "main"])
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 55)
-        XCTAssertNil(game.pendingGameOpen)
+        XCTAssertEqual(main.gameLoading(in: .home), 55)
+        XCTAssertFalse(game.isLoadingTabGame)
         XCTAssertNil(windows.waiting)
     }
 
@@ -102,12 +102,39 @@ final class OGSGameLinkTests: XCTestCase {
         windows.openLocalGame(route, in: main, loaded: loaded) { _ in XCTFail("Idle main") }
         XCTAssertEqual(main.rootView, .home)
         XCTAssertTrue(main.stack(for: .home).pages[.homeGame]?.game === loaded)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
 
         let other = NavigationService()
         windows.openLocalGame(route, in: other, loaded: NavigationProbe.game(57)) { _ in XCTFail("Idle main") }
-        XCTAssertTrue(other.stack(for: .home).path.isEmpty)
-        XCTAssertEqual(other.pendingGameOpen?.ogsGameID, 56)
+        XCTAssertEqual(other.stack(for: .home).path, [.homeGame])
+        XCTAssertEqual(other.gameLoading(in: .home), 56)
+    }
+
+    @MainActor
+    func testLocalLinkRetriesOnlyTheFailedPage() throws {
+        let windows = AppWindowCoordinator(focus: .init())
+        let main = NavigationService(), loads = ControlledGameLoads()
+        main.gameLoader = loads.loader
+        let route = try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 57))
+        let stack = main.stack(for: .publicGames)
+        func open() {
+            windows.openLocalGame(route, in: main) { _ in XCTFail("Stay on this page") }
+        }
+
+        open()
+        open()
+        XCTAssertEqual(loads.started, [57])
+        loads.fail(57)
+        XCTAssertNil(main.gameLoading(in: .publicGames))
+        open()
+        XCTAssertEqual(stack.path, [.publicGame])
+        XCTAssertEqual(main.gameLoading(in: .publicGames), 57)
+        XCTAssertEqual(loads.started, [57, 57])
+        let board = NavigationProbe.game(57)
+        loads.answer(57, with: board)
+        open()
+        XCTAssertTrue(main.publicGamesGame === board)
+        XCTAssertEqual(loads.started, [57, 57])
     }
 
     func testPasteAndDropRejectAnythingExceptOneAbsoluteHTTPSGameLink() throws {
@@ -144,16 +171,16 @@ final class OGSGameLinkTests: XCTestCase {
         hub.connect(dedicated, owner: UUID()) { focused += 1 }
         XCTAssertTrue(hub.handle(url: url, from: main))
         XCTAssertEqual(focused, 1)
-        XCTAssertNil(main.pendingGameOpen)
+        XCTAssertFalse(main.isLoadingTabGame)
         let other = try XCTUnwrap(NavigationProbe.game(14).ogsURL)
         XCTAssertTrue(hub.handle(url: other, from: main, ownGames: [14: NavigationProbe.game(14)]))
         XCTAssertEqual(main.rootView, .home)
-        XCTAssertEqual(main.pendingGameOpen?.ogsGameID, 14)
+        XCTAssertEqual(main.gameLoading(in: .home), 14)
         XCTAssertTrue(hub.handle(url: other, from: main))
         XCTAssertEqual(main.rootView, .publicGames)
-        let pending = main.pendingGameOpen?.id
+        let pending = main.stack(for: .publicGames).pages[.publicGame]?.ticket
         XCTAssertFalse(hub.handle(url: URL(fileURLWithPath: "/game/5"), from: main))
-        XCTAssertEqual(main.pendingGameOpen?.id, pending)
+        XCTAssertEqual(main.stack(for: .publicGames).pages[.publicGame]?.ticket, pending)
     }
 
     @MainActor
@@ -287,7 +314,7 @@ final class OGSGameLinkTests: XCTestCase {
         let item = try XCTUnwrap(GameLinkDrop.Item([NSItemProvider(object: url as NSURL)]))
         let window = UUID()
         func target(_ id: UUID, account: Int = 71, game: Int? = 19) -> GameLinkDrop.Destination {
-            .init(window: id, accountID: account, root: .home, path: [.homeGame], gameID: game, pendingOpen: nil)
+            .init(window: id, accountID: account, root: .home, path: [.homeGame], gameID: game, ticket: nil)
         }
         var drop = GameLinkDrop()
         let original = target(window)

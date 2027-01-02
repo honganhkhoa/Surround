@@ -424,6 +424,27 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// `several` on Home, with the bar: a link to a public game, in a tab
+    /// that the window has not shown yet. The tab comes with the game, no bar
+    /// shows, and Back brings the list and the bar. On iPadOS 27.2 the bar
+    /// once went inside the tab's first layout. SwiftUI then took the list it
+    /// had just laid out for the way back from the game, and the list showed
+    /// without it.
+    func testALinksGameShowsInATabNotShownBefore() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let app = launch(.several)
+        barLead(in: app)
+        let gameID = SurroundUITestContract.screenshotPublicGameID
+        XCUIDevice.shared.system.open(URL(string: "surround://publicGames/\(gameID)")!)
+        element(ID.gameDetail(gameID), in: app)
+        assertNoBar("A link's game", in: app)
+        backFromGame(gameID, to: ID.screenPublicGames, titled: "Public live games", in: app)
+        barLead(in: app)
+        #endif
+    }
+
     /// `several`: New game's sheet covers Home, and the bar waits under it,
     /// listed but not hittable, until Close. Phones and the Duo: the bar.
     /// An iPad, in portrait with its sidebar hidden: the floating bar, under
@@ -1919,32 +1940,6 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         assertLeads("live \(itemID)", in: app, file: file, line: line)
     }
 
-    /// Whether a docked software keyboard shows, from one snapshot of it:
-    /// more than 100 pt across its shorter side, which the shortcuts bar a
-    /// connected hardware keyboard leaves isn't. A keyboard that leaves as it
-    /// is read, after Cancel, reads as none. A snapshot gives the keyboard's
-    /// frame in its own window's coordinates, turned with a phone in
-    /// landscape, so only its size is read.
-    private func showsDockedKeyboard(in app: XCUIApplication) -> Bool {
-        guard let size = listedSnapshot(of: app.keyboards.firstMatch)?.frame.size else { return false }
-        return min(size.width, size.height) > 100
-    }
-
-    /// The docked software keyboard's frame, as SidebarKeyboardUITests reads
-    /// it: taller than 100 pt, across most of the window, along its bottom
-    /// edge. Nil for none, and for the shortcuts bar alone that a connected
-    /// hardware keyboard leaves. Read while the keyboard rises or stays,
-    /// once a snapshot has found it docked.
-    private func dockedKeyboardFrame(in app: XCUIApplication) -> CGRect? {
-        guard showsDockedKeyboard(in: app) else { return nil }
-        let frame = app.keyboards.firstMatch.frame
-        let window = windowFrame(in: app)
-        guard frame.height > 100, frame.minX >= window.minX - 1, frame.maxX <= window.maxX + 1,
-              frame.width >= window.width * 0.6, window.maxY - frame.maxY >= -1,
-              window.maxY - frame.maxY <= 100 else { return nil }
-        return frame
-    }
-
     /// The window's tab bar along its bottom edge, which phones have. An
     /// iPad's floats at the top, the Duo's rail runs the window's height
     /// beside the content, and a Max iPhone in landscape keeps its tabs in a
@@ -2185,7 +2180,8 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         let board = readBoard(of: historyGameID, withAccessory: withAccessory, in: app, file: file, line: line) {
             self.tap(gameRow, description: "The finished game in its opponent's history", in: app, file: file, line: line)
         }
-        backFromGame(historyGameID, to: ID.screenPlayerProfile, in: app, file: file, line: line)
+        backFromGame(historyGameID, to: ID.screenPlayerProfile, titled: historyOpponentName, in: app,
+                     file: file, line: line)
         navigateBackFromPlayerProfile(in: app, file: file, line: line)
         element(ID.screenHome, in: app, file: file, line: line)
         if withAccessory { barLead(in: app, file: file, line: line) }
@@ -2238,12 +2234,13 @@ final class ActivityBarUITests: SurroundJourneyUITestCase {
         return row
     }
 
-    /// Back from a game to the screen under it.
-    private func backFromGame(_ gameID: Int, to screen: String, in app: XCUIApplication,
+    /// Back from a game to the screen under it. iOS 18 names Back after that
+    /// screen's title.
+    private func backFromGame(_ gameID: Int, to screen: String, titled title: String, in app: XCUIApplication,
                               file: StaticString = #filePath, line: UInt = #line) {
         let backs = app.buttons.matching(NSPredicate(
-            format: "identifier IN %@ OR (identifier != %@ AND label == %@)",
-            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, "Back"
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, title, "Back"
         ))
         var back: XCUIElement?
         XCTAssertTrue(pollUntil(timeout: 10) {

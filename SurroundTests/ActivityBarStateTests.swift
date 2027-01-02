@@ -74,7 +74,7 @@ final class ActivityBarStateTests: XCTestCase {
     }
 
     private final class SilentNavigator: ActivityNavigating {
-        func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void { { _ in } }
+        func openerForChallenge() -> (Int) -> Void { { _ in } }
         func announce(_ announcement: AppAnnouncement) {}
     }
 

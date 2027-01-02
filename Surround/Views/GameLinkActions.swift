@@ -137,7 +137,7 @@ struct GameLinkReceiver: ViewModifier {
     private var destination: GameLinkDrop.Destination {
         .init(window: nav.announcerWindow, accountID: ogs.user?.id, root: nav.rootView,
               path: stack.path, gameID: stack.path.last.flatMap { stack.pages[$0]?.gameID },
-              pendingOpen: nav.pendingGameOpen?.id)
+              ticket: stack.path.last.flatMap { stack.pages[$0]?.ticket })
     }
 
     private var accepts: Bool {

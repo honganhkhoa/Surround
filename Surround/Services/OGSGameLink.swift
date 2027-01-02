@@ -104,7 +104,7 @@ struct GameLinkDrop {
         let root: RootView
         let path: [StackRoute]
         let gameID: Int?
-        let pendingOpen: UUID?
+        let ticket: LoadTicket?
     }
 
     struct Request: Identifiable {

@@ -6,12 +6,12 @@
 //  and on iPadOS 18: the custom bar, which each screen of a tab's stack draws
 //  in a bottom inset that is always there, and SwiftUI's bottom accessory on
 //  MainView's TabView from iOS 26.1. Both decide in body from the window's
-//  bar state, the host policy and the registry's settled place, and the
-//  custom bar also from the docked keyboard's notifications, from whether a
-//  screen keeps the tab bar away and, on iPad, from the sidebar's observable
-//  copy (`ActivityBarHostState.shownBar`), never from geometry, and each
-//  draws exactly the value its decision came from. Neither presents anything:
-//  the bar's taps go through NavigationService, and Activity opens from
+//  bar state, the host policy, the registry's settled place and whether a
+//  screen keeps the tab bar away, and the custom bar also from the docked
+//  keyboard's notifications and, on iPad, from the sidebar's observable copy
+//  (`ActivityBarHostState.shownBar`), never from geometry, and each draws
+//  exactly the value its decision came from. Neither presents anything: the
+//  bar's taps go through NavigationService, and Activity opens from
 //  MainView's presenters.
 //
 
@@ -248,13 +248,16 @@ private struct ActivityCustomBarInset: ViewModifier {
 /// and the tab bar's minimize behavior, `.never` on iOS 26. Both are always
 /// attached, so the TabView keeps one identity; only their arguments
 /// change. The accessory is enabled while the policy says so, the registry
-/// doesn't hide the selected tab and the window's bar state has content. A
+/// doesn't hide the selected tab, no screen of that tab keeps the tab bar
+/// away, on top or on its way out, and the window's bar state has content. A
 /// docked keyboard already hides it with the tab bar, so the keyboard isn't
 /// an input. Elsewhere (iOS 18 and 26.0, which the custom bar serves) the
 /// accessory is never enabled.
 struct ActivityBottomAccessoryHost: ViewModifier {
     @ObservedObject var bar: ActivityBarState
     @ObservedObject var places: ActivityPlaceRegistry
+    /// The tabs' stacks, whose screens say whether the tab bar is away.
+    @ObservedObject var tabStacks: SwiftUITabStacks
     /// The selected tab, read directly (`nav.rootView`). The registry is
     /// settled per tab, so a newly selected tab whose top screen is a game
     /// clears the bar in the same pass; a copy settled a turn later would
@@ -269,9 +272,10 @@ struct ActivityBottomAccessoryHost: ViewModifier {
     @State private var afterLaunch = false
     #endif
 
-    init(bar: ActivityBarState, places: ActivityPlaceRegistry, root: RootView) {
+    init(bar: ActivityBarState, places: ActivityPlaceRegistry, tabStacks: SwiftUITabStacks, root: RootView) {
         _bar = ObservedObject(wrappedValue: bar)
         _places = ObservedObject(wrappedValue: places)
+        _tabStacks = ObservedObject(wrappedValue: tabStacks)
         self.root = root
     }
 
@@ -285,7 +289,8 @@ struct ActivityBottomAccessoryHost: ViewModifier {
         let hosts = ActivityHostPolicy.hosts(for: facts, overrides: overrides)
         let barContent = ActivityBarHosting.content(bar, placement: hosts.connectionStatus)
         let state = ActivityBarHostState(facts: facts, overrides: overrides,
-                                         placeHidesBar: places.hidesActivity(in: root), hasContent: barContent != nil)
+                                         placeHidesBar: places.hidesActivity(in: root), hasContent: barContent != nil,
+                                         isTabBarAway: tabStacks.screensHideTabBar(in: root))
         let drawn = lastDrawn.keep(barContent)
         content
             .activityBottomAccessory(isEnabled: state.shownBar == .swiftUIAccessory) {

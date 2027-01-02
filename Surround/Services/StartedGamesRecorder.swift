@@ -4,14 +4,14 @@
 //
 //  The live games that start while a window is open, for the in-game
 //  control's "Game started" (ActivityModel.gameControl). A game counts from
-//  when it first appears among the window's live games until the window
-//  shows or opens it, or for ActivityModel.startedLeadDuration. The games of
-//  the window's first overview load, and of the first load after an account
-//  change, were already running, so they never count. A load counts only if
-//  it applied an overview: one that failed lists no games, or the last
-//  launch's, so the recorder waits for the next. One per window, held by
-//  NavigationService; MainView attaches it. Main thread by convention, like
-//  its owner.
+//  when it first appears among the window's live games until it has been in
+//  front in the window, or for ActivityModel.startedLeadDuration. The games
+//  of the window's first overview load, and of the first load after an
+//  account change, were already running, so they never count. A load counts
+//  only if it applied an overview: one that failed lists no games, or the
+//  last launch's, so the recorder waits for the next. One per window, held
+//  by NavigationService; MainView attaches it. Main thread by convention,
+//  like its owner.
 //
 
 import Combine
@@ -32,7 +32,7 @@ final class StartedGamesRecorder {
         var appliedOverviews: AnyPublisher<Int, Never>
         /// The user's live games.
         var liveGameIDs: AnyPublisher<Set<Int>, Never>
-        /// The games the window shows or is about to open.
+        /// The games the window has shown or is about to show.
         var openedGameIDs: AnyPublisher<Set<Int>, Never>
     }
 
@@ -62,7 +62,7 @@ final class StartedGamesRecorder {
     private var subscriptions = Set<AnyCancellable>()
 
     /// The games that started in the last `ActivityModel.startedLeadDuration`
-    /// without this window showing or opening them, by when each appeared,
+    /// and that this window hasn't had in front since, by when each appeared,
     /// in seconds since 1970, as `ActivityModel.Input.startedGames` takes
     /// them.
     var startedGames: [Int: TimeInterval] {
@@ -114,15 +114,17 @@ final class StartedGamesRecorder {
         announcedGameIDs.insert(gameID).inserted
     }
 
-    /// The games a window shows or is about to open: the user's own live
-    /// games a visible Game Detail shows, a pending open, and Home's game.
+    /// The games a window has shown or is about to show: the user's own live
+    /// games that a Game Detail has had in front, and the game on the page in
+    /// front, whether or not it has come. The list of live games can name a
+    /// new one a second after its page showed it, and the person may have
+    /// left by then.
     static func openedGameIDs(in navigation: NavigationService) -> AnyPublisher<Set<Int>, Never> {
-        Publishers.CombineLatest3(
-            navigation.$gameDetailNotificationContexts.map(NavigationService.ownLiveGameIDs(in:)),
-            navigation.$pendingGameOpen.map { $0?.ogsGameID },
-            navigation.homesGameIDs
+        Publishers.CombineLatest(
+            navigation.ownLiveGameIDsInFront.scan(Set<Int>()) { $0.union($1) },
+            navigation.gameIDInFront
         )
-        .map { shown, pending, home in shown.union([pending, home].compactMap { $0 }) }
+        .map { shown, inFront in shown.union([inFront].compactMap { $0 }) }
         .removeDuplicates()
         .eraseToAnyPublisher()
     }

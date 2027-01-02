@@ -167,20 +167,21 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// A link, as a notification's tap and a found match are, can arrive
     /// while a game you watch shows a sheet, a popover or a dialog of its
     /// own: its Settings, a clock's details, or Analyze's "Delete branch?".
-    /// The link's open resets the stacks, which closed that with the
+    /// The link's open used to reset the stacks, which closed that with the
     /// watched game while the link's game was pushed on Home's route, and
-    /// the new game's control could again open nothing. Such an open now
-    /// closes what the screens present first, and runs once it has gone.
+    /// the new game's control could again open nothing. An open now closes
+    /// what the screens present first, runs once it has gone, and leaves the
+    /// watched game in its tab.
     ///
     /// With multiple windows, a local analysis branch protects the original
     /// window. The link opens elsewhere and the confirmation stays with the
     /// study. A clock or Settings alone does not protect the window.
     ///
-    /// A link in the same window also pops the watched game as it opens the
-    /// other tab. On an iPhone before iOS 27 that used to leave the tab
-    /// bar on screen, with or without anything presented: over the game's
-    /// bottom bar on iOS 26, where the control then took no touch, and
-    /// below it on iOS 18
+    /// The link also used to pop the watched game as it opened the linked one
+    /// in another tab. On an iPhone before iOS 27 that left the tab bar on
+    /// screen, with or without anything presented: over the game's bottom
+    /// bar on iOS 26, where the control then took no touch, and below it on
+    /// iOS 18
     /// (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).
     func testTheControlOpensAfterALinkLeftWhatAWatchedGamePresents() throws {
         #if targetEnvironment(macCatalyst)
@@ -223,7 +224,7 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                 assertTheControlOpens(in: [linked], opened: "by a link", context: context,
                                       in: app, window: receiver)
             }
-            if presents == "Settings" { assertTheTabBarReturns(after: linked, context: context, in: app) }
+            if presents == "Settings" { assertTheWatchedGameStays(after: linked, context: context, in: app) }
             app.terminate()
         }
         #endif
@@ -310,6 +311,27 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         #endif
     }
 
+    /// A linked game that comes from OGS soon after its page, as most do,
+    /// shows with its control, whose popover opens, stays, closes and opens
+    /// again, and Back leads to Home's list. The game is asked to come 0.2 s
+    /// after its page was put, usually while the page still slides in, when
+    /// SwiftUI makes the game's bar items in the middle of the push. The
+    /// journey does not check the moment.
+    func testTheControlOpensInAGameThatComesAsItsPageSlidesIn() throws {
+        #if targetEnvironment(macCatalyst)
+        throw XCTSkip(Self.iOSOnly)
+        #else
+        let gameID = SurroundUITestContract.liveBannerHistoryGameID
+        let app = launchLiveBanner([SurroundUITestContract.heldGameFetchesLaunchArgument,
+                                    SurroundUITestContract.gameFetchAnswerDelayLaunchArgument, "0.2"])
+        XCUIDevice.shared.system.open(URL(string: "surround://home/\(gameID)")!)
+        assertTheControlOpens(in: [gameID], opened: "as its page slid in", context: "A game that came during the push",
+                              in: app)
+        XCTAssertFalse(query(ID.gamePageLoading, in: app).exists)
+        backToHome(from: gameID, in: app)
+        #endif
+    }
+
     /// In the public game: the control's popover, Activity's correspondence
     /// row, then the control of the game the row opened, twice.
     private func assertTheControlOpensAfterActivitysRow(
@@ -359,7 +381,9 @@ final class GameControlUITests: SurroundJourneyUITestCase {
     /// A game hides the tab bar. Checked where SwiftUI's TabView draws it,
     /// on an iPhone before iOS 27: there a tab that was left could show the
     /// tab bar again over a game in another tab, and on iOS 18 the game's
-    /// control works under it all the same, so only this check sees it.
+    /// control works under it all the same. It did so as a link popped its
+    /// game, which no open does any more, so this checks the plain change of
+    /// tabs, and `StackRouterTests` such a pop.
     private func assertTheGameShowsNoTabBar(context: String, in app: XCUIApplication,
                                             file: StaticString = #filePath, line: UInt = #line) {
         if #available(iOS 27.0, *) { return }
@@ -372,29 +396,30 @@ final class GameControlUITests: SurroundJourneyUITestCase {
                        file: file, line: line)
     }
 
-    /// Whether a tab of the tab bar takes a touch.
-    private func tabBarShows(in app: XCUIApplication) -> Bool {
-        app.tabBars.buttons.allElementsBoundByIndex.contains { $0.isHittable }
-    }
-
-    /// The tab that the link left kept asking for no tab bar while the
-    /// link's game showed. Back from that game the tab bar shows on Home,
-    /// and Public games, whose game the link popped, shows its list with
-    /// the tab bar. Checked where SwiftUI's TabView draws the tab bar, as
-    /// `assertTheGameShowsNoTabBar` is. A request still kept from the
-    /// popped game would hide the tab bar for a third of a second as the
-    /// tab returns, which only a screen recording shows reliably.
-    private func assertTheTabBarReturns(after gameID: Int, context: String, in app: XCUIApplication,
-                                        file: StaticString = #filePath, line: UInt = #line) {
-        if #available(iOS 27.0, *) { return }
-        guard isPhone else { return }
+    /// Back from the link's game leads to Home. Public games still shows the
+    /// game you watched, and Back from it leads to the list. Where SwiftUI's
+    /// TabView draws the tab bar, as `assertTheGameShowsNoTabBar` checks, both
+    /// lists show it and the game doesn't.
+    private func assertTheWatchedGameStays(after gameID: Int, context: String, in app: XCUIApplication,
+                                           file: StaticString = #filePath, line: UInt = #line) {
+        var readsTheTabBar = isPhone
+        if #available(iOS 27.0, *) { readsTheTabBar = false }
         backToHome(from: gameID, in: app, file: file, line: line)
-        XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "\(context): Home's list shows the tab bar",
-                      file: file, line: line)
+        if readsTheTabBar {
+            XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "\(context): Home's list shows the tab bar",
+                          file: file, line: line)
+        }
         selectMainNavigation(ID.navigationPublicGames, in: app)
+        let watched = element(ID.gameDetail(publicGameID), in: app, file: file, line: line)
+        XCTAssertTrue(pollUntil(timeout: 10) { watched.isHittable },
+                      "\(context): Public games still shows the game you watched", file: file, line: line)
+        assertTheGameShowsNoTabBar(context: "\(context), the game you watched", in: app, file: file, line: line)
+        keepScreenshot("\(context) – the game you watched, after the link", in: app)
+        tapBack(toPageTitled: "Public live games", in: app, file: file, line: line)
         element(ID.screenPublicGames, in: app, matching: .scrollView, file: file, line: line)
-        XCTAssertFalse(query(ID.gameDetail(publicGameID), in: app).exists,
-                       "\(context): the link popped the game you watched", file: file, line: line)
+        guard readsTheTabBar else { return }
+        XCTAssertTrue(pollUntil(timeout: 5) { tabBarShows(in: app) }, "\(context): Public games' list shows the tab bar",
+                      file: file, line: line)
         XCTAssertFalse(pollUntil(timeout: 2) { !tabBarShows(in: app) },
                        "\(context): Public games' list keeps the tab bar", file: file, line: line)
         keepScreenshot("\(context) – Public games after the link", in: app)
@@ -1337,24 +1362,26 @@ final class GameControlUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(publicGameID), in: app, file: file, line: line)
     }
 
-    /// Back from a game to Home, on whose route the game was. iOS 18 names
-    /// Back after Home's title, which the control's base form shares.
+    /// Back from a game to Home, on whose route the game was.
     private func backToHome(from gameID: Int, in app: XCUIApplication,
                             file: StaticString = #filePath, line: UInt = #line) {
-        let backs = app.navigationBars.buttons.matching(NSPredicate(
-            format: "identifier == %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
-            "BackButton", ID.gameActiveGamesButton, "Active games", "Back"
-        ))
-        var back: XCUIElement?
-        XCTAssertTrue(pollUntil(timeout: 10) {
-            back = backs.allElementsBoundByIndex.first { $0.isHittable }
-            return back != nil
-        }, "Expected the game's Back", file: file, line: line)
-        guard let back else { return }
-        tap(back, description: "Back to Home", in: app, file: file, line: line)
+        tapBack(toPageTitled: "Active games", in: app, file: file, line: line)
         element(ID.screenHome, in: app, file: file, line: line)
         XCTAssertTrue(pollUntil(timeout: 10) { !query(ID.gameDetail(gameID), in: app).exists },
                       "Back returns to Home, on whose route the game was", file: file, line: line)
+    }
+
+    /// Taps a game's Back. iOS 18 names it after the page below, and the
+    /// control's base form shares Home's title. In the Duo's wide poses the
+    /// game draws its own.
+    private func tapBack(toPageTitled title: String, in app: XCUIApplication,
+                         file: StaticString = #filePath, line: UInt = #line) {
+        let back = visibleBack(NSPredicate(
+            format: "identifier IN %@ OR (identifier != %@ AND (label == %@ OR label == %@))",
+            ["BackButton", ID.gameBack], ID.gameActiveGamesButton, title, "Back"
+        ), in: app, description: "the game's Back", file: file, line: line)
+        guard let back else { return }
+        tap(back, description: "Back to \(title)", in: app, file: file, line: line)
     }
 
     /// Turns the device and waits until the window has the new shape and

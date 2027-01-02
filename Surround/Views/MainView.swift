@@ -174,9 +174,19 @@ struct MainView: View {
             .environment(\.gameControlWindowClass, environment.gameControlWindowClass)
     }
 
+    /// What a tab starts over for: another account, or another page of the
+    /// Web version.
+    private func identity(of root: RootView) -> Int? {
+        switch root {
+        case .privateMessages, .profile: ogs.user?.id
+        case .browser, .forums: nav.webPage
+        default: nil
+        }
+    }
+
     private func hostedTabContent(_ root: RootView, in window: EnvironmentValues?) -> AnyView {
         AnyView(windowEnvironment(root.navigationView(in: nav)
-            .id(root == .privateMessages || root == .profile ? ogs.user?.id : nil))
+            .id(identity(of: root)))
             .environment(\.windowEnvironment, window)
             .modifier(AppReviewHostedPresentation(root: root))
             .environment(\.appReviewCoordinator, environment.appReviewCoordinator)
@@ -201,6 +211,7 @@ struct MainView: View {
                 isLoggedIn: ogs.isLoggedIn,
                 messagesBadgeCount: messagesBadgeCount,
                 onAccountSheet: { nav.main.accountSheet = $0 },
+                reportTopRoute: nav.reportTopRoute(of:to:),
                 content: { hostedTabContent($0, in: window) },
                 activityPlaces: nav.activityPlaces,
                 activityBar: nav.activityBar,
@@ -302,7 +313,7 @@ struct MainView: View {
             #endif
             TabSection("OGS") {
                 Tab(value: RootView.browser) {
-                    RootView.browser.navigationView(in: nav)
+                    RootView.browser.navigationView(in: nav).id(identity(of: .browser))
                 } label: {
                     RootView.browser.label
                 }
@@ -325,7 +336,7 @@ struct MainView: View {
         }
         #else
         .modifier(ActivityBottomAccessoryHost(bar: nav.activityBar, places: nav.activityPlaces,
-                                              root: nav.rootView))
+                                              tabStacks: nav.swiftUITabStacks, root: nav.rootView))
         // Each tab's stack asks this tab bar for its screens, and only the
         // selected tab's screens count
         // (`StackRouter.hidesTabBar(tabIsSelected:selectedTabHidesTabBar:)`).

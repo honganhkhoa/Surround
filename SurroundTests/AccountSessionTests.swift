@@ -270,7 +270,7 @@ final class AccountSessionTests: XCTestCase {
         XCTAssertEqual(raised, 0)
         windows.open(turn)
         XCTAssertEqual(raised, 1)
-        XCTAssertNil(settings.pendingGameOpen)
+        XCTAssertFalse(settings.isLoadingTabGame)
         focus.remove(settings.announcerWindow, owner: panel)
         XCTAssertEqual(notice(), .quiet)
     }

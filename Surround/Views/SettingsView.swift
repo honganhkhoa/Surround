@@ -111,7 +111,8 @@ struct SettingsView: View {
                     AppNavigationLink(
                         destination: OGSBrowserView(
                             initialURL: URL(string: "\(OGSService.ogsRoot)/sign-in")!,
-                            showsURLBar: true
+                            showsURLBar: true,
+                            closesOnSignIn: true
                         )
                         .navigationBarTitleDisplayMode(.inline)
                     ) {

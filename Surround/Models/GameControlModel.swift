@@ -1517,12 +1517,11 @@ enum GameControlSwitch: Equatable {
     /// route's game changes inside `animation`, and no stack resets. On
     /// Home's route the window changes it
     /// (`NavigationService.switchHomesGame(to:in:)`), a pick on Home: an
-    /// older open, on its way to Home or waiting for the window to be
-    /// cleared, ends so that it can't replace this one. At a stack's root,
-    /// `show` changes it. Through Home, `goToActiveGame(game:)` closes
-    /// tracked sheets and the account sheet, sends every other tab back to
-    /// its root and shows the game on Home's route with the picker allowed,
-    /// once the window is no longer covered.
+    /// open that waits for the window to be cleared ends, so that it can't
+    /// replace this one. At a stack's root, `show` changes it. Through Home,
+    /// `goToActiveGame(game:)` closes tracked sheets and the account sheet
+    /// and shows the game on Home's route with the picker allowed, once the
+    /// window is no longer covered. The other tabs keep their screens.
     ///
     /// - Parameters:
     ///   - route: The Game Detail's route, as this rule was made for it.

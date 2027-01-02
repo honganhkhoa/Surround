@@ -30251,7 +30251,7 @@
       }
     },
     "Check your connection and try again. The game may no longer be available." : {
-      "comment" : "Recovery guidance after a biography-linked game fails to load; availability is uncertain, so do not state that the game was deleted.",
+      "comment" : "Guidance on a game's own page when the game could not be loaded, however it was opened; availability is uncertain, so do not state that the game was deleted.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -63871,89 +63871,6 @@
         }
       }
     },
-    "Opening game…" : {
-      "comment" : "Accessible loading state shown while a deep-linked game is fetched",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Partie wird geöffnet …"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abriendo partida…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouverture de la partie…"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Membuka permainan…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対局を開いています…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "대국을 여는 중…"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Membuka permainan…"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrindo partida…"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A abrir a partida…"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "กำลังเปิดเกม…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang mở ván đấu…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在打开对局…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在開啟對局…"
-          }
-        }
-      }
-    },
     "Opening the link here can discard an unplayed stone or unsent message." : {
       "comment" : "Warning before replacing the current game in this window.",
       "localizations" : {
@@ -75234,7 +75151,7 @@
       }
     },
     "Retry" : {
-      "comment" : "Retries opening a game from a deep link",
+      "comment" : "Button that repeats a request that failed, or tries to reach OGS again.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -88058,89 +87975,6 @@
         }
       }
     },
-    "The game may have ended or could not be loaded. Please try again." : {
-      "comment" : "Explains why a deep-linked game could not be opened",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Partie ist möglicherweise beendet oder konnte nicht geladen werden. Versuche es bitte erneut."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Es posible que la partida haya terminado o que no se haya podido cargar. Inténtalo de nuevo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La partie est peut-être terminée ou n’a pas pu être chargée. Veuillez réessayer."
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permainan mungkin sudah berakhir atau tidak dapat dimuat. Silakan coba lagi."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対局が終了したか、読み込めなかった可能性があります。もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "대국이 종료되었거나 불러오지 못했을 수 있습니다. 다시 시도해 주세요."
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permainan mungkin telah tamat atau tidak dapat dimuatkan. Sila cuba lagi."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A partida pode ter terminado ou talvez não tenha sido possível carregá-la. Tente novamente."
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A partida pode ter terminado ou não ter sido possível carregá-la. Tente novamente."
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "เกมอาจจบลงแล้วหรือไม่สามารถโหลดได้ โปรดลองอีกครั้ง"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ván đấu có thể đã kết thúc hoặc không tải được. Vui lòng thử lại."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对局可能已结束或无法加载。请重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "對局可能已結束或無法載入。請再試一次。"
-          }
-        }
-      }
-    },
     "The moderator ended this chat." : {
       "localizations" : {
         "de" : {
@@ -92732,7 +92566,7 @@
       }
     },
     "Try again" : {
-      "comment" : "Button to retry loading a player profile.",
+      "comment" : "Button that loads again what could not be loaded: a player's profile, a game's page, or prices.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -93400,7 +93234,7 @@
       }
     },
     "Unable to load game" : {
-      "comment" : "Title shown when a game linked from a player biography cannot be fetched.",
+      "comment" : "Title of a game's own page when the game could not be loaded, however it was opened. VoiceOver says it too.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -93644,89 +93478,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法載入個人檔案"
-          }
-        }
-      }
-    },
-    "Unable to open game" : {
-      "comment" : "Title of the alert shown when a deep-linked game cannot be opened",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Partie kann nicht geöffnet werden"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo abrir la partida"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’ouvrir la partie"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tidak dapat membuka permainan"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対局を開けません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "대국을 열 수 없음"
-          }
-        },
-        "ms" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Permainan tidak dapat dibuka"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível abrir a partida"
-          }
-        },
-        "pt-PT" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível abrir a partida"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ไม่สามารถเปิดเกมได้"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không thể mở ván đấu"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法打开对局"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法開啟對局"
           }
         }
       }

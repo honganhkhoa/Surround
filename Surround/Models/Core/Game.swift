@@ -1744,6 +1744,13 @@ class Game: ObservableObject, Identifiable, CustomDebugStringConvertible, Equata
         chatLinesToReplay = []
     }
 
+    /// OGS may have sent some of the lines to the signed-in account alone, and
+    /// that account has gone. The next connection sends the chat for the new one.
+    func removeChatOfEarlierAccount() {
+        chatLinesToReplay = Set(chatLog.map(\.id))
+        removeChatLinesToReplay()
+    }
+
     private func removeChatLinesToReplay() {
         chatReplayCheck?.cancel()
         let old = visibleChatLog, gone = chatLinesToReplay

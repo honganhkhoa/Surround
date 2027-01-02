@@ -75,12 +75,6 @@ struct HomeView: View {
     private var storedDisplayMode = GameCell.CellDisplayMode.full
     #endif
 
-    @State private var openingGameRequestID: UUID?
-    @State private var failedGameOpen: PendingGameOpen?
-    /// Resolves the window's pending game open while it is Home's, with the
-    /// request it resolves.
-    @State private var pendingGameOpenTask: (requestID: UUID, task: Task<Void, Never>)?
-
     @State var recentFinishedGames: [Game] = []
     @State var recentFinishedCancellable: AnyCancellable?
     @State private var recentFinishedLoadState: RecentFinishedGamesLoadState
@@ -716,114 +710,6 @@ struct HomeView: View {
         }
     }
 
-    @MainActor
-    private func resolvePendingGameOpen(_ request: PendingGameOpen) async {
-        guard request.rootView == .home,
-              nav.pendingGameOpen?.id == request.id else {
-            return
-        }
-
-        // A newer token owns all transient routing UI immediately, even when
-        // the cancelled request's publisher takes a moment to unwind.
-        openingGameRequestID = nil
-        failedGameOpen = nil
-
-        do {
-            let resolver = GameOpenResolver<Game>(
-                activeGame: { gameID in
-                    guard let game = ogs.activeGames[gameID],
-                          game.gameData != nil else {
-                        return nil
-                    }
-                    return game
-                },
-                sharedOverviewGame: { gameID in
-                    ogs.cachedOverviewGame(gameID: gameID)
-                },
-                restGame: { gameID in
-                    #if DEBUG && MAIN_APP
-                    if SurroundUITestContract.simulatesWidgetDeepLinkRouting,
-                       gameID == SurroundUITestContract.widgetRoutingMissingGameID {
-                        try await Task.sleep(
-                            nanoseconds: SurroundUITestContract
-                                .widgetRoutingRESTDelayNanoseconds
-                        )
-                    }
-                    // A link's finished game comes half a second after
-                    // another tab was chosen, while UIKit still takes Home
-                    // away. A test can't time that: its tap returns only once
-                    // the app rests.
-                    if SurroundUITestContract.simulatesWidgetDeepLinkRouting,
-                       let game = ogs.offlineUITestFinishedGames.first(where: { $0.ogsID == gameID }) {
-                        while nav.rootView == .home { try await Task.sleep(nanoseconds: 10_000_000) }
-                        try await Task.sleep(nanoseconds: 500_000_000)
-                        return game
-                    }
-                    #endif
-                    for try await game in ogs.getGameDetail(
-                        gameID: gameID
-                    ).values {
-                        return game
-                    }
-                    throw OGSServiceError.invalidJSON
-                }
-            )
-            let resolution = try await resolver.resolve(
-                gameID: request.ogsGameID,
-                onRESTRequired: {
-                    stackRouter.clearTab(for: request)
-                    openingGameRequestID = request.id
-                }
-            )
-            if openingGameRequestID == request.id {
-                openingGameRequestID = nil
-            }
-            guard !Task.isCancelled,
-                  nav.pendingGameOpen?.id == request.id else {
-                return
-            }
-            finishPendingGameOpen(request, game: resolution.game)
-        } catch {
-            if openingGameRequestID == request.id {
-                openingGameRequestID = nil
-            }
-            guard !Task.isCancelled,
-                  nav.gameOpenToFetch(in: .home)?.id == request.id else {
-                return
-            }
-            failedGameOpen = request
-        }
-    }
-
-    @MainActor
-    private func finishPendingGameOpen(
-        _ request: PendingGameOpen,
-        game: Game
-    ) {
-        guard nav.pendingGameOpen?.id == request.id else { return }
-        failedGameOpen = nil
-        nav.finishGameOpen(request, with: game)
-    }
-
-    private func retryFailedGameOpen() {
-        guard let failedGameOpen,
-              let route = AppRoute(
-                rootView: failedGameOpen.rootView,
-                ogsGameID: failedGameOpen.ogsGameID
-              ) else {
-            return
-        }
-        self.failedGameOpen = nil
-        nav.handle(route: route)
-    }
-
-    private func cancelFailedGameOpen() {
-        if let request = failedGameOpen {
-            nav.clearPendingGameOpen(id: request.id)
-        }
-        failedGameOpen = nil
-    }
-
     var shouldShowSettingsButton: Bool {
         #if os(iOS)
         if let iPadTabContext {
@@ -1081,36 +967,7 @@ struct HomeView: View {
                 #endif
             }
         }
-        .overlay {
-            if openingGameRequestID != nil {
-                ProgressView("Opening game…")
-                    .padding()
-                    .modifier(GameNoticeSurface(cornerRadius: 12))
-                    .accessibilityIdentifier(
-                        SurroundUITestContract.AccessibilityID.openingGame
-                    )
-            }
-        }
         .gameSetupProblem($preferredSettingProblem)
-        .alert(
-            "Unable to open game",
-            isPresented: Binding(
-                get: { failedGameOpen != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        cancelFailedGameOpen()
-                    }
-                }
-            )
-        ) {
-            Button("Retry", action: retryFailedGameOpen)
-                .accessibilityIdentifier(
-                    SurroundUITestContract.AccessibilityID.openGameRetry
-                )
-            Button("Cancel", role: .cancel, action: cancelFailedGameOpen)
-        } message: {
-            Text("The game may have ended or could not be loaded. Please try again.")
-        }
         .onAppear {
             isVisible = true
             loadRecentFinishedGames()
@@ -1131,8 +988,10 @@ struct HomeView: View {
         }
         .onDisappear {
             isVisible = false
-            // A route can push a game (a match found, a notification) while
-            // Appearance is open; it should not reappear on Back.
+            // An open (a match found, a notification) closes Appearance before
+            // it pushes its game, or pushes it all the same after ten seconds
+            // (`NavigationService.clear`). Appearance should not reappear on
+            // Back then.
             showingAppearance = false
             historyPreviewLoader.cancel()
         }
@@ -1180,31 +1039,6 @@ struct HomeView: View {
         .surroundTheme(theme)
         .focusedSceneValue(\.homeLayout,
                            WindowCommandHost.isSupported && isVisible && ogs.isLoggedIn ? $displayMode : nil)
-        // A Task, not a task(id:). A task(id:) doesn't run while Home's own
-        // game covers Home, so an open from that game, such as Activity's,
-        // would wait for Back. And as Home appears in a tab switch, its body
-        // runs within the switch, where a push can leave a blank page on
-        // iOS 27.2 while a popover is still closing; a Task starts after it.
-        // Home's reappearance runs this again: an open still under way
-        // carries on, and one that failed starts over, so its alert shows.
-        .onChange(of: nav.gameOpenToFetch(in: .home)?.id, initial: true) {
-            let request = nav.gameOpenToFetch(in: .home)
-            if let request, request.id == pendingGameOpenTask?.requestID { return }
-            pendingGameOpenTask?.task.cancel()
-            pendingGameOpenTask = nil
-            guard let request else {
-                // A later open took its place, or its game has come after
-                // all, so the alert of a failure goes. One that has not come
-                // up, as under Home's own game, never shows.
-                failedGameOpen = nil
-                return
-            }
-            let task = Task {
-                await resolvePendingGameOpen(request)
-                if pendingGameOpenTask?.requestID == request.id { pendingGameOpenTask = nil }
-            }
-            pendingGameOpenTask = (request.id, task)
-        }
         #if targetEnvironment(macCatalyst)
         .onChange(of: storedDisplayMode) { _, newMode in
             if allowsLocalPersistence { displayMode = newMode }
@@ -1220,9 +1054,7 @@ struct HomeView: View {
         #endif
         .accessibilityIdentifier(SurroundUITestContract.AccessibilityID.screenHome)
         .modifier(AppReviewHomePresentation(
-            isBlocked: openingGameRequestID != nil || failedGameOpen != nil
-                || recentFinishedLoadState == .loading
-                || recentFinishedLoadState == .failed
+            isBlocked: recentFinishedLoadState == .loading || recentFinishedLoadState == .failed
         ))
     }
 }

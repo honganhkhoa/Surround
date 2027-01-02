@@ -5,8 +5,8 @@
 //  The live games a window records as started. The games of its first
 //  overview load, and of the first load after an account change, were
 //  already running; a load that failed applied no overview and doesn't
-//  count. A game that appears after them counts from then until the window
-//  shows or opens it, or for 30 s, and its "Game started" is said once.
+//  count. A game that appears after them counts from then until it has been
+//  in front in the window, or for 30 s, and its "Game started" is said once.
 //
 
 import Combine
@@ -195,14 +195,98 @@ final class StartedGamesRecorderTests: XCTestCase {
         XCTAssertEqual(nav.ownLiveGameIDsOnScreen, [11])
 
         nav.requestGameOpen(AppRoute(rootView: .home, ogsGameID: 12)!)
-        XCTAssertEqual(opened, [11, 12], "A pending open.")
-        nav.clearPendingGameOpen()
+        XCTAssertEqual(opened, [11, 12], "The game Home's page is loading.")
         nav.showHomeGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(13)))
         XCTAssertEqual(opened, [11, 13], "Home's game, about to show.")
+        nav.requestGameOpen(AppRoute(rootView: .publicGames, ogsGameID: 14)!)
+        XCTAssertEqual(opened, [11, 14], "The game Public games' page is loading. Home's is left behind.")
+        nav.stack(for: .publicGames).back()
+        XCTAssertEqual(opened, [11], "Back takes that page away.")
+        nav.select(.home)
+        XCTAssertEqual(opened, [11, 13], "Home shows its game again.")
         nav.gameDetailNotificationContexts.removeAll()
         nav.stack(for: .home).back()
-        XCTAssertEqual(opened, [], "Back takes Home's game away with its page.")
+        XCTAssertEqual(opened, [11], "Back takes Home's game away with its page. A game that was on screen stays.")
         XCTAssertEqual(nav.ownLiveGameIDsOnScreen, [])
+
+        // A profile's game page, on the tab's stack.
+        let profile = nav.stack(for: .profile)
+        profile.openGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(15)), using: nav)
+        for gameID in [15, 16] {
+            nav.gameDetailNotificationContexts[UUID()] = GameDetailNotificationContext(
+                ownLiveGame: .OGS(gameID), showsLiveGameInPlay: true, tab: .profile)
+        }
+        XCTAssertEqual(opened, [11], "Game Details in a tab that isn't in front.")
+        nav.select(.profile)
+        XCTAssertEqual(opened, [11, 15], "Its tab is in front. The other leaves late: no page of the tab shows its game.")
+        profile.openGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(17)), using: nav)
+        profile.openProfile(playerID: 7)
+        nav.gameDetailNotificationContexts[UUID()] = GameDetailNotificationContext(
+            ownLiveGame: .OGS(17), showsLiveGameInPlay: true, tab: .profile)
+        XCTAssertEqual(opened, [11, 15], "A profile covers its page.")
+    }
+
+    /// The list of live games can name a new one a second after its page
+    /// showed it. The person may be in another tab by then, and has seen the
+    /// game start.
+    func testAGameThatWasOnScreenDoesNotCountOnceThePersonHasLeft() {
+        let nav = NavigationService(), window = Window(isLoading: false), gameDetail = UUID()
+        let observation = StartedGamesRecorder.openedGameIDs(in: nav).sink { window.opened.send($0) }
+        defer { observation.cancel() }
+        nav.showHomeGame(Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(12)))
+        nav.gameDetailNotificationContexts[gameDetail] = GameDetailNotificationContext(
+            ownLiveGame: .OGS(12), showsLiveGameInPlay: true, tab: .home)
+
+        nav.select(.publicGames)
+        nav.removeGameDetailNotificationContext(gameDetail)
+        window.live.send([12])
+        XCTAssertEqual(window.started, [])
+    }
+
+    /// The person accepted a live game, and opened something else before it
+    /// came. Its page stays on Home, behind another tab, and loads it, shows
+    /// it or could not load it. Nobody sees the game start there, so it
+    /// counts until its page comes to the front, also if an open shows
+    /// another game on Home first.
+    func testAGameLeftBehindOnHomeCountsWhenItStarts() throws {
+        let endings: [(ControlledGameLoads, NavigationService) -> Void] = [
+            { _, _ in },
+            { loads, nav in
+                loads.answer(12, with: Game(width: 19, height: 19, blackName: "", whiteName: "", gameId: .OGS(12)))
+                // Home was left just now, so its views can still be there.
+                nav.gameDetailNotificationContexts[UUID()] = GameDetailNotificationContext(
+                    ownLiveGame: .OGS(12), showsLiveGameInPlay: true, tab: .home)
+            },
+            { loads, _ in loads.fail(12) },
+        ]
+        for ending in endings {
+            for opensAnother in [false, true] {
+                let nav = NavigationService(), loads = ControlledGameLoads(), window = Window(isLoading: false)
+                nav.gameLoader = loads.loader
+                let observation = StartedGamesRecorder.openedGameIDs(in: nav).sink { window.opened.send($0) }
+                defer { observation.cancel() }
+
+                nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 12)))
+                XCTAssertEqual(window.opened.value, [12], "Its page is about to show it.")
+                nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 14)))
+                ending(loads, nav)
+                XCTAssertEqual(nav.stack(for: .home).pages[.homeGame]?.gameID, 12, "Home keeps the page.")
+                window.live.send([12])
+                XCTAssertEqual(window.started, [12])
+
+                if opensAnother {
+                    nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: 13)))
+                    XCTAssertEqual(window.started, [12], "Its page went without coming to the front.")
+                    // Its views leave later than its page.
+                    nav.gameDetailNotificationContexts.removeAll()
+                    XCTAssertEqual(window.started, [12])
+                } else {
+                    nav.gameDetailNotificationContexts.removeAll()
+                    nav.select(.home)
+                    XCTAssertEqual(window.started, [], "The person is on its page now.")
+                }
+            }
+        }
     }
 
     #if DEBUG
@@ -280,6 +364,30 @@ final class StartedGamesRecorderTests: XCTestCase {
 
         ogs.user = OGSUser(username: "tenuki_tom", id: 915_100)
         XCTAssertTrue(recorder.claimAnnouncement(for: gameID), "Another account starts over.")
+    }
+
+    /// An accepted game could not be loaded, and a link shows Public games as
+    /// the socket brings it after all. The window says that it started, and
+    /// its page has it.
+    func testAGameThatComesAfterItsLoadFailedIsSaidAndShown() throws {
+        let ogs = try challengeReceivedService(), nav = NavigationService(), loads = ControlledGameLoads()
+        let clock = Clock(), recorder = StartedGamesRecorder()
+        nav.attach(ogs)
+        nav.gameLoader = loads.loader
+        recorder.attach(ogs: ogs, navigation: nav, now: { clock.now })
+        let challenge = try XCTUnwrap(ogs.challengesReceived.first)
+        let gameID = SurroundUITestContract.ActivityFixtureID.acceptedGameID(challenge.id)
+
+        nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .home, ogsGameID: gameID)))
+        loads.fail(gameID)
+        nav.requestGameOpen(try XCTUnwrap(AppRoute(rootView: .publicGames, ogsGameID: 14)))
+        XCTAssertEqual(try accept(challenge, in: ogs), gameID)
+        XCTAssertEqual(recorder.startedGames, [gameID: clock.now])
+        XCTAssertNotNil(nav.homesGame)
+        XCTAssertTrue(nav.homesGame === ogs.activeGames[gameID])
+
+        nav.select(.home)
+        XCTAssertEqual(recorder.startedGames, [:], "The person sees it now.")
     }
 
     func testAFailedLoadOfTheServiceSeedsNothing() throws {

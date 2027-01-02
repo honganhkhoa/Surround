@@ -206,7 +206,7 @@ final class ConversationDraftStoreTests: XCTestCase {
         router.returnTo(.messagesConversation(firstPlayer.id))
         XCTAssertEqual(router.path, [.messagesConversation(firstPlayer.id)])
         router.back()
-        router.reset(preserving: nil)
+        router.reset()
         XCTAssertTrue(router.path.isEmpty)
         XCTAssertTrue(router.users.isEmpty)
 

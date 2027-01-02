@@ -4,7 +4,6 @@ import SafariServices
 struct PlayerAboutView: View {
     @EnvironmentObject private var navigation: StackRouter
     @EnvironmentObject private var appNavigation: NavigationService
-    @EnvironmentObject private var ogs: OGSService
     @Environment(\.openURL) private var openURL
     let profile: OGSPlayerProfile
     private let baseURL: URL
@@ -43,7 +42,7 @@ struct PlayerAboutView: View {
     private func openLink(_ url: URL) {
         switch ProfileBiographyLinkTarget.resolve(url, baseURL: baseURL) {
         case .player(let id): navigation.openProfile(playerID: id)
-        case .game(let id): navigation.openGame(gameID: id, using: appNavigation, service: ogs)
+        case .game(let id): navigation.openGame(gameID: id, using: appNavigation)
         case .external(let url): presentExternal(url)
         case .fragment(let fragment):
             var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)

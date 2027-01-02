@@ -21,7 +21,7 @@ import Foundation
 /// What the results store asks of its window.
 protocol ActivityNavigating: AnyObject {
     /// Captures this window's destination at the start of the request.
-    func openerForChallenge(closesNewGame: Bool) -> (Int) -> Void
+    func openerForChallenge() -> (Int) -> Void
     /// Speaks once per app, on behalf of this window.
     func announce(_ announcement: AppAnnouncement)
 }
@@ -410,7 +410,7 @@ final class ActivityResults: ObservableObject {
         lastAttemptID += 1
         let earlier = isRetry ? records[session]?[itemID]?.tries ?? Tries() : Tries()
         let attempt = Attempt(id: lastAttemptID, session: session, itemID: itemID, request: request,
-                              earlier: earlier, openGame: navigator?.openerForChallenge(closesNewGame: true))
+                              earlier: earlier, openGame: navigator?.openerForChallenge())
         let time = now()
         if records[session] != nil {
             records[session]?[itemID] = Record(

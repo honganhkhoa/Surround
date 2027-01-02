@@ -1597,11 +1597,12 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         )
     }
 
-    /// A link that opens a game in one tab closes its page in another. The two
+    /// A link opens a game in one tab while another tab shows it. The two
     /// pages share the game's chat, and the one that is left can say goodbye
     /// last, as on iOS 18.6 and 26.5. That once ended the chat of the page on
     /// screen: the field there showed what was typed but kept none of it, a
-    /// tap outside left the keyboard up, and Send did nothing.
+    /// tap outside left the keyboard up, and Send did nothing. The first page
+    /// stays open in its tab, and has the chat again once you are back there.
     func testALinkToTheSameGameInAnotherTabKeepsItsChat() {
         let gameID = SurroundUITestContract.liveBannerCorrespondenceGameIDs[0]
         let app = launchApp(additionalLaunchArguments: [
@@ -1612,7 +1613,7 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         element(ID.gameDetail(gameID), in: app)
         typeDraft("1", in: app)
 
-        // The first page is popped before Home's is pushed, and both have the
+        // The first page is left before Home's is pushed, and both have the
         // same identifiers. In the regular layout, as on an iPad or a large
         // phone on its side, Home's opens with its chat, as the first one's
         // was open, and a tap on Chat would close it. In the compact layout
@@ -1644,6 +1645,11 @@ final class GameContinuityUITests: SurroundJourneyUITestCase {
         guard let back = visibleGameBack(in: app) else { return }
         tap(back, description: "Back to Home", in: app)
         element(ID.screenHome, in: app)
+
+        selectMainNavigation(ID.navigationPublicGames, in: app)
+        element(ID.gameDetail(gameID), in: app)
+        typeDraft("3", in: app)
+        keepScreenshot("The first page's chat again", in: app)
     }
 
     #if !targetEnvironment(macCatalyst)

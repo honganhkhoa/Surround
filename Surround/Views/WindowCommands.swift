@@ -84,7 +84,8 @@ private struct MainWindowRestoration: ViewModifier {
     @State private var last: MainWindowBookmark?
 
     private var current: MainWindowBookmark? {
-        guard stack.tabRoot == nav.rootView, nav.pendingGameOpen == nil, nav.heldTap == nil else { return nil }
+        guard stack.tabRoot == nav.rootView, nav.heldInternalNavigation == nil, nav.heldTap == nil else { return nil }
+        if let top = stack.path.last, let page = stack.pages[top], page.game == nil { return nil }
         let id: Int?
         switch stack.path.last {
         case .homeGame, .publicGame: id = stack.path.last.flatMap { stack.pages[$0]?.gameID }

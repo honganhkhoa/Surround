@@ -83,8 +83,9 @@ final class SuperchatCoverUITests: SurroundJourneyUITestCase {
         }
         keepScreenshot("Two links held under the cover", in: app)
         endAndDone(in: app)
-        // AppRouteTests proves that the first link never ran: every route
-        // clears what earlier ones left, so the screen can't tell.
+        // AppRouteTests proves that the first link never ran: both go to
+        // Home, where the second takes the place of what the first would
+        // have left, so the screen can't tell.
         element(ID.gameDetail(harborMistGameID), in: app)
         keepScreenshot("The latest link's game after Done", in: app)
         #endif

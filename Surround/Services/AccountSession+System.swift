@@ -90,10 +90,7 @@ final class LiveAccount {
             defer { self.needsInitialOverview = false }
             if ogs.isLoggedIn, let account = ogs.user?.id {
                 ogs.updateUIConfig()
-                if self.needsInitialOverview, let latest = userDefaults[.latestOGSOverview],
-                   let overview = try? JSONSerialization.jsonObject(with: latest) as? [String: Any] {
-                    ogs.processOverview(overview: overview)
-                }
+                if self.needsInitialOverview { ogs.showStoredOverview() }
                 ogs.loadOverview(allowsCache: false) { [weak self] in
                     guard self?.foreground == visit, ogs.user?.id == account else { return }
                     // A short refresh claim. New Game and Preferred Settings
