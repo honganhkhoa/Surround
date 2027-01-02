@@ -534,15 +534,12 @@ struct CustomGameForm: View {
         case .createChallenge, .rematch:
             return
         }
-        // An immediate failure or a no-op save may complete during sink.
-        // Store the subscription before the view handles that result.
-        saveSettingCancellable = request.receive(on: DispatchQueue.main)
-            .sink(receiveCompletion: { completion in
-                saveSettingCancellable = nil
-                if case .failure(let error) = completion { creationRequest.problem = .setting(error) }
-            }, receiveValue: { _ in
-                dismiss()
-            })
+        saveSettingCancellable = ChallengeSession(ogs).observeSetting(
+            request,
+            finished: { saveSettingCancellable = nil },
+            failed: { creationRequest.problem = .setting($0) },
+            saved: { dismiss() }
+        )
     }
 
     @ViewBuilder

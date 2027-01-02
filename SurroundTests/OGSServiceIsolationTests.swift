@@ -509,6 +509,37 @@ final class OGSServiceIsolationTests: XCTestCase {
         XCTAssertNotEqual(service.accountIdentity, original)
     }
 
+    @MainActor
+    func testPreferredSettingRepliesReleaseTheOldFormWithoutAffectingTheNewSignIn() async throws {
+        let (service, socket) = try signedInForSettings()
+        let done = expectation(description: "Each subscription is released")
+        done.expectedFulfillmentCount = 4
+        var errors: [Error] = []
+        var saves = 0
+        var subscriptions = Set<AnyCancellable>()
+        func observe(_ request: AnyPublisher<Void, Error>) {
+            ChallengeSession(service).observeSetting(
+                request, finished: { done.fulfill() },
+                failed: { errors.append($0) }, saved: { saves += 1 }
+            ).store(in: &subscriptions)
+        }
+
+        // One save finishes before sign-out, but has not reached its
+        // form yet. The other is cancelled by the sign-out itself.
+        observe(service.addPreferredGameSetting(challenge: setting("done")))
+        try XCTUnwrap(socket.settingCallbacks.last)(["success": true], nil)
+        observe(service.addPreferredGameSetting(challenge: setting("pending")))
+        try signInForPrivateMessageTest(service, userID: 73)
+        try signInForPrivateMessageTest(service, userID: 72)
+        observe(Just(()).setFailureType(to: Error.self).eraseToAnyPublisher())
+        observe(Fail(error: OGSService.PreferredSettingError.changed as Error).eraseToAnyPublisher())
+        await fulfillment(of: [done], timeout: 3)
+        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertEqual(errors.first as? OGSService.PreferredSettingError, .changed)
+        withExtendedLifetime(subscriptions) {}
+    }
+
     func testPreferredSettingsResetOnAccountSwitchButSurviveConfigRefresh() throws {
         let (service, socket) = try signedInForSettings()
         let observer = SettingObserver()

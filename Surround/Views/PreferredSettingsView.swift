@@ -237,12 +237,11 @@ struct PreferredSettingsView: View {
 
     private func remove(_ setting: OGSChallengeTemplate) {
         guard deleteSettingCancellableBySetting[setting] == nil else { return }
-        deleteSettingCancellableBySetting[setting] = ogs.removePreferredGameSetting(challenge: setting)
-            .receive(on: DispatchQueue.main)
-            .sink(receiveCompletion: { completion in
-                deleteSettingCancellableBySetting.removeValue(forKey: setting)
-                if case .failure(let error) = completion { problem = .setting(error) }
-            }, receiveValue: { _ in })
+        deleteSettingCancellableBySetting[setting] = ChallengeSession(ogs).observeSetting(
+            ogs.removePreferredGameSetting(challenge: setting),
+            finished: { deleteSettingCancellableBySetting.removeValue(forKey: setting) },
+            failed: { problem = .setting($0) }
+        )
     }
 
     private func createChallenge(for setting: OGSChallengeTemplate, opponent: OGSUser?) {

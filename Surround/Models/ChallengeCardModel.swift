@@ -161,6 +161,25 @@ struct ChallengeSession {
         account = service.authenticationGeneration
     }
 
+    /// A preferred setting has its own errors and timeout. The form
+    /// releases its subscription for every outcome, but only the sign-in
+    /// that made the edit can display the result or dismiss that form.
+    func observeSetting(
+        _ request: AnyPublisher<Void, Error>,
+        finished: @escaping () -> Void,
+        failed: @escaping (Error) -> Void,
+        saved: @escaping () -> Void = {}
+    ) -> AnyCancellable {
+        request.receive(on: DispatchQueue.main)
+            .sink(receiveCompletion: { completion in
+                finished()
+                guard service.authenticationGeneration == account else { return }
+                if case .failure(let error) = completion { failed(error) }
+            }, receiveValue: { _ in
+                if service.authenticationGeneration == account { saved() }
+            })
+    }
+
     func send<Value>(
         _ operation: @autoclosure () -> AnyPublisher<Value, Error>,
         timeout: DispatchQueue.SchedulerTimeType.Stride = .seconds(60),
