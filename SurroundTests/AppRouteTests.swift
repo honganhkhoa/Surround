@@ -1185,12 +1185,15 @@ final class AppRouteTests: XCTestCase {
             XCTAssertTrue(navigation.stack(for: tab).pages.isEmpty, "\(tab)")
 
             navigation.handle(route: try route(tab, game: 43))
-            navigation.handle(route: try route(.settings))
+            // Use a second tab on every platform. Settings has its own window on Mac.
+            let elsewhere: RootView = tab == .home ? .publicGames : .home
+            navigation.handle(route: try route(elsewhere))
+            XCTAssertEqual(navigation.rootView, elsewhere)
             XCTAssertEqual(loads.cancelled, [42], "\(tab): a link elsewhere")
             XCTAssertEqual(navigation.gameLoading(in: tab), 43, "\(tab)")
             loads.answer(43, with: makeGame(43))
             XCTAssertEqual(navigation.stack(for: tab).pages[gameRoute]?.game?.ogsID, 43, "\(tab)")
-            XCTAssertEqual(navigation.rootView, .settings, "\(tab): the game that comes moves nothing")
+            XCTAssertEqual(navigation.rootView, elsewhere, "\(tab): the game that comes moves nothing")
         }
     }
 

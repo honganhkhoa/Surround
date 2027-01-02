@@ -1153,6 +1153,14 @@ class NavigationService: ObservableObject {
         return .inTab
     }
 
+    /// Opening the same link again is also a retry. Leave an in-flight
+    /// load or a game already on screen on its original page.
+    func retryFailedGameLink(_ id: Int) {
+        let selected = stack(for: rootView)
+        guard let top = selected.path.last, case .failed(id)? = selected.pages[top]?.content else { return }
+        retryPage(at: top, in: selected)
+    }
+
     /// Notifications and incoming links share the same cover and replay rules.
     func handleExternal(_ route: AppRoute) {
         hasReceivedExternalRoute = true

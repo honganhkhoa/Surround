@@ -183,10 +183,7 @@ final class AppWindowCoordinator: ObservableObject {
         guard let id = route.ogsGameID, !focusGame(.game(id)), openings[.game(id)] == nil else { return }
         switch source.placement(forGameLink: route) {
         case .current:
-            let stack = source.stack(for: source.rootView)
-            if let top = stack.path.last, case .failed(id)? = stack.pages[top]?.content {
-                source.retryPage(at: top, in: stack)
-            }
+            source.retryFailedGameLink(id)
         case .staged(let tab):
             source.select(tab)
         case .inTab:
