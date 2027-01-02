@@ -605,6 +605,33 @@ final class ActivityConversationUITests: SurroundJourneyUITestCase {
     #if targetEnvironment(macCatalyst)
     // MARK: The Mac
 
+    /// Activity pushes the conversation inside a popover, much narrower than the window.
+    func testMacActivityConversationFitsItsHeadingAndBothActionsBesideBack() {
+        let app = launchMac([SurroundUITestContract.activityStateLaunchArgument, State.nothingLeads.rawValue],
+                            size: CGSize(width: 1200, height: 760), language: "de")
+        app.typeKey("a", modifierFlags: [.command, .shift])
+        element(ID.activityList, in: app)
+        let row = element(ID.activityRow("conversation-\(tenukiTomID)"), in: app)
+        if !row.isHittable { _ = revealInList(row, in: app) }
+        click(row, name: "Open the newest conversation")
+
+        let conversation = element("messages.conversation", in: app)
+        let challenge = element("messages.challenge.\(tenukiTomID)", in: app)
+        let profile = element(ID.profileMessageToolbarEntry(tenukiTomID), in: app)
+        let heading = element("messages.conversation.heading", in: app)
+        XCTAssertTrue(pollUntil(timeout: 5) { challenge.isHittable && profile.isHittable })
+        keepWindowScreenshots("A conversation in Activity", in: app)
+        XCTAssertGreaterThanOrEqual(heading.frame.width, 80)
+        for action in [challenge, profile] {
+            XCTAssertGreaterThanOrEqual(action.frame.width, 32)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 32)
+            XCTAssertFalse(heading.frame.intersects(action.frame))
+            XCTAssertGreaterThanOrEqual(action.frame.minX, conversation.frame.minX)
+            XCTAssertLessThanOrEqual(action.frame.maxX, conversation.frame.maxX)
+        }
+        XCTAssertFalse(challenge.frame.intersects(profile.frame))
+    }
+
     func testMacMessageToolsStayInTheToolbarAndSearchKeepsTheDraft() {
         let app = launchMac(.several)
         openPaneConversation(tenukiTomID, in: app)

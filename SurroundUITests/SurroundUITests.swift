@@ -2374,6 +2374,10 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         XCTAssertTrue(pollUntil(timeout: 5) { open.isEnabled })
         click(open, name: "Open the local test game")
         element(id.gameDetail(idNumber), in: app)
+        let scenes = app.windows.matching(identifier: "SceneWindow")
+        keepWindowScreenshots("After opening a game link in Home", in: app)
+        XCTAssertEqual(scenes.count, 1, "The link should use this empty Home tab")
+        XCTAssertTrue(scenes.containing(.any, identifier: id.gameDetail(idNumber)).firstMatch.exists)
         XCTAssertTrue(macCommand("File", "Copy Game Link", in: app).isEnabled)
         app.typeKey(.escape, modifierFlags: [])
         let actions = element(id.gameActionsMenu, in: app)
@@ -9774,4 +9778,41 @@ final class SurroundUITests: SurroundJourneyUITestCase {
         }
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Settings is a different scene. Both views must change while it is still open.
+    func testMacRankSettingUpdatesHomeAndAnOpenGame() {
+        typealias Contract = SurroundUITestContract
+        let id = Contract.AccessibilityID.self
+        let app = launchMac([], size: CGSize(width: 1200, height: 760), language: "en")
+
+        func checkRanks(on player: XCUIElement, in view: String, line: UInt = #line) {
+            func text() -> String {
+                guard player.exists else { return "" }
+                return [player.label, player.title, player.value as? String ?? ""].joined(separator: " ")
+            }
+            let ranked = "OrbitFox [4k]"
+            XCTAssertTrue(pollUntil(timeout: 5) { text().contains(ranked) }, text(), line: line)
+            for hidden in [true, false] {
+                let settings = openMacSettings(in: app)
+                selectMacSettingsTab("Appearance", in: app)
+                clickMacSettingsSwitch(element("settings.mac.hideRatings", in: app))
+                XCTAssertTrue(pollUntil(timeout: 6) {
+                    let current = text()
+                    return hidden ? current.contains("OrbitFox") && !current.contains("4k") : current.contains(ranked)
+                }, text(), line: line)
+                app.typeKey("w", modifierFlags: [.command])
+                XCTAssertTrue(pollUntil(timeout: 8) { !settings.exists }, line: line)
+                keepWindowScreenshots(view + (hidden ? " with ranks hidden" : " with ranks shown"), in: app)
+            }
+        }
+
+        let home = element(id.homeGame(Contract.fixtureGameID), in: app, matching: .button)
+        checkRanks(on: home, in: "Home")
+        click(home, name: "Open the game")
+        element(id.gameDetail(Contract.fixtureGameID), in: app)
+        let player = element(id.profileBannerAvatarEntry(797_416), in: app, matching: .button)
+        checkRanks(on: player, in: "Game")
+    }
+    #endif
 }
