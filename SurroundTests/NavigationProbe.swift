@@ -59,6 +59,7 @@ final class NavigationProbe {
             let covering = ProbeCovering()
             window.windowPresentations = covering
             window.looksAgain = covering.looksAgain
+            window.tabChange = TabChangeClock { $0() }
             self.covering = covering
         } else {
             covering = nil

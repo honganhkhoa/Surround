@@ -1091,6 +1091,11 @@ final class AppRouteTests: XCTestCase {
         private(set) var names = ["A sheet"]
         var isMoving = false
         var screenLeaves = false
+        /// Whether UIKit takes its time to show a change of the window's tab,
+        /// until the test says that it has (`tabIsShown()`). Otherwise the
+        /// window's clock ends at once.
+        var tabTakesTime = false
+        private var tabWaits: [() -> Void] = []
         /// The dismissals asked for: whether each was animated.
         private(set) var dismissals: [Bool] = []
         /// The looks the service asked for, oldest first. Each is its own, as
@@ -1103,6 +1108,12 @@ final class AppRouteTests: XCTestCase {
             isMoving = true
         }
 
+        func waitsForTheTab(_ end: @escaping () -> Void) {
+            if tabTakesTime { tabWaits.append(end) } else { end() }
+        }
+        func tabIsShown() {
+            while !tabWaits.isEmpty { tabWaits.removeFirst()() }
+        }
         func comesUp() { names = ["A sheet"] }
         func looksAgain(_ look: @escaping () -> Void) { nextLooks.append(look) }
 
@@ -1137,6 +1148,7 @@ final class AppRouteTests: XCTestCase {
         let navigation = NavigationService(), covering = Covering()
         navigation.windowPresentations = covering
         navigation.looksAgain = covering.looksAgain
+        navigation.tabChange = TabChangeClock(wait: covering.waitsForTheTab)
         return (navigation, covering)
     }
 
@@ -1209,7 +1221,8 @@ final class AppRouteTests: XCTestCase {
         }
     }
 
-    /// With nothing over the window's screens an open runs at once.
+    /// With nothing over the window's screens, and its tab at rest, an open
+    /// runs at once.
     @MainActor
     func testAnOpenInAClearWindowRunsAtOnce() throws {
         for (name, open, hasRun) in everyOpen {
@@ -1246,6 +1259,151 @@ final class AppRouteTests: XCTestCase {
             XCTAssertTrue(hasRun(navigation), "\(name) runs then")
             XCTAssertNil(navigation.heldInternalNavigation, name)
             XCTAssertEqual(covering.dismissals, [], "\(name): UIKit has nothing to close")
+        }
+    }
+
+    /// An open can come in the very moment in which the tab changes, as an
+    /// accepted challenge's game can just as a link leaves Home. It waits
+    /// until UIKit has had time to show that change. Run at once, that game
+    /// would stay on Home's path after Back, and no later game would show.
+    @MainActor
+    func testEveryOpenWaitsUntilTheTabBeforeItIsOnScreen() throws {
+        let changes: [(name: String, changesTheTab: @MainActor (NavigationService) throws -> Void)] = [
+            ("the person's tab", { $0.tabSelection.wrappedValue = .publicGames }),
+            ("a link's tab", { XCTAssertTrue($0.handle(appURL: try self.link(.publicGames))) }),
+        ]
+        for (change, changesTheTab) in changes {
+            for (name, open, hasRun) in everyOpen {
+                let (navigation, covering) = coveredWindow(), context = "\(name) after \(change)"
+                covering.goes()
+                covering.tabTakesTime = true
+                try changesTheTab(navigation)
+                let stackChanges = countStackChanges(of: navigation)
+
+                try open(navigation)
+                XCTAssertTrue(covering.isLookedAt(), context)
+                XCTAssertEqual(navigation.rootView, .publicGames, "\(context) waits")
+                XCTAssertEqual(stackChanges.value, 0, context)
+
+                covering.tabIsShown()
+                covering.goes()
+                XCTAssertTrue(hasRun(navigation), "\(context) runs then")
+                XCTAssertTrue(navigation.tabChange.isRunning, "\(context): its own tab counts too")
+                XCTAssertEqual(covering.dismissals, [], "\(context): UIKit has nothing to close")
+                XCTAssertFalse(covering.isLookedAt(), "\(context): the looking ends")
+            }
+        }
+    }
+
+    /// An open that only changes the game an earlier one has just shown on
+    /// Home changes no tab and no path. It waits for no tab, so nobody sees
+    /// the earlier game first, and nothing that comes up meanwhile is closed.
+    @MainActor
+    func testAnOpenThatOnlyChangesHomesGameWaitsForNoTab() throws {
+        let (navigation, covering) = coveredWindow(), loads = ControlledGameLoads()
+        loads.atHand = [43: makeGame(43), 45: makeGame(45)]
+        navigation.gameLoader = loads.loader
+        covering.goes()
+        navigation.select(.publicGames)
+        covering.tabTakesTime = true
+        navigation.handle(route: try route(.home, game: 43))
+        XCTAssertTrue(navigation.tabChange.isRunning)
+
+        navigation.requestGameOpen(try route(.home, game: 45))
+        XCTAssertEqual(navigation.homesGame?.ogsID, 45)
+        XCTAssertFalse(navigation.isClearingTheWindow)
+        XCTAssertFalse(covering.isLookedAt())
+    }
+
+    /// Only another tab starts the window's clock, and UIKit gets at least a
+    /// tenth of a second to show it.
+    @MainActor
+    func testTheWindowsClockRunsATenthOfASecondFromAChangeOfTab() {
+        let navigation = NavigationService()
+        navigation.select(navigation.rootView)
+        XCTAssertFalse(navigation.tabChange.isRunning, "That tab is in front already")
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        navigation.select(.publicGames)
+        XCTAssertTrue(navigation.tabChange.isRunning)
+        let latest = Date(timeIntervalSinceNow: 60)
+        while navigation.tabChange.isRunning, Date() < latest {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertFalse(navigation.tabChange.isRunning)
+        XCTAssertGreaterThan(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9, 0.09)
+    }
+
+    /// A change of tab counts until two waits have passed, one after the
+    /// other, and another change starts them again.
+    @MainActor
+    func testTheClockOfAChangeOfTabWaitsTwice() {
+        var waits: [() -> Void] = []
+        let clock = TabChangeClock { waits.append($0) }
+        XCTAssertFalse(clock.isRunning)
+
+        clock.start()
+        XCTAssertTrue(clock.isRunning)
+        XCTAssertEqual(waits.count, 1, "The second wait begins as the first one ends")
+        waits.removeFirst()()
+        XCTAssertTrue(clock.isRunning)
+        XCTAssertEqual(waits.count, 1)
+
+        clock.start()
+        waits.removeFirst()()
+        XCTAssertTrue(clock.isRunning, "The earlier change's second wait ends nothing")
+        XCTAssertEqual(waits.count, 1)
+        waits.removeFirst()()
+        XCTAssertTrue(clock.isRunning)
+        waits.removeFirst()()
+        XCTAssertFalse(clock.isRunning)
+        XCTAssertTrue(waits.isEmpty)
+    }
+
+    /// Signed out there is no Profile and no Messages. A link to one shows
+    /// Home's list, and never selects the other tab: MainView would take that
+    /// back before UIKit had shown it, and with Profile that broke Home's
+    /// stack.
+    @MainActor
+    func testALinkToAnAccountsTabShowsHomeToAGuest() throws {
+        for isSignedIn in [false, true] {
+            for tab in [RootView.profile, .privateMessages] {
+                for start in [RootView.home, .publicGames] {
+                    let navigation = NavigationService(), ogs = OGSService.previewInstance()
+                    let context = "\(tab) from \(start), signed in: \(isSignedIn)"
+                    ogs.isLoggedIn = isSignedIn
+                    navigation.attach(ogs)
+                    showHomesGame(41, in: navigation)
+                    navigation.select(start)
+                    var tabs: [RootView] = []
+                    let changes = navigation.$rootView.dropFirst().sink { tabs.append($0) }
+
+                    XCTAssertTrue(navigation.handle(appURL: try link(tab)), context)
+                    XCTAssertEqual(tabs, isSignedIn ? [tab] : start == .home ? [] : [.home], context)
+                    XCTAssertEqual(navigation.stack(for: .home).path, isSignedIn ? [.homeGame] : [], context)
+                    changes.cancel()
+                }
+            }
+        }
+    }
+
+    /// The person can choose a tab as an open is about to run. The open waits
+    /// for that change too, and then runs.
+    @MainActor
+    func testAnOpenWaitsForATabThatIsChosenAsItWaits() throws {
+        for (name, open, hasRun) in everyOpen {
+            let (navigation, covering) = coveredWindow()
+            covering.tabTakesTime = true
+            try open(navigation)
+            covering.goes(looks: NavigationService.emptyLooksInARow - 1)
+            navigation.select(.publicGames)
+            XCTAssertTrue(covering.isLookedAt())
+            XCTAssertEqual(navigation.rootView, .publicGames, "\(name) waits")
+
+            covering.tabIsShown()
+            covering.goes()
+            XCTAssertTrue(hasRun(navigation), "\(name) runs then")
+            XCTAssertFalse(covering.isLookedAt(), "\(name): the looking ends")
         }
     }
 
@@ -2025,10 +2183,16 @@ final class AppRouteTests: XCTestCase {
             loads.fail(41)
             XCTAssertNil(stack.pages[route]?.game, name)
 
-            // With nothing over it, it starts again at once.
+            // With nothing over it, it starts again at once, also as the
+            // tab has just changed.
             ogs.user = OGSUser(username: "First", id: 101)
             loads.answer(41, with: try game(41, isPrivate: true))
             XCTAssertNotNil(stack.pages[route]?.game, name)
+            covering.tabTakesTime = true
+            let tab = navigation.rootView
+            navigation.select(.settings)
+            navigation.select(tab)
+            XCTAssertTrue(navigation.tabChange.isRunning, name)
             ogs.user = nil
             XCTAssertEqual(stack.pages[route]?.isLoading, true, name)
         }
@@ -2036,15 +2200,20 @@ final class AppRouteTests: XCTestCase {
 
     /// An open can wait as the account changes, for the window to be cleared
     /// or under a superchat's cover. One that brings a game of the earlier
-    /// account's doesn't run. A link does, and the game it finds on a page
-    /// starts again there.
+    /// account's doesn't run, and neither does All messages. A link does, and
+    /// the game it finds on a page starts again there.
     @MainActor
     func testAnOpenThatWaitedBringsNoPrivateGameBack() throws {
-        let opens: [(name: String, isUnderACover: Bool, isLink: Bool)] = [
-            ("The control's game", false, false), ("The control's game, under a superchat", true, false),
-            ("A link to the page's game", false, true),
+        let controlsGame: @MainActor (NavigationService) throws -> Void = {
+            $0.goToActiveGame(game: try self.game(42, isPrivate: true))
+        }
+        let opens: [(name: String, isUnderACover: Bool, isLink: Bool, open: @MainActor (NavigationService) throws -> Void)] = [
+            ("The control's game", false, false, controlsGame),
+            ("The control's game, under a superchat", true, false, controlsGame),
+            ("All messages", false, false, { $0.openMessagesInbox() }),
+            ("A link to the page's game", false, true, { $0.handle(route: try self.route(.home, game: 41)) }),
         ]
-        for (name, isUnderACover, isLink) in opens {
+        for (name, isUnderACover, isLink, open) in opens {
             let (navigation, covering) = coveredWindow(), ogs = OGSService.previewInstance()
             let cover = Cover(isRaised: isUnderACover)
             navigation.navigationHold = NavigationHold(store: SuperchatStore(preferences: nil),
@@ -2056,11 +2225,7 @@ final class AppRouteTests: XCTestCase {
             showHomesGame(try game(41, isPrivate: true), in: navigation)
             navigation.select(.publicGames)
 
-            if isLink {
-                navigation.handle(route: try route(.home, game: 41))
-            } else {
-                navigation.goToActiveGame(game: try game(42, isPrivate: true))
-            }
+            try open(navigation)
             ogs.user = nil
             cover.isRaised = false
             navigation.replayHeldNavigation()

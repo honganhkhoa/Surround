@@ -371,6 +371,7 @@ class NavigationService: ObservableObject {
     func attach(_ ogs: OGSService) {
         guard accountChanges == nil else { return }
         gameLoader = .service(ogs)
+        isSignedIn = { [weak ogs] in ogs?.isLoggedIn == true }
         loadPagesAgain()
         accountChanges = ogs.$user
             .map { $0?.id }
@@ -387,8 +388,12 @@ class NavigationService: ObservableObject {
                 self.home.showingNewGameView = false
                 self.home.showingPreferredSettings = false
                 if change.from != nil || !self.webPageSignsIn { self.webPage += 1 }
-                // An open that waits brings no game of the earlier account's.
-                if case .activeGame = self.heldInternalNavigation { self.heldInternalNavigation = nil }
+                // An open that waits brings no game and no messages of the
+                // earlier account's.
+                switch self.heldInternalNavigation {
+                case .activeGame, .messagesInbox: self.heldInternalNavigation = nil
+                default: break
+                }
                 self.loadPagesAgain()
             }
         gameArrivals = ogs.$activeGames.sink { [weak self] in self?.showArrivals(in: $0) }
@@ -397,6 +402,9 @@ class NavigationService: ObservableObject {
     /// Where this window's game pages get their games; `attach(_:)` gives it
     /// the window's service, and tests their own.
     var gameLoader = GameLoader.none
+    /// Whether the window's account is signed in. With no service, as in most
+    /// tests, it counts as such.
+    private var isSignedIn: () -> Bool = { true }
 
     /// What a page for `gameID` shows at first: the app's own copy of the
     /// game, or that it loads.
@@ -563,7 +571,8 @@ class NavigationService: ObservableObject {
     var navigationHold: NavigationHold?
 
     /// An open, whatever asks for it. It runs at once, or is held while the
-    /// window is covered or being cleared for it.
+    /// window is covered or being cleared for it, or if the window's tab has
+    /// only just changed.
     enum Open {
         case route(AppRoute)
         case gameOpen(AppRoute)
@@ -580,6 +589,9 @@ class NavigationService: ObservableObject {
     /// Set by the window's root (`letsOpensClearItsWindow(of:)`); with none, as
     /// in most tests, every open runs at once.
     var windowPresentations: (any WindowPresentations)?
+    /// Runs while UIKit may not have shown the latest change of this window's
+    /// tab yet (`select(_:)`). Tests give it waits of their own.
+    var tabChange = TabChangeClock()
     /// The clearing of the window that is under way, and that an open or a
     /// new account's pages wait for.
     private var clearing: UUID?
@@ -622,6 +634,14 @@ class NavigationService: ObservableObject {
     /// moment later: for a swipe, once the finger lets go. Until then the path
     /// still names that screen, and a game put in its place would go with it.
     ///
+    /// And it waits if the window's tab has only just changed, whoever chose
+    /// it, until UIKit has had time to show that. A link took the window from
+    /// Home to another tab, and before UIKit had shown it, an accepted
+    /// challenge's game took the window back and was pushed on Home. SwiftUI
+    /// then never told the app that the person went back from the game, so no
+    /// later game showed on Home, and its list could stay without its tab bar
+    /// (iOS 18.6 and 26.5).
+    ///
     /// A push that comes with a change of tab while a sheet or a popover is
     /// closing can leave a blank page, on iOS 27.2 and on the Mac.
     ///
@@ -639,12 +659,12 @@ class NavigationService: ObservableObject {
     @MainActor
     private func waitsForTheWindow(_ navigation: Open) -> Bool {
         let screenLeaves = windowPresentations?.screenLeaves == true
-        guard clearsTheWindow() else { return false }
         // One that changes Home's game in place pushes and pops no screen, so
         // it runs at once, while the window is being cleared: a row of a
         // game's control's popover changes the game as the popover closes. Not
         // while a screen slides away, which can be that game's own.
         let runsAtOnce = !screenLeaves && changesHomesGameInPlace(navigation)
+        guard clearsTheWindow(orWaitsForTheTab: !runsAtOnce) else { return false }
         // The latest open counts, and takes the place of one that waits. One
         // that has run already has its page, and a game that comes for that
         // page changes no other (`answer(_:for:in:)`).
@@ -653,12 +673,18 @@ class NavigationService: ObservableObject {
     }
 
     /// Starts to clear the window, unless that is under way or there is
-    /// nothing to clear. Says whether there is something to wait for.
+    /// nothing to wait for. Says whether there is something to wait for.
+    ///
+    /// An open can also wait for the window's latest change of tab alone
+    /// (`tabChange`), with nothing to clear. The looks don't ask for that: the
+    /// clock has ended before three of them have found nothing, and if the
+    /// tab has changed again by then, the open waits anew.
     @MainActor
-    private func clearsTheWindow() -> Bool {
+    private func clearsTheWindow(orWaitsForTheTab: Bool = false) -> Bool {
         if clearing != nil { return true }
         guard !runsOverTheWindow, let windowPresentations,
-              windowPresentations.screenLeaves || !windowPresentations.names.isEmpty else { return false }
+              windowPresentations.screenLeaves || !windowPresentations.names.isEmpty
+                || (orWaitsForTheTab && tabChange.isRunning) else { return false }
         let id = UUID()
         clearing = id
         clear(windowPresentations, for: id)
@@ -733,7 +759,7 @@ class NavigationService: ObservableObject {
     /// The window's cover lowered, or the window has been cleared. The app's
     /// latest tap wins; otherwise this window's latest internal open runs.
     /// Older taps are dropped. What runs waits again while the window is
-    /// being cleared.
+    /// being cleared, or if its tab has only just changed.
     func replayHeldNavigation() {
         guard navigationHold?.isCovered != true else { return }   // covered again: keep both
         let tap = heldTap
@@ -840,7 +866,8 @@ class NavigationService: ObservableObject {
 
     /// A link's, a notification's or a widget's route. Its tab goes back to
     /// its root, or, for a game, the game takes the place of every screen
-    /// there (`openGame(_:in:)`). The other tabs keep theirs.
+    /// there (`openGame(_:in:)`). The other tabs keep theirs. For a signed-out
+    /// person's link to Profile or Messages that tab is Home (`run(_:)`).
     func handle(route: AppRoute) {
         begin(.route(route))
     }
@@ -870,7 +897,8 @@ class NavigationService: ObservableObject {
     }
 
     /// Every open goes through here: it waits while the window is covered or
-    /// being cleared for it (`holdsInternal(_:)`), and otherwise runs now.
+    /// being cleared for it, or if the tab has only just changed
+    /// (`holdsInternal(_:)`), and otherwise runs now.
     private func begin(_ open: Open) {
         if holdsInternal(open) { return }
         run(open)
@@ -890,8 +918,14 @@ class NavigationService: ObservableObject {
             if let gameID = route.ogsGameID {
                 openGame(gameID, in: route.rootView)
             } else {
-                select(route.rootView)
-                stack(for: route.rootView).reset()
+                // Signed out, a link to Profile or Messages shows Home. It
+                // doesn't select the other tab first: MainView would take that
+                // back before UIKit had shown it, and with Profile that broke
+                // Home's stack (`waitsForTheWindow(_:)`).
+                let needsAccount = route.rootView == .profile || route.rootView == .privateMessages
+                let tab = needsAccount && !isSignedIn() ? .home : route.rootView
+                select(tab)
+                stack(for: tab).reset()
             }
         case .gameOpen(let route):
             guard let gameID = route.ogsGameID else { return }
@@ -955,6 +989,7 @@ class NavigationService: ObservableObject {
         // Whatever chose this tab came after All messages, if that was
         // still under way.
         stack(for: .privateMessages).inboxOpenEnds()
+        tabChange.start()
         rootView = tab
     }
 
@@ -1482,6 +1517,37 @@ protocol WindowPresentations: AnyObject {
     var screenLeaves: Bool { get }
     /// Asks for all of it to go.
     func dismiss(animated: Bool)
+}
+
+/// Runs for about a tenth of a second from a change of a window's tab. UIKit
+/// shows the change as the run loop's turn ends, but doesn't tell. That turn
+/// can take longer than one wait, which then ends with nothing shown yet. So
+/// the clock waits twice, one wait after the other: UIKit has shown the
+/// change before the second ends. For the main thread.
+final class TabChangeClock {
+    private(set) var isRunning = false
+    private var changes = 0
+    private let wait: (@escaping () -> Void) -> Void
+
+    init(wait: @escaping (@escaping () -> Void) -> Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: $0)
+    }) {
+        self.wait = wait
+    }
+
+    /// The tab has changed. Another change starts the clock again.
+    func start() {
+        changes += 1
+        isRunning = true
+        run(waits: 2, for: changes)
+    }
+
+    private func run(waits: Int, for change: Int) {
+        wait { [weak self] in
+            guard let self, self.changes == change else { return }
+            if waits > 1 { self.run(waits: waits - 1, for: change) } else { self.isRunning = false }
+        }
+    }
 }
 #endif
 
